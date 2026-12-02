@@ -6,7 +6,8 @@ import { getSession } from "@/lib/auth/session";
 import { getPool } from "@/lib/db/pool";
 import { checkRateLimit, getRequestIp, rateLimitHeaders } from "@/lib/rate-limit";
 import { recordAudit } from "@/server/audit";
-import { can, isRole } from "@/server/permissions";
+import { has, isRole } from "@/server/permissions";
+import { loadPermissions } from "@/server/rights";
 
 const LIMIT = 5;
 const WINDOW_MS = 10 * 60_000;
@@ -23,7 +24,7 @@ export async function POST(request: Request) {
 
   const session = await getSession();
   if (!session?.companyId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!isRole(session.role) || !can(session.role, "settings.manage")) {
+  if (!isRole(session.role) || !has({ permissions: await loadPermissions(session.companyId, session.role) }, "settings.manage")) {
     return NextResponse.json({ error: "Недостаточно прав для этого действия." }, { status: 403 });
   }
 

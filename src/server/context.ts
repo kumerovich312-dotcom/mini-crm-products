@@ -1,5 +1,6 @@
 import { getSession } from "@/lib/auth/session";
-import { can, isRole, type Permission, type Role } from "@/server/permissions";
+import { has, isRole, type Permission, type Role } from "@/server/permissions";
+import { loadPermissions } from "@/server/rights";
 
 export type { Permission, Role } from "@/server/permissions";
 
@@ -9,6 +10,8 @@ export type CompanyContext = {
   companyId: string;
   role: Role;
   fullName: string | null;
+  /** Rights in effect for this user's role in this company (see server/rights.ts). */
+  permissions: readonly Permission[];
 };
 
 /** An error whose message is safe to show to the user. */
@@ -35,12 +38,13 @@ export async function requireCompany(): Promise<CompanyContext> {
     companyId: session.companyId,
     role: session.role,
     fullName: session.fullName,
+    permissions: await loadPermissions(session.companyId, session.role),
   };
 }
 
 /** requireCompany() plus a check that the user's role has `permission` (see server/permissions.ts). */
 export async function requirePermission(permission: Permission): Promise<CompanyContext> {
   const context = await requireCompany();
-  if (!can(context.role, permission)) throw new ActionError("Недостаточно прав для этого действия.", 403);
+  if (!has(context, permission)) throw new ActionError("Недостаточно прав для этого действия.", 403);
   return context;
 }

@@ -5,7 +5,7 @@ import type { PoolClient } from "pg";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { recordAudit } from "@/server/audit";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
-import { can } from "@/server/permissions";
+import { has } from "@/server/permissions";
 import { getCompany, LABEL_TEMPLATE_COLUMNS, listLabelTemplates } from "@/modules/catalog/queries";
 import {
   MAX_LABEL_TEMPLATES,
@@ -105,11 +105,12 @@ function templateChanges(before: LabelTemplate, after: LabelTemplateSettings & {
 /** Templates for the label designer and whether the user may change them. */
 export async function loadLabelTemplates(): Promise<ActionResult<LabelTemplatesData>> {
   return runAction("Label templates load error", async () => {
-    const { companyId, role } = await requireCompany();
+    const context = await requireCompany();
+    const { companyId } = context;
     const [templates, company] = await Promise.all([listLabelTemplates(companyId), getCompany(companyId)]);
     return {
       templates,
-      canManage: can(role, "labels.manage"),
+      canManage: has(context, "labels.manage"),
       companyName: company.name,
       currency: company.currency,
       skuPrefix: company.sku_prefix,

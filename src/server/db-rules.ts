@@ -13,6 +13,15 @@ const RULE_MESSAGES: Record<string, string> = {
   product_too_many_variants: "У одного товара может быть не больше 500 вариантов.",
   custom_field_is_variant_axis:
     "Характеристика используется в вариантах товаров: её нельзя удалить или поменять ей тип.",
+  stock_via_documents: "Остаток меняется только складским документом: приёмкой, оприходованием, списанием или инвентаризацией.",
+  stock_not_enough: "На точке не хватает товара: остаток не может уйти в минус.",
+  stock_document_locked: "Документ уже проведён или отменён — его нельзя менять или удалять.",
+  stock_document_not_draft: "Документ уже проведён или отменён.",
+  stock_document_not_posted: "Отменить можно только проведённый документ.",
+  stock_document_not_found: "Документ не найден.",
+  stock_document_empty: "В документе нет ни одной строки с количеством.",
+  stock_writeoff_reason: "Укажите причину списания.",
+  warehouse_archived: "Точка в архиве. Сначала верните её из архива.",
 };
 
 // Constraints whose violation the user can cause (unique codes, formats), by constraint name.
@@ -23,6 +32,16 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
   products_company_id_sku_key: "Такой артикул уже есть у другого товара.",
   products_company_slug_key: "Такой адрес страницы уже у другого товара.",
   product_variants_company_sku_key: "Такой артикул уже есть у другого товара или варианта.",
+  stock_document_lines_variant_fk:
+    "Товар или вариант есть в складских документах — удалить его нельзя. Скройте товар или выключите вариант.",
+  stock_movements_variant_fk:
+    "Товар или вариант уже был на складе — удалить его нельзя. Скройте товар или выключите вариант.",
+  stock_document_lines_variant_key: "Этот товар уже есть в документе.",
+  warehouses_company_name_key: "Точка с таким названием уже есть (возможно, в архиве).",
+  stock_documents_warehouse_fk: "По этой точке есть документы — её нельзя удалить, только убрать в архив.",
+  stock_documents_to_warehouse_fk: "По этой точке есть документы — её нельзя удалить, только убрать в архив.",
+  stock_movements_warehouse_fk: "По этой точке были движения — её нельзя удалить, только убрать в архив.",
+  stock_balances_warehouse_fk: "По этой точке были движения — её нельзя удалить, только убрать в архив.",
 };
 
 /** The Russian message for a database rule violation, or null for any other error. */

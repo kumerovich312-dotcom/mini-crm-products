@@ -1,4 +1,4 @@
-import { Bot, Boxes, History, LayoutDashboard, Settings, type LucideIcon } from "lucide-react";
+import { Bot, Boxes, FileText, History, Layers, LayoutDashboard, Settings, type LucideIcon } from "lucide-react";
 
 import type { Permission, Role } from "@/server/permissions";
 
@@ -17,7 +17,7 @@ export type NavItem = {
   /** Shown only to roles with this permission. Pages check permissions again on the server. */
   permission?: Permission;
   /** Small number on the right, e.g. how many products there are. */
-  counter?: "products";
+  counter?: "products" | "drafts";
   /** "+" button next to the item, e.g. "new product" next to "Products". */
   quickAdd?: { href: string; label: string; permission: Permission };
 };
@@ -61,6 +61,29 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    id: "stock",
+    label: "Склад",
+    items: [
+      {
+        id: "stock",
+        href: "/dashboard/stock",
+        label: "Остатки",
+        icon: Layers,
+        exact: true,
+        permission: "stock.view",
+        alsoActiveOn: ["/dashboard/warehouses"],
+      },
+      {
+        id: "stock-documents",
+        href: "/dashboard/stock/documents",
+        label: "Документы",
+        icon: FileText,
+        permission: "stock.view",
+        counter: "drafts",
+      },
+    ],
+  },
+  {
     id: "integrations",
     label: "Интеграции",
     items: [{ id: "api", href: "/dashboard/api", label: "Боты и API", icon: Bot }],
@@ -91,7 +114,9 @@ export type ShellInfo = {
   companyName: string;
   logoUrl: string | null;
   role: Role | null;
+  /** Rights in effect for the signed-in user (the menu hides what they may not open). */
+  permissions: Permission[];
   userName: string;
-  /** Already formatted on the server ("1 248"), so server and browser render the same text. */
-  counters: { products: string };
+  /** Already formatted on the server ("1 248"), so server and browser render the same text; "" hides it. */
+  counters: { products: string; drafts: string };
 };

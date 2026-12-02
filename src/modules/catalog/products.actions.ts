@@ -9,7 +9,7 @@ import { searchProductIds } from "@/modules/catalog/product-search";
 import { PRODUCTS_PAGE_SIZE } from "@/modules/catalog/search-limits";
 import { listCategories, listCustomFields } from "@/modules/catalog/queries";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
-import { can } from "@/server/permissions";
+import { has } from "@/server/permissions";
 import { variantLabel } from "@/modules/catalog/variant-helpers";
 import type {
   Category,
@@ -141,7 +141,8 @@ async function variantSummaries(companyId: string, ids: string[]): Promise<Produ
 /** Categories with their product counts and characteristics for the filters of the products list. */
 export async function loadProductsCatalog(): Promise<ActionResult<ProductsCatalogData>> {
   return runAction("Products catalog error", async () => {
-    const { companyId, role } = await requireCompany();
+    const context = await requireCompany();
+    const { companyId } = context;
     const [categories, customFields, counts] = await Promise.all([
       listCategories(companyId),
       listCustomFields(companyId),
@@ -164,15 +165,15 @@ export async function loadProductsCatalog(): Promise<ActionResult<ProductsCatalo
       productCount,
       categoryCounts,
       uncategorizedCount,
-      canManageCategories: can(role, "catalog.structure"),
+      canManageCategories: has(context, "catalog.structure"),
       permissions: {
-        edit: can(role, "catalog.edit"),
-        delete: can(role, "catalog.delete"),
-        bulkPrice: can(role, "catalog.bulk_price"),
-        structure: can(role, "catalog.structure"),
-        import: can(role, "catalog.import"),
-        labelTemplates: can(role, "labels.manage"),
-        audit: can(role, "audit.view"),
+        edit: has(context, "catalog.edit"),
+        delete: has(context, "catalog.delete"),
+        bulkPrice: has(context, "catalog.bulk_price"),
+        structure: has(context, "catalog.structure"),
+        import: has(context, "catalog.import"),
+        labelTemplates: has(context, "labels.manage"),
+        audit: has(context, "audit.view"),
       },
     };
   });

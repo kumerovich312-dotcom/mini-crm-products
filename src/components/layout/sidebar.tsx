@@ -16,7 +16,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { signOut } from "@/lib/auth/client";
 import { logAppError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
-import { ROLE_LABELS, can } from "@/server/permissions";
+import { ROLE_LABELS, has } from "@/server/permissions";
 
 type NavState = {
   info: ShellInfo;
@@ -29,7 +29,7 @@ function visibleGroups(info: ShellInfo, placement: NavGroup["placement"]) {
   return NAV_GROUPS.filter((group) => group.placement === placement)
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => !item.permission || can(info.role, item.permission)),
+      items: group.items.filter((item) => !item.permission || has(info, item.permission)),
     }))
     .filter((group) => group.items.length > 0);
 }
@@ -92,7 +92,7 @@ function ItemLink({
 }) {
   const Icon = item.icon;
   const counter = item.counter ? info.counters[item.counter] : null;
-  const quickAdd = item.quickAdd && can(info.role, item.quickAdd.permission) ? item.quickAdd : null;
+  const quickAdd = item.quickAdd && has(info, item.quickAdd.permission) ? item.quickAdd : null;
   const tone = active
     ? "bg-primary/10 text-primary"
     : "text-muted-foreground hover:bg-accent hover:text-accent-foreground";

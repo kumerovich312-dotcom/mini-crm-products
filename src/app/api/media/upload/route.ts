@@ -5,14 +5,15 @@ import { NextResponse } from "next/server";
 
 import { getSession } from "@/lib/auth/session";
 import { resolveMediaPath } from "@/lib/media";
-import { can, isRole } from "@/server/permissions";
+import { has, isRole } from "@/server/permissions";
+import { loadPermissions } from "@/server/rights";
 
 const MAX_SIZE = 300 * 1024 * 1024;
 
 export async function POST(request: Request) {
   const session = await getSession();
   if (!session?.companyId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!isRole(session.role) || !can(session.role, "catalog.edit")) {
+  if (!isRole(session.role) || !has({ permissions: await loadPermissions(session.companyId, session.role) }, "catalog.edit")) {
     return NextResponse.json({ error: "Недостаточно прав для этого действия." }, { status: 403 });
   }
 

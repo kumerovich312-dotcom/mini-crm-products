@@ -16,7 +16,7 @@ import { categoryFieldIds, listCategories, listCustomFields } from "@/modules/ca
 import { formatSku } from "@/modules/catalog/sku-format";
 import { recordAudit, type AuditEntry } from "@/server/audit";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
-import { can } from "@/server/permissions";
+import { has } from "@/server/permissions";
 import {
   barcodeProblem,
   cleanBarcode,
@@ -416,7 +416,8 @@ function describeProductSave(
 /** Categories and custom field definitions for the product card form. */
 export async function getProductFormData(): Promise<ActionResult<ProductFormData>> {
   return runAction("Product form data error", async () => {
-    const { companyId, role } = await requireCompany();
+    const context = await requireCompany();
+    const { companyId } = context;
     const [categories, customFields, skuRule] = await Promise.all([
       listCategories(companyId),
       listCustomFields(companyId),
@@ -430,12 +431,12 @@ export async function getProductFormData(): Promise<ActionResult<ProductFormData
       companyId,
       categories,
       customFields,
-      canAddOptionValues: can(role, "catalog.structure"),
-      canCreateCategories: can(role, "catalog.structure"),
-      canViewHistory: can(role, "audit.view"),
+      canAddOptionValues: has(context, "catalog.structure"),
+      canCreateCategories: has(context, "catalog.structure"),
+      canViewHistory: has(context, "audit.view"),
       currency: company.rows[0]?.currency ?? "KGS",
       companyName: company.rows[0]?.name ?? "",
-      ai: can(role, "catalog.ai") ? (isAiConfigured() ? "ready" : "not_configured") : null,
+      ai: has(context, "catalog.ai") ? (isAiConfigured() ? "ready" : "not_configured") : null,
       ...skuRule,
     };
   });
@@ -557,7 +558,7 @@ export async function saveProduct(
             ),
       }));
       const newOptionValues = variants ? missingOptionValues(variants) : [];
-      if (newOptionValues.length > 0 && !can(context.role, "catalog.structure")) {
+      if (newOptionValues.length > 0 && !has(context, "catalog.structure")) {
         const { field, values } = newOptionValues[0];
         throw new ActionError(
           `Значения ${values.map((item) => `«${item}»`).join(", ")} нет в списке «${field.name}». ` +

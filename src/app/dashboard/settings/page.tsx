@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Barcode, Bot, Building2, Loader2, Save, UploadCloud } from "lucide-react";
+import { Barcode, Bot, Building2, ChevronRight, Loader2, Save, ShieldCheck, Store, UploadCloud } from "lucide-react";
 
 import { PageHeader } from "@/components/page-header";
 import { CompanyLogoCard } from "@/components/settings/company-logo-card";
@@ -79,6 +80,25 @@ function SectionIcon({ icon: Icon }: { icon: typeof Building2 }) {
     <div className="flex size-10 items-center justify-center rounded-lg bg-accent text-accent-foreground">
       <Icon className="size-5" />
     </div>
+  );
+}
+
+/** A settings section that lives on its own page. */
+function SettingsLink({ href, icon: Icon, title, text }: { href: string; icon: typeof Building2; title: string; text: string }) {
+  return (
+    <Link
+      href={href}
+      className="group flex items-center gap-3 rounded-xl border bg-card p-4 shadow-sm transition-colors hover:border-primary/40 hover:bg-primary/5"
+    >
+      <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+        <Icon className="size-5" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="font-medium">{title}</p>
+        <p className="text-sm text-muted-foreground">{text}</p>
+      </div>
+      <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+    </Link>
   );
 }
 
@@ -300,6 +320,20 @@ export default function SettingsPage() {
         </Card>
       ) : (
         <div className="space-y-6">
+          <div className="grid gap-3 md:grid-cols-2">
+            <SettingsLink
+              href="/dashboard/warehouses"
+              icon={Store}
+              title="Склады и точки"
+              text="Магазины, склады и пункты выдачи: где лежит товар и где продают."
+            />
+            <SettingsLink
+              href="/dashboard/settings/roles"
+              icon={ShieldCheck}
+              title="Роли и права"
+              text="Что может владелец, администратор, продавец, кладовщик и другие."
+            />
+          </div>
           <Card>
             <CardHeader>
               <div className="flex items-center gap-3">

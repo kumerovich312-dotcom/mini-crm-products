@@ -1,23 +1,30 @@
-// Roles and what each of them may do. Pure data: safe to import from client components
-// (to hide buttons), but the server check in requirePermission() is what actually protects.
+// Roles and what each of them may do by default. Pure data: safe to import from client components.
+// A company can change the ticks for its roles (role_permission_overrides, «Настройки → Роли и права»);
+// the rights in effect come from loadPermissions() in server/rights.ts, and requirePermission()
+// is what actually protects.
 
-export const ROLES = ["owner", "admin", "manager", "storekeeper", "cashier", "accountant"] as const;
+export const ROLES = ["owner", "admin", "manager", "seller", "storekeeper", "cashier", "accountant", "hr"] as const;
 export type Role = (typeof ROLES)[number];
 
 export const ROLE_LABELS: Record<Role, string> = {
   owner: "Владелец",
   admin: "Администратор",
   manager: "Менеджер продаж",
+  seller: "Продавец",
   storekeeper: "Кладовщик",
   cashier: "Кассир",
   accountant: "Бухгалтер",
+  hr: "HR",
 };
 
+/** Roles whose rights a company may change. The owner always has every right. */
+export const EDITABLE_ROLES = ROLES.filter((role) => role !== "owner");
+
 /**
- * Permission → roles that have it. Reading the catalog is open to every role.
- * New modules add their own keys here (stock.*, orders.*, finance.*, payroll.*).
+ * Permission → roles that have it by default. Reading the catalog is open to every role.
+ * New modules add their own keys here (orders.*, finance.*, payroll.*) and to PERMISSION_INFO.
  */
-const PERMISSIONS = {
+const DEFAULTS = {
   /** Create and edit products, their photos/videos and field values. */
   "catalog.edit": ["owner", "admin", "manager", "storekeeper"],
   /** Delete products. */
@@ -32,18 +39,91 @@ const PERMISSIONS = {
   "catalog.ai": ["owner", "admin", "manager", "storekeeper"],
   /** Label templates: size and what is printed. Printing labels is open to every role. */
   "labels.manage": ["owner", "admin", "manager", "storekeeper"],
+  /** Stock by point: «Остатки», documents list, stock in the product card. */
+  "stock.view": ["owner", "admin", "manager", "seller", "storekeeper", "cashier", "accountant"],
+  /** Purchase prices, average cost and sums of stock and documents. */
+  "stock.cost": ["owner", "admin", "accountant"],
+  /** Create and edit drafts: receipt, posting, write-off, transfer, count, returns. */
+  "stock.draft": ["owner", "admin", "seller", "storekeeper"],
+  /** Post a document: the stock changes. */
+  "stock.post": ["owner", "admin", "storekeeper"],
+  /** Cancel a posted document (reverse movements). */
+  "stock.cancel": ["owner", "admin"],
+  /** «Поправить остаток» in the product card: a count posted at once. */
+  "stock.adjust": ["owner", "admin"],
+  /** Warehouses and points: add, rename, order, archive. */
+  "stock.warehouses": ["owner", "admin"],
   /** Company settings, Telegram connection, API access. */
   "settings.manage": ["owner", "admin"],
   /** Read the action log. */
   "audit.view": ["owner", "admin"],
+  /** «Роли и права»: change what each role may do. Only the owner, cannot be given to others. */
+  "roles.manage": ["owner"],
 } as const satisfies Record<string, readonly Role[]>;
 
-export type Permission = keyof typeof PERMISSIONS;
+export type Permission = keyof typeof DEFAULTS;
+export const PERMISSIONS = Object.keys(DEFAULTS) as Permission[];
+
+export type PermissionGroup = "catalog" | "stock" | "general";
+
+export const PERMISSION_GROUPS: Array<{ id: PermissionGroup; label: string }> = [
+  { id: "catalog", label: "Каталог" },
+  { id: "stock", label: "Склад" },
+  { id: "general", label: "Общее" },
+];
+
+/** What the «Роли и права» screen shows for each permission. */
+export const PERMISSION_INFO: Record<
+  Permission,
+  { group: PermissionGroup; section: string; label: string; hint: string; ownerOnly?: true }
+> = {
+  "catalog.edit": { group: "catalog", section: "Товары", label: "Создавать и править товары", hint: "карточка, фото, цены одного товара, характеристики" },
+  "catalog.delete": { group: "catalog", section: "Товары", label: "Удалять товары", hint: "товар со складскими движениями удалить нельзя" },
+  "catalog.bulk_price": { group: "catalog", section: "Товары", label: "Менять цены массово", hint: "+10%, −200 сом, новая цена для выбранных" },
+  "catalog.ai": { group: "catalog", section: "Товары", label: "Описание с ИИ", hint: "черновик описания в карточке (платные запросы)" },
+  "catalog.import": { group: "catalog", section: "Настройка каталога", label: "Импорт из Excel и CSV", hint: "товары, цены и остатки из файла, фото архивом" },
+  "catalog.structure": { group: "catalog", section: "Настройка каталога", label: "Категории и характеристики", hint: "дерево категорий, поля, синонимы поиска" },
+  "labels.manage": { group: "catalog", section: "Настройка каталога", label: "Шаблоны этикеток", hint: "размер и что печатается; печатать могут все" },
+  "stock.view": { group: "stock", section: "Остатки", label: "Смотреть остатки", hint: "по всем точкам и размерам" },
+  "stock.cost": { group: "stock", section: "Остатки", label: "Видеть себестоимость и суммы", hint: "закупочные цены, сумма склада, суммы в документах" },
+  "stock.draft": { group: "stock", section: "Документы", label: "Создавать черновики", hint: "приёмка, перемещение, списание, инвентаризация" },
+  "stock.post": { group: "stock", section: "Документы", label: "Проводить документы", hint: "после проведения меняется остаток" },
+  "stock.cancel": { group: "stock", section: "Документы", label: "Отменять проведённые", hint: "обратными движениями, история остаётся" },
+  "stock.adjust": { group: "stock", section: "Документы", label: "Поправить остаток в карточке", hint: "сам создаёт и проводит корректировку" },
+  "stock.warehouses": { group: "stock", section: "Настройка", label: "Склады и точки", hint: "добавить, переименовать, порядок, в архив" },
+  "settings.manage": { group: "general", section: "Компания", label: "Настройки компании", hint: "реквизиты, артикулы, Telegram, доступ к API" },
+  "audit.view": { group: "general", section: "Компания", label: "Журнал действий", hint: "кто, когда и что менял" },
+  "roles.manage": { group: "general", section: "Компания", label: "Роли и права", hint: "только владелец, передать нельзя", ownerOnly: true },
+};
 
 export function isRole(value: unknown): value is Role {
   return typeof value === "string" && (ROLES as readonly string[]).includes(value);
 }
 
-export function can(role: Role | null | undefined, permission: Permission): boolean {
-  return !!role && (PERMISSIONS[permission] as readonly Role[]).includes(role);
+export function isPermission(value: unknown): value is Permission {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(DEFAULTS, value);
+}
+
+/** Whether the role has the permission when the company changed nothing. */
+export function allowedByDefault(role: Role, permission: Permission): boolean {
+  return (DEFAULTS[permission] as readonly Role[]).includes(role);
+}
+
+/** The rights in effect: the defaults with the company's changes on top. The owner has all. */
+export function resolvePermissions(
+  role: Role,
+  overrides: ReadonlyArray<{ permission: string; allowed: boolean }>,
+): Permission[] {
+  if (role === "owner") return [...PERMISSIONS];
+  const changed = new Map<string, boolean>();
+  for (const row of overrides) changed.set(row.permission, row.allowed);
+  return PERMISSIONS.filter((permission) => {
+    if (PERMISSION_INFO[permission].ownerOnly) return false;
+    return changed.get(permission) ?? allowedByDefault(role, permission);
+  });
+}
+
+/** Whether the rights in effect (from requireCompany() or ShellInfo) include the permission. */
+export function has(rights: { permissions: readonly Permission[] } | null | undefined, permission: Permission): boolean {
+  return !!rights && rights.permissions.includes(permission);
 }

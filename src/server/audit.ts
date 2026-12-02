@@ -3,6 +3,9 @@ import type { Pool, PoolClient } from "pg";
 import { getPool } from "@/lib/db/pool";
 import type { CompanyContext } from "@/server/context";
 
+/** Who did it: the signed-in user's company context without the rights. */
+export type AuditActor = Omit<CompanyContext, "permissions">;
+
 export type AuditEntry = {
   /** "<entity>.<verb>", e.g. "product.delete", "category.update". */
   action: `${string}.${string}`;
@@ -18,7 +21,7 @@ export type AuditEntry = {
  * Appends a row to the company's action log (audit_log is append-only in the database).
  * Pass the transaction client when the change runs in one, so the change and its record commit together.
  */
-export async function recordAudit(context: CompanyContext, entry: AuditEntry, runner: Pool | PoolClient = getPool()) {
+export async function recordAudit(context: AuditActor, entry: AuditEntry, runner: Pool | PoolClient = getPool()) {
   await runner.query(
     `insert into audit_log (company_id, actor_user_id, actor_name, action, entity_type, entity_id, summary, details)
      values ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -40,7 +43,7 @@ export async function recordAudit(context: CompanyContext, entry: AuditEntry, ru
  * Same rules as recordAudit(): pass the transaction client.
  */
 export async function recordAuditMany(
-  context: CompanyContext,
+  context: AuditActor,
   entries: AuditEntry[],
   runner: Pool | PoolClient = getPool(),
 ) {

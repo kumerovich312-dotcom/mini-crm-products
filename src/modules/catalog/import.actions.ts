@@ -31,7 +31,7 @@ import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { recordAudit } from "@/server/audit";
 import { ActionError, requirePermission, type CompanyContext } from "@/server/context";
 import { databaseRuleMessage } from "@/server/db-rules";
-import { can } from "@/server/permissions";
+import { has } from "@/server/permissions";
 import type { Category, CustomField, ProductStatus } from "@/types/database";
 
 // Import flow (all writes need the "catalog.import" permission):
@@ -524,9 +524,10 @@ function rowProblems(
 /** Categories and characteristics of the current company for the column and category matching. */
 export async function loadImportReferenceData(): Promise<ActionResult<ImportReferenceData>> {
   return runAction("Import reference data error", async () => {
-    const { companyId, role } = await requirePermission("catalog.import");
+    const context = await requirePermission("catalog.import");
+    const { companyId } = context;
     const [categories, customFields] = await Promise.all([listCategories(companyId), listCustomFields(companyId)]);
-    return { categories, customFields, canCreateCategories: can(role, "catalog.structure") };
+    return { categories, customFields, canCreateCategories: has(context, "catalog.structure") };
   });
 }
 
@@ -694,7 +695,7 @@ export async function importProductsChunk(importId: string, input: ImportChunkIn
       // New values of list characteristics go into their lists, like typing a new colour in the card.
       const missing = newOptionValues(toSave.map((item) => item.plan));
       if (missing.length > 0) {
-        if (!can(context.role, "catalog.structure")) {
+        if (!has(context, "catalog.structure")) {
           const { field, values } = missing[0];
           throw new ActionError(
             `Значений ${values.slice(0, 5).map((value) => `«${value}»`).join(", ")} нет в списке «${field.name}». ` +
