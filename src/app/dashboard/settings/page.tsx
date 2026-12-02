@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, Building2, Loader2, Save, Settings2, UploadCloud } from "lucide-react";
+import { Barcode, Bot, Building2, Loader2, Save, UploadCloud } from "lucide-react";
 
 import { PageHeader } from "@/components/page-header";
 import { CompanyLogoCard } from "@/components/settings/company-logo-card";
@@ -11,8 +11,20 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { getErrorMessage, logAppError } from "@/lib/errors";
+import {
+  MAX_SKU_DIGITS,
+  MAX_SKU_NUMBER,
+  MIN_SKU_DIGITS,
+  SKU_PREFIX_PATTERN,
+  formatSku,
+} from "@/modules/catalog/sku-format";
+import { gtinCheckDigit } from "@/modules/catalog/variant-helpers";
 
-import { getCompanySettings, updateCompanySettings } from "@/modules/company/settings.actions";
+import {
+  getCompanySettings,
+  updateCompanySettings,
+  type CompanySettings,
+} from "@/modules/company/settings.actions";
 
 type SettingsState = {
   companyName: string;
@@ -20,7 +32,9 @@ type SettingsState = {
   companyCode: string;
   technicalCompanyId: string;
   skuPrefix: string;
-  skuRandomDigits: string;
+  skuNumberDigits: string;
+  skuNextNumber: string;
+  variantSkuMode: CompanySettings["variant_sku_mode"];
   currency: string;
 };
 
@@ -29,10 +43,34 @@ const initialSettings: SettingsState = {
   companySlug: "",
   companyCode: "",
   technicalCompanyId: "",
-  skuPrefix: "JWL",
-  skuRandomDigits: "4",
+  skuPrefix: "",
+  skuNumberDigits: "5",
+  skuNextNumber: "1",
+  variantSkuMode: "values",
   currency: "KGS",
 };
+
+const SKU_DIGIT_OPTIONS = Array.from({ length: MAX_SKU_DIGITS - MIN_SKU_DIGITS + 1 }, (_, index) => MIN_SKU_DIGITS + index);
+
+function stateFromCompany(company: CompanySettings): SettingsState {
+  return {
+    companyName: company.name,
+    companySlug: company.slug,
+    companyCode: company.company_code ?? "",
+    technicalCompanyId: company.id,
+    skuPrefix: company.sku_prefix,
+    skuNumberDigits: String(company.sku_number_digits),
+    skuNextNumber: String(company.sku_next_number),
+    variantSkuMode: company.variant_sku_mode,
+    currency: company.currency,
+  };
+}
+
+/** The shop's own EAN-13 for a counter value: 20 + ten digits + check digit. */
+function ownBarcode(counter: number) {
+  const body = `20${String(counter).padStart(10, "0")}`;
+  return `${body}${gtinCheckDigit(body)}`;
+}
 
 const selectClass = selectClassName;
 
@@ -52,11 +90,16 @@ function FieldLabel({ children, htmlFor }: { children: React.ReactNode; htmlFor?
   );
 }
 
-function buildExampleSku(prefix: string, digits: string) {
-  const length = Number(digits) || 4;
-  const exampleDigits = "493718".slice(0, length);
-
-  return `${prefix || "JWL"}-001-${exampleDigits}`;
+function ExampleLine({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <span className="text-sm text-muted-foreground">{label}</span>
+      <span className="text-right">
+        <span className="font-mono text-base font-semibold text-blue-700">{value}</span>
+        {note ? <span className="ml-2 text-xs text-muted-foreground">{note}</span> : null}
+      </span>
+    </div>
+  );
 }
 
 export default function SettingsPage() {
@@ -72,6 +115,9 @@ export default function SettingsPage() {
   const [telegramCode, setTelegramCode] = useState<string | null>(null);
   const [telegramCodeExpiresAt, setTelegramCodeExpiresAt] = useState<string | null>(null);
   const [isGeneratingTelegramCode, setIsGeneratingTelegramCode] = useState(false);
+  // Counters as loaded: the SKU counter is sent only when changed here (it moves on as products are created).
+  const [loadedSkuNextNumber, setLoadedSkuNextNumber] = useState("1");
+  const [barcodeNextNumber, setBarcodeNextNumber] = useState(1);
 
   function updateSetting<K extends keyof SettingsState>(field: K, value: SettingsState[K]) {
     setSettings((current) => ({ ...current, [field]: value }));
@@ -96,15 +142,9 @@ export default function SettingsPage() {
       const { company, isTelegramConnected, logoUrl: currentLogoUrl } = result.data;
       setLogoUrl(currentLogoUrl);
 
-      setSettings({
-        companyName: company.name,
-        companySlug: company.slug,
-        companyCode: company.company_code ?? "",
-        technicalCompanyId: company.id,
-        skuPrefix: company.sku_prefix,
-        skuRandomDigits: String(company.sku_random_digits ?? 4),
-        currency: company.currency,
-      });
+      setSettings(stateFromCompany(company));
+      setLoadedSkuNextNumber(String(company.sku_next_number));
+      setBarcodeNextNumber(company.barcode_next_number);
       setIsTelegramConnected(isTelegramConnected);
     } catch (error) {
       logAppError("Settings load error", error);
@@ -133,12 +173,13 @@ export default function SettingsPage() {
       nextErrors.companySlug = "Slug может содержать латиницу, цифры и дефис";
     }
 
-    if (!/^[a-zA-Z0-9]{2,6}$/.test(settings.skuPrefix.trim())) {
-      nextErrors.skuPrefix = "Префикс: латиница и цифры, 2-6 символов";
+    if (!SKU_PREFIX_PATTERN.test(settings.skuPrefix.trim().toUpperCase())) {
+      nextErrors.skuPrefix = "Латиница и цифры, от 2 до 6 символов";
     }
 
-    if (!["4", "5", "6"].includes(settings.skuRandomDigits)) {
-      nextErrors.skuRandomDigits = "Длина случайной части SKU должна быть 4, 5 или 6";
+    const nextNumber = Number(settings.skuNextNumber);
+    if (!/^\d+$/.test(settings.skuNextNumber) || nextNumber < 1 || nextNumber > MAX_SKU_NUMBER) {
+      nextErrors.skuNextNumber = "Целое число от 1";
     }
 
     setErrors(nextErrors);
@@ -160,7 +201,9 @@ export default function SettingsPage() {
         name: settings.companyName.trim(),
         slug: settings.companySlug.trim().toLowerCase(),
         skuPrefix: settings.skuPrefix.trim().toUpperCase(),
-        skuRandomDigits: Number(settings.skuRandomDigits),
+        skuNumberDigits: Number(settings.skuNumberDigits),
+        skuNextNumber: settings.skuNextNumber === loadedSkuNextNumber ? null : Number(settings.skuNextNumber),
+        variantSkuMode: settings.variantSkuMode,
         currency: settings.currency,
       });
 
@@ -171,15 +214,9 @@ export default function SettingsPage() {
 
       const company = result.data;
 
-      setSettings({
-        companyName: company.name,
-        companySlug: company.slug,
-        companyCode: company.company_code ?? settings.companyCode,
-        technicalCompanyId: company.id,
-        skuPrefix: company.sku_prefix,
-        skuRandomDigits: String(company.sku_random_digits),
-        currency: company.currency,
-      });
+      setSettings(stateFromCompany(company));
+      setLoadedSkuNextNumber(String(company.sku_next_number));
+      setBarcodeNextNumber(company.barcode_next_number);
       setSuccessMessage("Настройки сохранены");
       // The side menu shows the company name: re-render the server layout.
       router.refresh();
@@ -224,13 +261,16 @@ export default function SettingsPage() {
     }
   }
 
-  const exampleSku = buildExampleSku(settings.skuPrefix, settings.skuRandomDigits);
+  const examplePrefix = settings.skuPrefix.trim().toUpperCase() || "ABC";
+  const exampleNumber = Number(settings.skuNextNumber) >= 1 ? Number(settings.skuNextNumber) : 1;
+  const exampleSku = formatSku(examplePrefix, Number(settings.skuNumberDigits), exampleNumber);
+  const exampleVariantSku = settings.variantSkuMode === "values" ? `${exampleSku}-38` : `${exampleSku}-1`;
 
   return (
     <>
       <PageHeader
         title="Настройки"
-        description="Компания, логотип, артикулы и валюта."
+        description="Компания, логотип, артикулы, штрих-коды и валюта."
         action={
           <Button onClick={() => void saveSettings()} disabled={isLoading || isSaving}>
             {isSaving ? <Loader2 className="animate-spin" /> : <Save />}
@@ -266,7 +306,7 @@ export default function SettingsPage() {
                 <SectionIcon icon={Building2} />
                 <div>
                   <CardTitle>Компания</CardTitle>
-                  <CardDescription>Основные данные компании для каталога и артикулов.</CardDescription>
+                  <CardDescription>Название, адрес в системе и валюта.</CardDescription>
                 </div>
               </div>
             </CardHeader>
@@ -324,42 +364,101 @@ export default function SettingsPage() {
           <Card>
             <CardHeader>
               <div className="flex items-center gap-3">
-                <SectionIcon icon={Settings2} />
+                <SectionIcon icon={Barcode} />
                 <div>
-                  <CardTitle>Артикулы</CardTitle>
-                  <CardDescription>Новые товары используют шаблон [ПРЕФИКС]-[КОД_КАТЕГОРИИ]-[СЛУЧАЙНЫЕ_ЦИФРЫ].</CardDescription>
+                  <CardTitle>Артикулы и штрих-коды</CardTitle>
+                  <CardDescription>
+                    Как система называет новые товары и какие коды печатает на наклейках.
+                  </CardDescription>
                 </div>
               </div>
             </CardHeader>
             <CardContent className="space-y-5">
-              <div className="rounded-lg border bg-blue-50 p-4">
-                <p className="text-sm text-muted-foreground">Пример артикула</p>
-                <p className="mt-1 font-mono text-lg font-semibold text-blue-700">{exampleSku}</p>
+              <div className="space-y-2 rounded-lg border bg-blue-50 p-4">
+                <ExampleLine label="Следующий товар" value={exampleSku} />
+                <ExampleLine
+                  label="Его вариант (например, размер 38)"
+                  value={exampleVariantSku}
+                />
+                <ExampleLine label="Штрих-код следующего товара" value={ownBarcode(barcodeNextNumber)} note="EAN-13" />
               </div>
+
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
-                  <FieldLabel htmlFor="sku-prefix">Префикс компании</FieldLabel>
+                  <FieldLabel htmlFor="sku-prefix">Префикс артикула</FieldLabel>
                   <Input
                     id="sku-prefix"
                     value={settings.skuPrefix}
+                    maxLength={6}
                     onChange={(event) => updateSetting("skuPrefix", event.target.value.toUpperCase())}
                   />
-                  {errors.skuPrefix ? <p className="text-xs text-red-600">{errors.skuPrefix}</p> : null}
+                  {errors.skuPrefix ? (
+                    <p className="text-xs text-red-600">{errors.skuPrefix}</p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">Латиница и цифры, от 2 до 6 символов.</p>
+                  )}
                 </div>
                 <div className="space-y-2">
-                  <FieldLabel htmlFor="sku-random-digits">Длина случайной части SKU</FieldLabel>
+                  <FieldLabel htmlFor="sku-digits">Цифр в номере</FieldLabel>
                   <select
-                    id="sku-random-digits"
+                    id="sku-digits"
                     className={selectClass}
-                    value={settings.skuRandomDigits}
-                    onChange={(event) => updateSetting("skuRandomDigits", event.target.value)}
+                    value={settings.skuNumberDigits}
+                    onChange={(event) => updateSetting("skuNumberDigits", event.target.value)}
                   >
-                    <option value="4">4 цифры</option>
-                    <option value="5">5 цифр</option>
-                    <option value="6">6 цифр</option>
+                    {SKU_DIGIT_OPTIONS.map((digits) => (
+                      <option key={digits} value={String(digits)}>
+                        {digits} — {formatSku(examplePrefix, digits, 1)}
+                      </option>
+                    ))}
                   </select>
-                  {errors.skuRandomDigits ? <p className="text-xs text-red-600">{errors.skuRandomDigits}</p> : null}
+                  <p className="text-xs text-muted-foreground">Недостающие цифры дополняются нулями слева.</p>
                 </div>
+                <div className="space-y-2">
+                  <FieldLabel htmlFor="sku-next-number">Следующий номер</FieldLabel>
+                  <Input
+                    id="sku-next-number"
+                    inputMode="numeric"
+                    value={settings.skuNextNumber}
+                    onChange={(event) => updateSetting("skuNextNumber", event.target.value.replace(/\D/g, ""))}
+                  />
+                  {errors.skuNextNumber ? (
+                    <p className="text-xs text-red-600">{errors.skuNextNumber}</p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Растёт сам с каждым новым товаром. Занятые номера пропускаются.
+                    </p>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  <FieldLabel htmlFor="variant-sku-mode">Артикулы вариантов</FieldLabel>
+                  <select
+                    id="variant-sku-mode"
+                    className={selectClass}
+                    value={settings.variantSkuMode}
+                    onChange={(event) =>
+                      updateSetting("variantSkuMode", event.target.value as SettingsState["variantSkuMode"])
+                    }
+                  >
+                    <option value="values">По значениям: {exampleSku}-38</option>
+                    <option value="number">По порядку: {exampleSku}-1, -2…</option>
+                  </select>
+                  <p className="text-xs text-muted-foreground">По значениям — размер, цвет латиницей: …-38-CHERNYY.</p>
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-lg border bg-slate-50 p-4 text-sm text-muted-foreground">
+                <p>
+                  <span className="font-medium text-foreground">Артикул</span> можно вписать вручную в карточке
+                  товара. Изменение настроек не трогает уже выданные артикулы — они напечатаны на наклейках и известны
+                  ботам.
+                </p>
+                <p>
+                  <span className="font-medium text-foreground">Штрих-код</span> есть у каждого товара и у каждого
+                  варианта. Система выдаёт свой EAN-13, который начинается с 20: такие коды предназначены для
+                  использования внутри магазина. Если на товаре уже есть заводской штрих-код, впишите его в карточке
+                  товара — тогда клеить свою наклейку не нужно.
+                </p>
               </div>
             </CardContent>
           </Card>
@@ -377,7 +476,7 @@ export default function SettingsPage() {
             <CardContent>
               <div className="rounded-lg border bg-slate-50 p-4 text-sm text-muted-foreground">
                 Переключатели обработки медиа, Telegram и лимитов API скрыты как рабочие настройки, чтобы не создавать
-                ощущение сохранения без влияния на продукт. Сейчас реально сохраняются настройки компании, валюты и SKU.
+                ощущение сохранения без влияния на продукт. Сейчас реально сохраняются настройки компании, валюты, артикулов и штрих-кодов.
               </div>
             </CardContent>
           </Card>

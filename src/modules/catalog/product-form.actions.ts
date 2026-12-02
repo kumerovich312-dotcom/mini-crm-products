@@ -1,6 +1,5 @@
 "use server";
 
-import { randomInt } from "node:crypto";
 import { stat } from "node:fs/promises";
 
 import type { Pool, PoolClient } from "pg";
@@ -9,19 +8,28 @@ import { getPool } from "@/lib/db/pool";
 import { resolveMediaPath } from "@/lib/media";
 import { mediaPublicUrl } from "@/lib/media-client";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
-import { getCompany, listCategories, listCustomFields } from "@/modules/catalog/queries";
+import { listCategories, listCustomFields } from "@/modules/catalog/queries";
+import { formatSku } from "@/modules/catalog/sku-format";
 import { recordAudit, type AuditEntry } from "@/server/audit";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
 import { can } from "@/server/permissions";
-import { parseMoney, parseQuantity, type ProductVariantsInput } from "@/modules/catalog/variant-helpers";
+import {
+  barcodeProblem,
+  cleanBarcode,
+  parseMoney,
+  parseQuantity,
+  type ProductVariantsInput,
+} from "@/modules/catalog/variant-helpers";
 import {
   addMissingOptionValues,
+  assertBarcodesFree,
   cleanVariantsInput,
   listProductVariants,
   missingOptionValues,
   prepareVariantSkus,
   replaceProductVariants,
   type CleanVariantRow,
+  type VariantSkuMode,
 } from "@/modules/catalog/variants";
 import type {
   Category,
@@ -45,6 +53,10 @@ export type ProductFormData = {
   customFields: CustomField[];
   /** May type new values for variant characteristics (they are added to the characteristic's list). */
   canAddOptionValues: boolean;
+  /** The SKU a new product would get now, e.g. ABC-00125 (shown as a hint; not reserved). */
+  nextSku: string;
+  /** How empty variant SKUs are filled: ABC-00125-38 or ABC-00125-1 (settings). */
+  variantSkuMode: VariantSkuMode;
 };
 
 export type ProductEditData = {
@@ -60,12 +72,17 @@ export type ProductSaveInput = {
   /** Set when editing an existing product; empty for a new one. */
   productId?: string | null;
   name: string;
-  /** Empty to generate a new SKU on the server. */
+  /** Empty: the next SKU of the company (settings: prefix and counter). */
   sku: string;
   categoryId: string;
   price: string | number;
   /** Stock of a simple product; ignored when the product has variants. */
   stock: string | number;
+  /**
+   * Barcode of a simple product (variants carry their own). Not sent: keep the current one;
+   * empty: the shop's own EAN-13 is given.
+   */
+  barcode?: string | null;
   status: ProductStatus;
   description: string;
   keywords: string[];
@@ -97,8 +114,7 @@ const MEDIA_LIMITS: Record<MediaType, { max: number; message: string }> = {
 // numeric(12, 2) of custom number values holds values below 10^10.
 const MAX_NUMERIC = 1e10;
 const MAX_INTEGER = 2_147_483_647;
-const SKU_ATTEMPTS = 20;
-const SKU_GENERATION_ERROR = "Не удалось сгенерировать уникальный артикул, попробуйте ещё раз";
+const SKU_TAKEN_ERROR = "Такой артикул уже есть у другого товара.";
 const CUSTOM_FIELDS_ERROR = "Проверьте пользовательские поля.";
 
 function isUuid(value: unknown): value is string {
@@ -139,6 +155,10 @@ function cleanProductInput(input: ProductSaveInput) {
 
   const canShowInApi = status === "active" || status === "out_of_stock";
 
+  const barcode = input.barcode === undefined || input.barcode === null ? null : cleanBarcode(input.barcode);
+  const barcodeError = barcode === null ? null : barcodeProblem(barcode);
+  if (barcodeError) throw new ActionError(barcodeError);
+
   return {
     productId: optionalProductId(input.productId),
     name,
@@ -150,6 +170,7 @@ function cleanProductInput(input: ProductSaveInput) {
     description: String(input.description ?? "").trim() || null,
     keywords,
     isVisibleInApi: canShowInApi ? input.showInApi === true : false,
+    barcode,
   };
 }
 
@@ -200,28 +221,38 @@ async function storedFileSize(path: string) {
   }
 }
 
-function randomDigits(length: number) {
-  return randomInt(0, 10 ** length)
-    .toString()
-    .padStart(length, "0");
-}
-
-/** A `<prefix>-<category code>-<digits>` SKU that no other product of the company uses, or null. */
-async function findFreeSku(
+/**
+ * The SKU the next product would get (catalog_next_sku() without using the number up):
+ * the first of the next numbers that nobody has typed by hand. Also the variant SKU setting.
+ */
+async function companySkuRule(
   db: Pool | PoolClient,
   companyId: string,
-  categoryCode: string,
-  excludeProductId: string | null,
-): Promise<string | null> {
-  const company = await getCompany(companyId);
-  const digits = [4, 5, 6].includes(company.sku_random_digits) ? company.sku_random_digits : 4;
-
-  for (let attempt = 0; attempt < SKU_ATTEMPTS; attempt += 1) {
-    const candidate = `${company.sku_prefix}-${categoryCode}-${randomDigits(digits)}`.toUpperCase();
-    if (!(await isSkuTaken(db, companyId, candidate, excludeProductId))) return candidate;
-  }
-
-  return null;
+): Promise<{ nextSku: string; variantSkuMode: VariantSkuMode }> {
+  const company = await db.query<{
+    sku_prefix: string;
+    sku_number_digits: number;
+    sku_next_number: number;
+    variant_sku_mode: VariantSkuMode;
+  }>("select sku_prefix, sku_number_digits, sku_next_number, variant_sku_mode from companies where id = $1", [
+    companyId,
+  ]);
+  const row = company.rows[0];
+  if (!row) return { nextSku: "", variantSkuMode: "values" };
+  const candidates = Array.from({ length: 50 }, (_, index) =>
+    formatSku(row.sku_prefix, row.sku_number_digits, row.sku_next_number + index),
+  );
+  const taken = await db.query<{ sku: string }>(
+    `select sku from products where company_id = $1 and sku = any($2::text[])
+     union
+     select sku from product_variants where company_id = $1 and sku = any($2::text[])`,
+    [companyId, candidates],
+  );
+  const used = new Set(taken.rows.map((item) => item.sku));
+  return {
+    nextSku: candidates.find((sku) => !used.has(sku)) ?? candidates[0],
+    variantSkuMode: row.variant_sku_mode,
+  };
 }
 
 /** A SKU is taken by another product or by a variant of another product. */
@@ -267,9 +298,13 @@ function describeProductSave(
   after: AuditedProductFields,
   variantCount: number,
   variantChange: { from: string; to: string } | null,
+  barcodeChange: { from: string; to: string } | null,
 ): AuditEntry {
   const label = `«${after.name}» (${after.sku})`;
   if (!before) {
+    const details: Record<string, unknown> = {};
+    if (variantCount > 0 && variantChange) details.variants = variantChange.to;
+    if (barcodeChange) details.barcodes = barcodeChange.to;
     return {
       action: "product.create",
       entityType: "product",
@@ -277,7 +312,7 @@ function describeProductSave(
       summary:
         `Создан товар ${label}, цена ${after.price}, остаток ${after.stock}` +
         (variantCount > 0 ? `, вариантов: ${variantCount}` : ""),
-      details: variantCount > 0 && variantChange ? { variants: variantChange.to } : undefined,
+      details: Object.keys(details).length > 0 ? details : undefined,
     };
   }
 
@@ -287,11 +322,13 @@ function describeProductSave(
     changes[key] = key === "description" ? "изменено" : { from: before[key], to: after[key] };
   }
   if (variantChange) changes.variants = variantChange;
+  if (barcodeChange) changes.barcodes = barcodeChange;
 
   const notes: string[] = [];
   if (changes.price) notes.push(`цена ${before.price} → ${after.price}`);
   if (changes.stock) notes.push(`остаток ${before.stock} → ${after.stock}`);
   if (variantChange) notes.push("варианты");
+  if (barcodeChange) notes.push("штрих-коды");
   return {
     action: "product.update",
     entityType: "product",
@@ -309,8 +346,12 @@ function describeProductSave(
 export async function getProductFormData(): Promise<ActionResult<ProductFormData>> {
   return runAction("Product form data error", async () => {
     const { companyId, role } = await requireCompany();
-    const [categories, customFields] = await Promise.all([listCategories(companyId), listCustomFields(companyId)]);
-    return { companyId, categories, customFields, canAddOptionValues: can(role, "catalog.structure") };
+    const [categories, customFields, skuRule] = await Promise.all([
+      listCategories(companyId),
+      listCustomFields(companyId),
+      companySkuRule(getPool(), companyId),
+    ]);
+    return { companyId, categories, customFields, canAddOptionValues: can(role, "catalog.structure"), ...skuRule };
   });
 }
 
@@ -347,39 +388,14 @@ export async function getProductForEdit(productId: string): Promise<ActionResult
   });
 }
 
-/**
- * Generates a SKU for the category that is free within the company.
- * `excludeProductId` lets the product being edited keep a SKU it already owns.
- */
-export async function generateProductSku(
-  categoryId: string,
-  excludeProductId?: string | null,
-): Promise<ActionResult<string>> {
-  return runAction("Product SKU generation error", async () => {
-    const { companyId } = await requireCompany();
-    if (!isUuid(categoryId)) throw new ActionError("Выбранная категория не найдена в текущей компании.");
-    const excludeId = optionalProductId(excludeProductId);
-
-    const pool = getPool();
-    const category = await pool.query<{ code: string }>("select code from categories where id = $1 and company_id = $2", [
-      categoryId,
-      companyId,
-    ]);
-    if (!category.rows[0]) throw new ActionError("Выбранная категория не найдена в текущей компании.");
-
-    const sku = await findFreeSku(pool, companyId, category.rows[0].code, excludeId);
-    if (!sku) throw new ActionError(SKU_GENERATION_ERROR);
-    return sku;
-  });
-}
-
 // ---------------------------------------------------------------------------
 // Writes
 // ---------------------------------------------------------------------------
 
 /**
  * Creates or updates a product together with its keywords, custom field values and variants in
- * one transaction. Checks (or generates) the SKU on the server. Returns the saved id and SKU.
+ * one transaction. An empty SKU gets the company's next number (catalog_next_sku()), an empty
+ * barcode the shop's own EAN-13. Returns the saved id and SKU.
  * The product's stock is the total of its variants (kept by the database).
  */
 export async function saveProduct(input: ProductSaveInput): Promise<ActionResult<{ id: string; sku: string }>> {
@@ -391,11 +407,15 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
       input.customValues && typeof input.customValues === "object" ? input.customValues : {};
 
     return withTransaction(async (client) => {
-      const category = await client.query<{ code: string }>(
-        "select code from categories where id = $1 and company_id = $2",
+      const category = await client.query<{ variant_sku_mode: VariantSkuMode }>(
+        `select c.variant_sku_mode
+         from categories cat
+         join companies c on c.id = cat.company_id
+         where cat.id = $1 and cat.company_id = $2`,
         [value.categoryId, companyId],
       );
       if (!category.rows[0]) throw new ActionError("Выбранная категория не найдена в текущей компании.");
+      const variantSkuMode = category.rows[0].variant_sku_mode;
 
       let before: AuditedProductFields | null = null;
       if (value.productId) {
@@ -409,11 +429,10 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
 
       let sku = value.sku;
       if (!sku) {
-        const generated = await findFreeSku(client, companyId, category.rows[0].code, value.productId);
-        if (!generated) throw new ActionError(SKU_GENERATION_ERROR);
-        sku = generated;
+        const next = await client.query<{ sku: string }>("select catalog_next_sku($1) as sku", [companyId]);
+        sku = next.rows[0].sku;
       } else if (await isSkuTaken(client, companyId, sku, value.productId)) {
-        throw new ActionError("SKU уже используется внутри компании.", 409);
+        throw new ActionError(SKU_TAKEN_ERROR, 409);
       }
 
       // Validate every custom value and the variants before writing anything.
@@ -473,7 +492,7 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
         productId = saved.rows[0].id;
       } catch (error) {
         if ((error as { code?: unknown }).code === "23505") {
-          throw new ActionError("SKU уже используется внутри компании.", 409);
+          throw new ActionError(SKU_TAKEN_ERROR, 409);
         }
         throw error;
       }
@@ -505,16 +524,24 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
 
       let desired: CleanVariantRow[];
       if (variants) {
-        await prepareVariantSkus(client, companyId, productId, sku, variants);
+        await prepareVariantSkus(client, companyId, productId, sku, variants, variantSkuMode);
         desired = variants.rows;
       } else {
-        desired = [{ id: null, options: {}, sku, price: null, stock: value.stock, isActive: true }];
+        // A new product already got its own barcode when it was inserted: an empty field keeps it.
+        const barcode = value.productId ? value.barcode : value.barcode || null;
+        desired = [{ id: null, options: {}, sku, price: null, stock: value.stock, isActive: true, barcode }];
       }
+      await assertBarcodesFree(
+        client,
+        companyId,
+        productId,
+        desired.map((row) => row.barcode),
+      );
       // Labels in the log follow the characteristics' order, also for axes the product no longer uses.
       const fieldOrder = [...fields.rows]
         .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "ru"))
         .map((field) => field.id);
-      const variantChange = await replaceProductVariants(client, companyId, productId, desired, fieldOrder);
+      const change = await replaceProductVariants(client, companyId, productId, desired, fieldOrder);
       const totalStock = Math.round(desired.reduce((sum, row) => sum + row.stock, 0) * 1000) / 1000;
 
       const after: AuditedProductFields = {
@@ -530,7 +557,7 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
       };
       await recordAudit(
         context,
-        describeProductSave(productId, before, after, variants ? desired.length : 0, variantChange),
+        describeProductSave(productId, before, after, variants ? desired.length : 0, change.variants, change.barcodes),
         client,
       );
 

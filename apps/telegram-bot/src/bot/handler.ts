@@ -578,8 +578,14 @@ function getExtension(filePath: string, fallback: string) {
   return dotIndex === -1 ? fallback : cleanPath.slice(dotIndex).toLowerCase();
 }
 
-function generateSkuDigits(length: number) {
-  return Math.floor(Math.random() * 10 ** length).toString().padStart(length, "0");
+/**
+ * The SKU the next product will most likely get (the database gives the real one on save and
+ * skips numbers typed by hand): ABC-00124.
+ */
+function nextSkuPreview(company: Company) {
+  const number = String(company.sku_next_number ?? 1);
+  const digits = company.sku_number_digits ?? 5;
+  return `${company.sku_prefix.toUpperCase()}-${number.length >= digits ? number : number.padStart(digits, "0")}`;
 }
 
 function parsePrice(value: string) {
@@ -662,7 +668,7 @@ function isWeightField(field: CustomField) {
 }
 
 function draftCategoryLabel(category: Category | null) {
-  return category ? `${category.code} · ${category.name}` : notSpecified("female");
+  return category ? category.name : notSpecified("female");
 }
 
 function draftSummaryLines(draft: TelegramDraft, category: Category | null, fields: CustomField[] = []) {
@@ -993,7 +999,7 @@ async function sendCategoryKeyboard(
     await sendMessage(chatId, "Сначала создайте категорию в CRM.");
     return false;
   }
-  const rows = categories.map((category) => [{ text: `${category.code} · ${category.name}`, callback_data: `cat:${category.id}` }]);
+  const rows = categories.map((category) => [{ text: category.name, callback_data: `cat:${category.id}` }]);
   if (options.draft?.mode === "add") {
     await renderAddWizardScreen({
       db,
@@ -1054,17 +1060,6 @@ async function uploadDraftMediaFromMessage(
   if (!media) return null;
   const item = await uploadTelegramMedia(db, draft.company_id, draft.id, media.fileId, media.mediaType);
   return updateDraft(db, draft, { media: [...(draft.media ?? []), item], step: nextStep });
-}
-
-async function buildUniqueSku(db: ReturnType<typeof getDatabase>, company: Company, category: Category) {
-  const randomDigits = company.sku_random_digits ?? 4;
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    const sku = `${company.sku_prefix}-${category.code}-${generateSkuDigits(randomDigits)}`.toUpperCase();
-    const { data, error } = await db.from("products").select("id").eq("company_id", company.id).eq("sku", sku);
-    if (error) throw error;
-    if (!data || data.length === 0) return sku;
-  }
-  return null;
 }
 
 async function getCompanyAndCategory(db: ReturnType<typeof getDatabase>, draft: TelegramDraft) {
@@ -1203,11 +1198,6 @@ async function showAddPreview(
   options: { connection?: TelegramConnection | null; messageId?: number | null; forceNew?: boolean } = {},
 ) {
   const { company, category } = await getCompanyAndCategory(db, draft);
-  const sku = await buildUniqueSku(db, company, category);
-  if (!sku) {
-    await sendMessage(chatId, "Не удалось сгенерировать SKU. Попробуйте ещё раз.");
-    return;
-  }
   const fields = await getCustomFields(db, draft.company_id);
   const customLines = fields
     .filter((field) => draft.custom_values?.[field.id] !== undefined)
@@ -1215,7 +1205,7 @@ async function showAddPreview(
   const text = [
     "Предпросмотр товара",
     "",
-    `SKU: ${sku}`,
+    `🆔 Артикул: ${nextSkuPreview(company)} (присвоится при сохранении)`,
     `📦 Название: ${draft.name?.trim() || notSpecified("male")}`,
     `🏷 Категория: ${draftCategoryLabel(category)}`,
     `💰 Цена: ${formatMoney(draft.price)}`,
@@ -1234,7 +1224,7 @@ async function showAddPreview(
     text,
     rows: [
       [
-        { text: "✅ Сохранить товар", callback_data: `d:save:${sku}` },
+        { text: "✅ Сохранить товар", callback_data: "d:save" },
         { text: "✏️ Изменить", callback_data: "d:edit" },
       ],
     ],
@@ -1264,17 +1254,16 @@ async function saveCustomValues(db: ReturnType<typeof getDatabase>, draft: Teleg
   if (error) throw error;
 }
 
-async function saveDraftAsProduct(db: ReturnType<typeof getDatabase>, draft: TelegramDraft, preferredSku?: string) {
+async function saveDraftAsProduct(db: ReturnType<typeof getDatabase>, draft: TelegramDraft) {
   if (!draft.name?.trim()) throw new Error("Название товара не заполнено.");
-  const { company, category } = await getCompanyAndCategory(db, draft);
-  const sku = preferredSku ?? (await buildUniqueSku(db, company, category));
-  if (!sku) throw new Error("Не удалось сгенерировать уникальный SKU.");
+  const { category } = await getCompanyAndCategory(db, draft);
   const { data: productData, error: productError } = await db
     .from("products")
     .insert({
       company_id: draft.company_id,
       category_id: category.id,
-      sku,
+      // The database gives the company's next SKU (catalog_next_sku(), same as the web card and import).
+      sku: null,
       name: draft.name.trim(),
       price: Number(draft.price) || 0,
       stock: Number(draft.stock) || 0,
@@ -1283,10 +1272,11 @@ async function saveDraftAsProduct(db: ReturnType<typeof getDatabase>, draft: Tel
       keywords: Array.isArray(draft.keywords) ? draft.keywords : [],
       is_visible_in_api: false,
     })
-    .select("id")
+    .select("id, sku")
     .single();
   if (productError) throw productError;
   const productId = productData.id as string;
+  const sku = productData.sku as string;
   const mediaRows = (draft.media ?? []).map((item, index) => {
     const extension = getExtension(item.file_name, item.media_type === "photo" ? ".jpg" : ".mp4");
     return {
@@ -2188,9 +2178,8 @@ async function showVoicePreview(
   const attributes = getVoiceAttributes(draft);
   const transcript = getVoiceTranscript(draft);
   const weight = getVoiceWeight(draft);
-  const sku = missing.length === 0 ? await buildUniqueSku(db, (await getCompanyAndCategory(db, draft)).company, category as Category) : null;
   const rows: InlineButton[][] = [
-    ...(missing.length === 0 && sku ? [[{ text: "✅ Сохранить", callback_data: `d:save:${sku}` }]] : []),
+    ...(missing.length === 0 ? [[{ text: "✅ Сохранить", callback_data: "d:save" }]] : []),
     [
       { text: "✏️ Исправить поле", callback_data: "voice:edit" },
       { text: "🎙 Продиктовать ещё", callback_data: "voice:again" },
@@ -3418,9 +3407,10 @@ async function handleCallback(db: ReturnType<typeof getDatabase>, callback: Tele
     return showAddPreview(db, chatId, previewDraft, { connection, messageId: callback.message?.message_id });
   }
   if (data.startsWith("cfb:") || data.startsWith("cfo:") || data.startsWith("cfs:")) return handleCustomCallback(db, chatId, data, draft, { connection, messageId: callback.message?.message_id });
-  if (data.startsWith("d:save:")) {
+  // "d:save:<sku>" is the old button form (messages sent before the SKU counter); the SKU in it is ignored.
+  if (data === "d:save" || data.startsWith("d:save:")) {
     if (!draft) return sendMessage(chatId, "Черновик не найден.");
-    const result = await saveDraftAsProduct(db, draft, data.slice(7));
+    const result = await saveDraftAsProduct(db, draft);
     if (callbackIdForAction) await answerCallbackQuery(callbackIdForAction, `Товар сохранён как черновик: ${result.sku}`, chatId);
     return showMainMenu(db, chatId, connection, { messageId: callback.message?.message_id });
   }

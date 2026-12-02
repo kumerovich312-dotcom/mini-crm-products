@@ -59,11 +59,11 @@ export function categoryPathLabel(row: { path: string[] }) {
   return row.path.join(" › ");
 }
 
-/** Options for a category <select>: tree order, each level indented, code in brackets. */
-export function categorySelectOptions<T extends TreeNode & { code: string }>(categories: T[]) {
+/** Options for a category <select>: tree order, each level indented. */
+export function categorySelectOptions<T extends TreeNode>(categories: T[]) {
   return flattenCategoryTree(categories).map((row) => ({
     id: row.id,
-    label: `${"— ".repeat(row.depth)}${row.name} (${row.code})`,
+    label: `${"— ".repeat(row.depth)}${row.name}`,
     path: categoryPathLabel(row),
   }));
 }

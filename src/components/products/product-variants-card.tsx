@@ -14,6 +14,8 @@ import {
   MAX_OPTION_VALUE_LENGTH,
   MAX_VARIANT_AXES,
   MAX_VARIANTS,
+  barcodeProblem,
+  cleanBarcode,
   combineVariantValues,
   formatQuantity,
   parseQuantity,
@@ -26,10 +28,18 @@ import type { CustomField, ProductVariant, VariantOptions } from "@/types/databa
 
 // ---------------------------------------------------------------------------
 // State: the rows are every combination of the chosen values, minus the ones the user removed.
-// What the user typed for a row (SKU, price, stock) is kept by the row's options.
+// What the user typed for a row (SKU, barcode, price, stock) is kept by the row's options.
 // ---------------------------------------------------------------------------
 
-export type VariantRowData = { id: string | null; sku: string; price: string; stock: string; isActive: boolean };
+export type VariantRowData = {
+  id: string | null;
+  sku: string;
+  /** Empty: the shop's own EAN-13 is given on save (a new one when an existing code is cleared). */
+  barcode: string;
+  price: string;
+  stock: string;
+  isActive: boolean;
+};
 
 export type VariantsState = {
   enabled: boolean;
@@ -45,7 +55,7 @@ export type VariantsState = {
 
 type VariantRow = { key: string; options: VariantOptions; data: VariantRowData };
 
-const EMPTY_ROW: VariantRowData = { id: null, sku: "", price: "", stock: "0", isActive: true };
+const EMPTY_ROW: VariantRowData = { id: null, sku: "", barcode: "", price: "", stock: "0", isActive: true };
 
 function fieldOptions(field: CustomField | undefined): string[] {
   return field && Array.isArray(field.options)
@@ -82,6 +92,7 @@ export function variantsStateFromProduct(variants: ProductVariant[], fields: Cus
     data[variantOptionsKey(variant.options)] = {
       id: variant.id,
       sku: variant.sku,
+      barcode: variant.barcode,
       price: variant.price === null ? "" : String(variant.price),
       stock: String(variant.stock),
       isActive: variant.is_active,
@@ -112,6 +123,7 @@ export function variantsPayload(state: VariantsState): ProductVariantsInput | nu
       id: row.data.id,
       options: row.options,
       sku: row.data.sku,
+      barcode: cleanBarcode(row.data.barcode),
       price: row.data.price,
       stock: row.data.stock,
       isActive: row.data.isActive,
@@ -130,6 +142,18 @@ export function variantsProblem(state: VariantsState, fields: CustomField[]): st
   if (rows.length > MAX_VARIANTS) return `Слишком много вариантов: ${rows.length}. Можно не больше ${MAX_VARIANTS}.`;
   const badStock = rows.find((row) => parseQuantity(row.data.stock) === null);
   if (badStock) return `Проверьте остаток варианта «${variantLabel(badStock.options, state.axes)}».`;
+  const seen = new Map<string, VariantRow>();
+  for (const row of rows) {
+    const code = cleanBarcode(row.data.barcode);
+    const problem = barcodeProblem(code);
+    if (problem) return `Вариант «${variantLabel(row.options, state.axes)}»: ${problem}`;
+    if (!code) continue;
+    const other = seen.get(code);
+    if (other) {
+      return `Штрих-код ${code} указан у вариантов «${variantLabel(other.options, state.axes)}» и «${variantLabel(row.options, state.axes)}».`;
+    }
+    seen.set(code, row);
+  }
   return null;
 }
 
@@ -161,6 +185,7 @@ export function ProductVariantsCard({
   onChange,
   onTurnOff,
   baseSku,
+  variantSkuMode,
   basePrice,
   simpleStock,
   canAddValues,
@@ -171,7 +196,10 @@ export function ProductVariantsCard({
   onChange: (next: VariantsState) => void;
   /** Variants switched off: the product keeps the total stock. */
   onTurnOff: (totalStock: number) => void;
+  /** The product SKU, or the one a new product will get. */
   baseSku: string;
+  /** Empty variant SKUs end with the values (…-38) or with a number (…-1). */
+  variantSkuMode: "values" | "number";
   basePrice: string;
   /** Stock of the product before it got variants, to remind the user to spread it. */
   simpleStock: string;
@@ -282,6 +310,22 @@ export function ProductVariantsCard({
     onChange({ ...state, data: { ...state.data, [row.key]: { ...row.data, ...patch } } });
   }
 
+  // What an empty SKU will become, the way the server fills it (prepareVariantSkus).
+  const autoSkus = new Map<string, string>();
+  const skuBase = baseSku.trim().toUpperCase() || "АРТИКУЛ";
+  const typedSkus = new Set(rows.map((row) => row.data.sku.trim().toUpperCase()).filter(Boolean));
+  let nextNumber = 1;
+  rows.forEach((row, index) => {
+    if (row.data.sku.trim()) return;
+    if (variantSkuMode === "number") {
+      while (typedSkus.has(`${skuBase}-${nextNumber}`)) nextNumber += 1;
+      typedSkus.add(`${skuBase}-${nextNumber}`);
+      autoSkus.set(row.key, `${skuBase}-${nextNumber}`);
+    } else {
+      autoSkus.set(row.key, `${skuBase}-${variantSkuSuffix(row.options, state.axes) || index + 1}`);
+    }
+  });
+
   const hiddenCount = state.enabled
     ? combineVariantValues(state.axes.map((id) => ({ id, values: state.values[id] ?? [] }))).filter((options) =>
         state.excluded.includes(variantOptionsKey(options)),
@@ -294,7 +338,8 @@ export function ProductVariantsCard({
         <div className="space-y-1.5">
           <CardTitle>Размеры и варианты</CardTitle>
           <CardDescription>
-            Если товар бывает разных размеров или цветов — у каждого варианта свой артикул, цена и остаток.
+            Если товар бывает разных размеров или цветов — у каждого варианта свой артикул, штрих-код, цена и
+            остаток.
           </CardDescription>
         </div>
         <Switch
@@ -426,11 +471,11 @@ export function ProductVariantsCard({
 
           {rows.length > 0 ? (
             <div className="overflow-x-auto rounded-lg border">
-              <table className="w-full min-w-[520px] border-collapse text-sm">
+              <table className="w-full min-w-[560px] border-collapse text-sm">
                 <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2 font-medium">Вариант</th>
-                    <th className="px-3 py-2 font-medium">Артикул</th>
+                    <th className="px-3 py-2 font-medium">Артикул и штрих-код</th>
                     <th className="w-24 px-2 py-2 font-medium">Цена</th>
                     <th className="w-20 px-2 py-2 font-medium">Остаток</th>
                     <th className="w-20 px-2 py-2 text-center font-medium">В продаже</th>
@@ -440,20 +485,32 @@ export function ProductVariantsCard({
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((row, index) => {
+                  {rows.map((row) => {
                     const label = variantLabel(row.options, state.axes);
-                    const autoSku = `${baseSku.trim().toUpperCase() || "АРТИКУЛ"}-${variantSkuSuffix(row.options, state.axes) || index + 1}`;
+                    const autoSku = autoSkus.get(row.key) ?? "";
                     const stockInvalid = parseQuantity(row.data.stock) === null;
+                    const barcodeInvalid = barcodeProblem(cleanBarcode(row.data.barcode)) !== null;
                     return (
                       <tr key={row.key} className={cn("border-t", !row.data.isActive && "bg-slate-50 text-muted-foreground")}>
                         <td className="px-3 py-1.5 font-medium">{label}</td>
-                        <td className="px-3 py-1.5">
+                        <td className="space-y-1 px-3 py-1.5">
                           <Input
                             className="h-8 font-mono text-xs"
                             value={row.data.sku}
                             placeholder={autoSku}
                             aria-label={`Артикул варианта ${label}`}
                             onChange={(event) => updateRow(row, { sku: event.target.value })}
+                          />
+                          <Input
+                            className={cn(
+                              "h-7 font-mono text-xs text-muted-foreground",
+                              barcodeInvalid && "border-red-300 text-red-700 focus-visible:ring-red-300",
+                            )}
+                            inputMode="numeric"
+                            value={row.data.barcode}
+                            placeholder="Штрих-код: присвоится сам"
+                            aria-label={`Штрих-код варианта ${label}`}
+                            onChange={(event) => updateRow(row, { barcode: event.target.value })}
                           />
                         </td>
                         <td className="px-2 py-1.5">
@@ -501,7 +558,8 @@ export function ProductVariantsCard({
                 <tfoot className="border-t bg-slate-50/60 text-sm">
                   <tr>
                     <td className="px-3 py-2 text-muted-foreground" colSpan={3}>
-                      Вариантов: {rows.length}. Пустой артикул заполнится сам, пустая цена — цена товара.
+                      Вариантов: {rows.length}. Пустые артикул и штрих-код заполнятся сами, пустая цена — цена
+                      товара.
                     </td>
                     <td className="px-2 py-2 font-medium tabular-nums">{formatQuantity(total)}</td>
                     <td colSpan={2} />

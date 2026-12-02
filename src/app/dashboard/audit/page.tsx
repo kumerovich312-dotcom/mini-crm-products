@@ -48,6 +48,10 @@ const FIELD_LABELS: Record<string, string> = {
   seo_description: "SEO-описание",
   sku_prefix: "Префикс артикула",
   sku_random_digits: "Цифр в артикуле",
+  sku_number_digits: "Цифр в номере артикула",
+  sku_next_number: "Следующий номер артикула",
+  variant_sku_mode: "Артикулы вариантов",
+  barcodes: "Штрих-коды",
   currency: "Валюта",
 };
 

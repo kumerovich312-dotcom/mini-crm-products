@@ -10,7 +10,14 @@ export interface Company {
   name: string;
   slug: string;
   sku_prefix: string;
-  sku_random_digits: number;
+  /** SKU = <prefix>-<counter padded to this many digits>, e.g. ABC-00124. */
+  sku_number_digits: number;
+  /** The number the next product without a SKU gets (catalog_next_sku()). */
+  sku_next_number: number;
+  /** Variant SKUs end with the values (ABC-00124-38) or with a number (ABC-00124-1). */
+  variant_sku_mode: "values" | "number";
+  /** Counter of the shop's own EAN-13 barcodes: 20 + 10 digits + check digit. */
+  barcode_next_number: number;
   company_code: string | null;
   currency: string;
   /** Relative media path of the company logo (<company_id>/branding/<file>), or null. */
@@ -79,6 +86,8 @@ export interface ProductVariant {
   stock: number;
   is_active: boolean;
   sort_order: number;
+  /** EAN-13 / EAN-8 / UPC-A, unique in the company; the shop's own 20… code unless typed in. */
+  barcode: string;
   created_at: string;
   updated_at: string;
 }

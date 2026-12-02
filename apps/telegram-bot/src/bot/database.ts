@@ -8,7 +8,11 @@ export interface Company {
   name: string;
   slug: string;
   sku_prefix: string;
-  sku_random_digits: number;
+  /** SKU = <prefix>-<counter>, e.g. ABC-00124 (the database gives it: catalog_next_sku()). */
+  sku_number_digits: number;
+  sku_next_number: number;
+  variant_sku_mode: "values" | "number";
+  barcode_next_number: number;
   company_code: string | null;
   currency: string;
   created_at: string;

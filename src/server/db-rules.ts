@@ -15,9 +15,23 @@ const RULE_MESSAGES: Record<string, string> = {
     "Характеристика используется в вариантах товаров: её нельзя удалить или поменять ей тип.",
 };
 
+// Constraints whose violation the user can cause (unique codes, formats), by constraint name.
+const CONSTRAINT_MESSAGES: Record<string, string> = {
+  product_variants_company_barcode_key: "Такой штрих-код уже есть у другого товара или варианта.",
+  product_variants_barcode_format:
+    "Штрих-код: 13 цифр (EAN-13), 8 (EAN-8) или 12 (UPC-A) с верной контрольной цифрой.",
+  products_company_id_sku_key: "Такой артикул уже есть у другого товара.",
+  product_variants_company_sku_key: "Такой артикул уже есть у другого товара или варианта.",
+};
+
 /** The Russian message for a database rule violation, or null for any other error. */
 export function databaseRuleMessage(error: unknown): string | null {
-  const message = (error as { message?: unknown } | null)?.message;
-  if (typeof message !== "string") return null;
-  return Object.prototype.hasOwnProperty.call(RULE_MESSAGES, message) ? RULE_MESSAGES[message] : null;
+  const { message, constraint } = (error ?? {}) as { message?: unknown; constraint?: unknown };
+  if (typeof message === "string" && Object.prototype.hasOwnProperty.call(RULE_MESSAGES, message)) {
+    return RULE_MESSAGES[message];
+  }
+  if (typeof constraint === "string" && Object.prototype.hasOwnProperty.call(CONSTRAINT_MESSAGES, constraint)) {
+    return CONSTRAINT_MESSAGES[constraint];
+  }
+  return null;
 }

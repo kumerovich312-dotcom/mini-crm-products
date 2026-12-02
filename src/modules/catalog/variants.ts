@@ -10,6 +10,8 @@ import {
   MAX_SKU_LENGTH,
   MAX_VARIANT_AXES,
   MAX_VARIANTS,
+  barcodeProblem,
+  cleanBarcode,
   formatQuantity,
   parseMoney,
   parseQuantity,
@@ -29,7 +31,15 @@ export type CleanVariantRow = {
   price: number | null;
   stock: number;
   isActive: boolean;
+  /**
+   * null: keep the variant's barcode (a new variant gets the shop's own one);
+   * "": give it a new own barcode; otherwise the typed code (manufacturer's EAN).
+   */
+  barcode: string | null;
 };
+
+/** How variant SKUs end (companies.variant_sku_mode). */
+export type VariantSkuMode = "values" | "number";
 
 export type CleanVariants = {
   axes: CustomField[];
@@ -75,6 +85,7 @@ export function cleanVariantsInput(raw: unknown, fields: CustomField[]): CleanVa
 
   const seenOptions = new Set<string>();
   const seenSkus = new Set<string>();
+  const seenBarcodes = new Set<string>();
   const rows = rawRows.map((rawRow, index): CleanVariantRow => {
     const row = (rawRow && typeof rawRow === "object" ? rawRow : {}) as Record<string, unknown>;
     const rawOptions = (row.options && typeof row.options === "object" ? row.options : {}) as Record<string, unknown>;
@@ -116,7 +127,15 @@ export function cleanVariantsInput(raw: unknown, fields: CustomField[]): CleanVa
       throw new ActionError("Вариант не найден. Обновите страницу.");
     }
 
-    return { id, options, sku, price, stock, isActive: row.isActive !== false };
+    const barcode = row.barcode === undefined || row.barcode === null ? null : cleanBarcode(row.barcode);
+    const barcodeError = barcode === null ? null : barcodeProblem(barcode);
+    if (barcodeError) throw new ActionError(`Вариант «${label}»: ${barcodeError}`);
+    if (barcode) {
+      if (seenBarcodes.has(barcode)) throw new ActionError(`Штрих-код ${barcode} указан у двух вариантов.`);
+      seenBarcodes.add(barcode);
+    }
+
+    return { id, options, sku, price, stock, isActive: row.isActive !== false, barcode };
   });
 
   return { axes, rows };
@@ -186,8 +205,9 @@ async function takenSkus(client: PoolClient, companyId: string, productId: strin
 }
 
 /**
- * Fills empty variant SKUs as <product SKU>-<values> (ABC-001-4937-38) and checks that no SKU
- * belongs to another product. Generated SKUs that are taken get a number: ABC-001-4937-38-2.
+ * Fills empty variant SKUs and checks that no SKU belongs to another product.
+ * "values": <product SKU>-<values>, ABC-00124-38 (a taken one gets a number: ABC-00124-38-2).
+ * "number": <product SKU>-<n>, ABC-00124-1, -2, … skipping numbers in use.
  */
 export async function prepareVariantSkus(
   client: PoolClient,
@@ -195,6 +215,7 @@ export async function prepareVariantSkus(
   productId: string | null,
   productSku: string,
   variants: CleanVariants,
+  mode: VariantSkuMode,
 ) {
   const axisIds = variants.axes.map((axis) => axis.id);
   const own = variants.rows.filter((row) => row.sku).map((row) => row.sku);
@@ -204,6 +225,29 @@ export async function prepareVariantSkus(
 
   const used = new Set(own);
   let pending = variants.rows.filter((row) => !row.sku);
+
+  if (mode === "number") {
+    let next = 1;
+    for (let attempt = 0; pending.length > 0 && attempt < 5; attempt += 1) {
+      const proposals = pending.map((row) => {
+        while (used.has(`${productSku}-${next}`)) next += 1;
+        const candidate = `${productSku}-${next}`.slice(0, MAX_SKU_LENGTH);
+        used.add(candidate);
+        return { row, candidate };
+      });
+      const takenNow = await takenSkus(
+        client,
+        companyId,
+        productId,
+        proposals.map((item) => item.candidate),
+      );
+      for (const { row, candidate } of proposals) if (!takenNow.has(candidate)) row.sku = candidate;
+      pending = pending.filter((row) => !row.sku);
+    }
+    if (pending.length > 0) throw new ActionError("Не удалось придумать артикулы вариантам. Впишите их вручную.");
+    return;
+  }
+
   for (let attempt = 1; pending.length > 0 && attempt <= 5; attempt += 1) {
     const proposals = pending.map((row) => {
       const suffix = variantSkuSuffix(row.options, axisIds) || String(variants.rows.indexOf(row) + 1);
@@ -230,7 +274,39 @@ export async function prepareVariantSkus(
   if (pending.length > 0) throw new ActionError("Не удалось придумать артикулы вариантам. Впишите их вручную.");
 }
 
-type ExistingVariant = Pick<ProductVariant, "id" | "sku" | "options" | "price" | "stock" | "is_active" | "sort_order">;
+type ExistingVariant = Pick<
+  ProductVariant,
+  "id" | "sku" | "options" | "price" | "stock" | "is_active" | "sort_order" | "barcode"
+>;
+
+/** Barcodes typed in the card that another product already has. */
+export async function assertBarcodesFree(
+  client: PoolClient,
+  companyId: string,
+  productId: string,
+  barcodes: Array<string | null>,
+) {
+  const codes = barcodes.filter((code): code is string => Boolean(code));
+  if (codes.length === 0) return;
+  const result = await client.query<{ barcode: string; name: string }>(
+    `select v.barcode, p.name
+     from product_variants v
+     join products p on p.id = v.product_id and p.company_id = v.company_id
+     where v.company_id = $1 and v.barcode = any($2::text[]) and v.product_id <> $3
+     limit 1`,
+    [companyId, codes, productId],
+  );
+  const taken = result.rows[0];
+  if (taken) throw new ActionError(`Штрих-код ${taken.barcode} уже у товара «${taken.name}».`);
+}
+
+/** "38: 2000000000015; 39: 4006381333931", or just the code for a product without variants. */
+function describeBarcodes(rows: ExistingVariant[], labelOrder: string[]): string {
+  if (rows.length === 1 && Object.keys(rows[0].options).length === 0) return rows[0].barcode;
+  const parts = rows.map((row) => `${variantLabel(row.options, labelOrder)}: ${row.barcode}`);
+  const shown = parts.slice(0, 30).join("; ");
+  return parts.length > 30 ? `${shown}; и ещё ${parts.length - 30}` : shown;
+}
 
 /** "38: 2 шт.; 39: 5 шт., цена 3600; 40: 0 шт., выключен" for the action log. */
 function describeVariants(rows: ExistingVariant[], axisIds: string[]): string {
@@ -245,10 +321,13 @@ function describeVariants(rows: ExistingVariant[], axisIds: string[]): string {
   return parts.length > 30 ? `${shown}; и ещё ${parts.length - 30}` : shown;
 }
 
+type Change = { from: string; to: string } | null;
+
 /**
  * Makes the product's variants exactly `desired` (the product row must already be locked or new).
  * Existing variants are kept by id, or by the same options, so their history stays with them.
- * Returns the log text before and after when the variants changed; `labelOrder` orders the values in it.
+ * Returns the log text before and after for the variants and for their barcodes when they changed;
+ * `labelOrder` orders the values in it.
  */
 export async function replaceProductVariants(
   client: PoolClient,
@@ -256,9 +335,9 @@ export async function replaceProductVariants(
   productId: string,
   desired: CleanVariantRow[],
   labelOrder: string[],
-): Promise<{ from: string; to: string } | null> {
+): Promise<{ variants: Change; barcodes: Change }> {
   const existingResult = await client.query<ExistingVariant>(
-    `select id, sku, options, price, stock, is_active, sort_order
+    `select id, sku, options, price, stock, is_active, sort_order, barcode
      from product_variants
      where company_id = $1 and product_id = $2
      order by sort_order, sku
@@ -290,31 +369,43 @@ export async function replaceProductVariants(
     ]);
   }
 
+  // Barcodes as stored: an empty one in the card becomes the shop's own (database trigger).
+  const finalBarcodes = new Map<number, string>();
+
   for (const { row, match, sortOrder } of plan) {
     if (!match) continue;
+    const barcode = row.barcode === null ? match.barcode : row.barcode;
     const unchanged =
       match.sku === row.sku &&
       variantOptionsKey(match.options) === variantOptionsKey(row.options) &&
       match.price === row.price &&
       match.stock === row.stock &&
       match.is_active === row.isActive &&
-      match.sort_order === sortOrder;
-    if (unchanged) continue;
-    await client.query(
+      match.sort_order === sortOrder &&
+      match.barcode === barcode;
+    if (unchanged) {
+      finalBarcodes.set(sortOrder, match.barcode);
+      continue;
+    }
+    const updated = await client.query<{ barcode: string }>(
       `update product_variants
-       set sku = $3, options = $4::jsonb, price = $5, stock = $6, is_active = $7, sort_order = $8
-       where id = $1 and company_id = $2`,
-      [match.id, companyId, row.sku, JSON.stringify(row.options), row.price, row.stock, row.isActive, sortOrder],
+       set sku = $3, options = $4::jsonb, price = $5, stock = $6, is_active = $7, sort_order = $8, barcode = $9
+       where id = $1 and company_id = $2
+       returning barcode`,
+      [match.id, companyId, row.sku, JSON.stringify(row.options), row.price, row.stock, row.isActive, sortOrder, barcode],
     );
+    finalBarcodes.set(sortOrder, updated.rows[0].barcode);
   }
 
   for (const { row, match, sortOrder } of plan) {
     if (match) continue;
-    await client.query(
-      `insert into product_variants (company_id, product_id, sku, options, price, stock, is_active, sort_order)
-       values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)`,
-      [companyId, productId, row.sku, JSON.stringify(row.options), row.price, row.stock, row.isActive, sortOrder],
+    const inserted = await client.query<{ barcode: string }>(
+      `insert into product_variants (company_id, product_id, sku, options, price, stock, is_active, sort_order, barcode)
+       values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9)
+       returning barcode`,
+      [companyId, productId, row.sku, JSON.stringify(row.options), row.price, row.stock, row.isActive, sortOrder, row.barcode || null],
     );
+    finalBarcodes.set(sortOrder, inserted.rows[0].barcode);
   }
 
   const after: ExistingVariant[] = plan.map(({ row, match, sortOrder }) => ({
@@ -325,10 +416,16 @@ export async function replaceProductVariants(
     stock: row.stock,
     is_active: row.isActive,
     sort_order: sortOrder,
+    barcode: finalBarcodes.get(sortOrder) ?? "",
   }));
-  const from = describeVariants(existing, labelOrder);
-  const to = describeVariants(after, labelOrder);
-  return from === to ? null : { from, to };
+  const variantsFrom = describeVariants(existing, labelOrder);
+  const variantsTo = describeVariants(after, labelOrder);
+  const barcodesFrom = describeBarcodes(existing, labelOrder);
+  const barcodesTo = describeBarcodes(after, labelOrder);
+  return {
+    variants: variantsFrom === variantsTo ? null : { from: variantsFrom, to: variantsTo },
+    barcodes: barcodesFrom === barcodesTo ? null : { from: barcodesFrom, to: barcodesTo },
+  };
 }
 
 /** Variants of one product in card order. */

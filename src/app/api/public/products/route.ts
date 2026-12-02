@@ -45,6 +45,7 @@ export async function GET(request: Request) {
     const products = await findPublicProducts(companyId, {
       query: normalize(searchParams.get("query")),
       sku: normalize(searchParams.get("sku")),
+      barcode: normalize(searchParams.get("barcode")),
       category: normalize(searchParams.get("category")),
       categoryId: searchParams.get("category_id")?.trim() ?? "",
       limit: parseLimit(searchParams.get("limit")),

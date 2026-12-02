@@ -19,12 +19,14 @@ export type VariantRowInput = {
   /** Existing variant id; empty for a new one. */
   id?: string | null;
   options: VariantOptions;
-  /** Empty: generated from the product SKU and the values, e.g. ABC-001-4937-38. */
+  /** Empty: generated from the product SKU, e.g. ABC-00124-38 or ABC-00124-1 (company setting). */
   sku: string;
   /** Empty: the product's price. */
   price: string | number | null;
   stock: string | number;
   isActive: boolean;
+  /** Empty: the shop's own barcode is given (kept when it already has one and the field is unchanged). */
+  barcode?: string;
 };
 
 /** null or no axes: a simple product without variants. */
@@ -95,4 +97,34 @@ export function parseMoney(value: unknown): number | null {
 /** "2", "1,5" — quantity without trailing zeros. */
 export function formatQuantity(value: number): string {
   return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 }).format(value);
+}
+
+// ---------------------------------------------------------------------------
+// Barcodes: EAN-13, EAN-8 or UPC-A with a correct check digit (same rule as catalog_barcode_ok()).
+// An empty barcode means "the shop's own one": the database gives 20 + counter + check digit.
+// ---------------------------------------------------------------------------
+
+/** GTIN check digit for the digits without it. */
+export function gtinCheckDigit(body: string): number {
+  let sum = 0;
+  for (let i = 1; i <= body.length; i += 1) {
+    sum += Number(body[body.length - i]) * (i % 2 === 1 ? 3 : 1);
+  }
+  return (10 - (sum % 10)) % 10;
+}
+
+/** Barcode as typed or scanned, without spaces. */
+export function cleanBarcode(value: unknown): string {
+  return String(value ?? "").replace(/\s+/g, "");
+}
+
+/** Why the barcode can't be used, or null. An empty value is fine (assigned automatically). */
+export function barcodeProblem(code: string): string | null {
+  if (code === "") return null;
+  if (!/^\d+$/.test(code)) return "Штрих-код — только цифры.";
+  if (![8, 12, 13].includes(code.length)) return "Штрих-код: 13 цифр (EAN-13), 8 (EAN-8) или 12 (UPC-A).";
+  if (gtinCheckDigit(code.slice(0, -1)) !== Number(code[code.length - 1])) {
+    return "В штрих-коде ошибка: не сходится последняя (контрольная) цифра.";
+  }
+  return null;
 }

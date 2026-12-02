@@ -14,7 +14,8 @@ const baseEndpoint = "http://localhost:3001/api/public/products";
 const endpoints = [
   { method: "GET", path: "/api/public/products", description: "список активных товаров" },
   { method: "GET", path: "/api/public/products?query=кольцо", description: "поиск по названию, SKU, описанию и keywords" },
-  { method: "GET", path: "/api/public/products?sku=JWL-001-4937", description: "поиск по артикулу" },
+  { method: "GET", path: "/api/public/products?sku=JWL-00124", description: "поиск по артикулу" },
+  { method: "GET", path: "/api/public/products?barcode=2000000000015", description: "поиск по штрих-коду" },
   { method: "GET", path: "/api/public/products?in_stock=true", description: "только товары в наличии" },
   { method: "GET", path: "/api/public/products/[id]", description: "один товар по ID" },
 ];
@@ -26,7 +27,7 @@ const responseJson = `{
   "products": [
     {
       "id": "...",
-      "sku": "JWL-001-4937",
+      "sku": "JWL-00124",
       "name": "Золотое кольцо",
       "category": {
         "id": "...",
@@ -50,16 +51,19 @@ const responseJson = `{
           "thumbnail_url": "..."
         }
       ],
+      "barcode": null,
       "variants": [
         {
-          "sku": "JWL-001-4937-17",
+          "sku": "JWL-00124-17",
+          "barcode": "2000000000015",
           "title": "17",
           "options": { "size": "17" },
           "price": 24500,
           "stock": 1
         },
         {
-          "sku": "JWL-001-4937-18",
+          "sku": "JWL-00124-18",
+          "barcode": "2000000000022",
           "title": "18",
           "options": { "size": "18" },
           "price": 25500,
@@ -250,8 +254,9 @@ export default function ApiPage() {
             <div>
               <CardTitle>Пример ответа JSON</CardTitle>
               <CardDescription>
-                Товар с keywords, custom_fields, media и variants. У товара без размеров и цветов variants пустой;
-                поиск по sku находит товар и по артикулу варианта.
+                Товар с keywords, custom_fields, media и variants. У товара без размеров и цветов variants пустой,
+                а штрих-код — в поле barcode; у товара с вариантами штрих-код у каждого варианта. Поиск по sku и
+                barcode находит товар и по коду варианта.
               </CardDescription>
             </div>
             <Button variant="outline" size="sm" onClick={() => void copyText(responseJson, "JSON пример скопирован.")}>

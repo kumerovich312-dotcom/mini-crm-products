@@ -218,7 +218,7 @@ export async function createCategory(input: CategoryInput): Promise<ActionResult
           action: "category.create",
           entityType: "category",
           entityId: category.id,
-          summary: `Создана категория «${pathOf(tree, category.parent_id, category.name)}» (${category.code})`,
+          summary: `Создана категория «${pathOf(tree, category.parent_id, category.name)}»`,
         },
         client,
       );
@@ -394,7 +394,7 @@ export async function deleteCategory(id: string): Promise<ActionResult<null>> {
           entityType: "category",
           entityId: id,
           summary:
-            `Удалена категория «${pathOf(tree, category.parent_id, category.name)}» (${category.code})` +
+            `Удалена категория «${pathOf(tree, category.parent_id, category.name)}»` +
             (left > 0 ? `, товаров без категории: ${left}` : ""),
         },
         client,

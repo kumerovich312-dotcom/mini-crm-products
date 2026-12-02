@@ -12,7 +12,7 @@ import {
   Loader2,
   Play,
   Plus,
-  RefreshCw,
+  Printer,
   Save,
   Trash2,
   UploadCloud,
@@ -41,13 +41,12 @@ import { getErrorMessage, logAppError } from "@/lib/errors";
 import { uploadMediaFile as storeMediaFile } from "@/lib/media-client";
 import { cn } from "@/lib/utils";
 import { categorySelectOptions } from "@/modules/catalog/category-tree";
-import { formatQuantity } from "@/modules/catalog/variant-helpers";
+import { barcodeProblem, cleanBarcode, formatQuantity } from "@/modules/catalog/variant-helpers";
 import { getCurrentAccount } from "@/modules/company/account.actions";
 import type { Category, CustomField, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 
 import {
   addProductMedia,
-  generateProductSku,
   getProductForEdit,
   getProductFormData,
   removeProductMedia,
@@ -84,6 +83,8 @@ type MediaItem = {
 type ProductFormState = {
   name: string;
   sku: string;
+  /** Barcode of a product without variants; empty: the shop's own EAN-13 is given on save. */
+  barcode: string;
   categoryId: string;
   price: string;
   stock: string;
@@ -332,12 +333,16 @@ export function ProductCardForm({
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [variants, setVariants] = useState<VariantsState>(emptyVariantsState);
   const [canAddOptionValues, setCanAddOptionValues] = useState(false);
+  // The SKU a new product will get (a hint: the server gives the real one on save).
+  const [nextSku, setNextSku] = useState("");
+  const [variantSkuMode, setVariantSkuMode] = useState<"values" | "number">("values");
   // Characteristics the variants differ by have no value of their own on the product.
   const axisIds = useMemo(() => new Set(variants.enabled ? variants.axes : []), [variants]);
   const [isEditableProduct, setIsEditableProduct] = useState(!isEdit);
   const [form, setForm] = useState<ProductFormState>({
     name: "",
     sku: "",
+    barcode: "",
     categoryId: "",
     price: "",
     stock: "0",
@@ -366,6 +371,8 @@ export function ProductCardForm({
       categories: nextCategories,
       customFields: nextCustomFields,
       canAddOptionValues: nextCanAddOptionValues,
+      nextSku: nextSkuHint,
+      variantSkuMode: nextVariantSkuMode,
     } = formDataResult.data;
     const defaultCustomValues = nextCustomFields.reduce<CustomFieldValuesState>((acc, field) => {
       if (field.field_type === "boolean") {
@@ -380,6 +387,8 @@ export function ProductCardForm({
     setCustomFieldDefinitions(nextCustomFields);
     setCustomFieldValues(defaultCustomValues);
     setCanAddOptionValues(nextCanAddOptionValues);
+    setNextSku(nextSkuHint);
+    setVariantSkuMode(nextVariantSkuMode);
     setVariants(emptyVariantsState());
 
     if (isEdit && productId) {
@@ -394,9 +403,14 @@ export function ProductCardForm({
       if (product) {
         setIsEditableProduct(true);
 
+        // A product without variants has one variant without options: its barcode is the product's.
+        const simpleVariant = productResult.ok
+          ? productResult.data.variants.find((variant) => Object.keys(variant.options).length === 0)
+          : undefined;
         setForm({
           name: product.name,
           sku: product.sku,
+          barcode: simpleVariant?.barcode ?? "",
           categoryId: product.category_id ?? "",
           price: String(product.price),
           stock: String(product.stock),
@@ -431,18 +445,7 @@ export function ProductCardForm({
 
     if (!isEdit && nextCategories[0]) {
       const category = nextCategories.find((item) => item.id === initialCategoryId) ?? nextCategories[0];
-      const skuResult = await generateProductSku(category.id);
-      const candidate = skuResult.ok ? skuResult.data : null;
-
-      setForm((current) => ({
-        ...current,
-        categoryId: category.id,
-        sku: current.sku || candidate || "",
-      }));
-
-      if (!skuResult.ok) {
-        setPageError(skuResult.error);
-      }
+      setForm((current) => ({ ...current, categoryId: category.id }));
     }
 
     setIsLoading(false);
@@ -741,23 +744,6 @@ export function ProductCardForm({
     });
   }
 
-  async function regenerateSku() {
-    if (!form.categoryId) {
-      setPageError("Выберите категорию для генерации артикула");
-      return;
-    }
-
-    const result = await generateProductSku(form.categoryId, productId);
-
-    if (!result.ok) {
-      setPageError(result.error);
-      return;
-    }
-
-    const nextSku = result.data;
-    setForm((current) => ({ ...current, sku: nextSku }));
-  }
-
   function validateCustomFields() {
     const nextErrors: Record<string, string> = {};
 
@@ -821,19 +807,12 @@ export function ProductCardForm({
       return;
     }
 
-    let skuForSave = form.sku.trim().toUpperCase();
-
-    if (!skuForSave) {
-      const generatedResult = await generateProductSku(form.categoryId, productId);
-
-      if (!generatedResult.ok) {
-        setPageError(generatedResult.error);
-        return;
-      }
-
-      const generatedSku = generatedResult.data;
-      skuForSave = generatedSku;
-      setForm((current) => ({ ...current, sku: generatedSku }));
+    // Empty: the server gives the company's next SKU.
+    const skuForSave = form.sku.trim().toUpperCase();
+    const barcodeError = variants.enabled ? null : barcodeProblem(cleanBarcode(form.barcode));
+    if (barcodeError) {
+      setPageError(barcodeError);
+      return;
     }
 
     if (!validateCustomFields()) {
@@ -858,6 +837,8 @@ export function ProductCardForm({
       categoryId: form.categoryId,
       price: form.price,
       stock: form.stock,
+      // Variants carry their own barcodes.
+      barcode: variants.enabled ? undefined : cleanBarcode(form.barcode),
       status: form.status,
       description: form.description,
       keywords,
@@ -1000,7 +981,7 @@ export function ProductCardForm({
         <Card>
           <CardHeader>
             <CardTitle>Основная информация</CardTitle>
-            <CardDescription>Название, артикул, категория, цена и описание.</CardDescription>
+            <CardDescription>Название, артикул, штрих-код, категория, цена и описание.</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 md:grid-cols-2">
             <div className="space-y-2 md:col-span-2">
@@ -1014,22 +995,50 @@ export function ProductCardForm({
             </div>
             <div className="space-y-2">
               <FieldLabel htmlFor="sku">Артикул</FieldLabel>
-              <div className="flex gap-2">
-                <Input id="sku" value={form.sku} onChange={(event) => updateForm("sku", event.target.value)} />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  aria-label="Сгенерировать артикул"
-                  title="Сгенерировать артикул"
-                  onClick={() => void regenerateSku()}
-                >
-                  <RefreshCw />
-                </Button>
-              </div>
+              <Input
+                id="sku"
+                className="font-mono"
+                value={form.sku}
+                placeholder={nextSku ? `Автоматически: ${nextSku}` : "Автоматически"}
+                onChange={(event) => updateForm("sku", event.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                {variants.enabled
+                  ? "Основа для артикулов вариантов."
+                  : "Пусто — следующий номер по настройкам. Можно вписать свой."}
+              </p>
+            </div>
+            <div className="space-y-2">
+              <FieldLabel htmlFor="barcode">Штрих-код</FieldLabel>
               {variants.enabled ? (
-                <p className="text-xs text-muted-foreground">Основа для артикулов вариантов.</p>
-              ) : null}
+                <>
+                  <Input id="barcode" value="" placeholder="У каждого варианта свой" disabled />
+                  <p className="text-xs text-muted-foreground">Штрих-коды — в таблице вариантов ниже.</p>
+                </>
+              ) : (
+                <>
+                  <Input
+                    id="barcode"
+                    className={cn(
+                      "font-mono",
+                      barcodeProblem(cleanBarcode(form.barcode)) && "border-red-300 focus-visible:ring-red-300",
+                    )}
+                    inputMode="numeric"
+                    value={form.barcode}
+                    placeholder="Присвоится при сохранении"
+                    onChange={(event) => updateForm("barcode", event.target.value)}
+                  />
+                  <p
+                    className={cn(
+                      "text-xs",
+                      barcodeProblem(cleanBarcode(form.barcode)) ? "text-red-600" : "text-muted-foreground",
+                    )}
+                  >
+                    {barcodeProblem(cleanBarcode(form.barcode)) ??
+                      "Пусто — свой код магазина. Есть заводской — впишите или отсканируйте его."}
+                  </p>
+                </>
+              )}
             </div>
             <div className="space-y-2">
               <FieldLabel htmlFor="category">Категория</FieldLabel>
@@ -1074,7 +1083,7 @@ export function ProductCardForm({
                 />
               )}
             </div>
-            <div className="space-y-2 md:col-span-2">
+            <div className="space-y-2">
               <FieldLabel htmlFor="status">Статус</FieldLabel>
               <select
                 className={selectClass}
@@ -1106,7 +1115,8 @@ export function ProductCardForm({
           state={variants}
           onChange={setVariants}
           onTurnOff={(total) => setForm((current) => ({ ...current, stock: String(total) }))}
-          baseSku={form.sku}
+          baseSku={form.sku || nextSku}
+          variantSkuMode={variantSkuMode}
           basePrice={form.price}
           simpleStock={form.stock}
           canAddValues={canAddOptionValues}
@@ -1279,6 +1289,14 @@ export function ProductCardForm({
             <Button asChild type="button" variant="outline">
               <Link href="/dashboard/products">Отмена</Link>
             </Button>
+            {isEdit && productId && isEditableProduct ? (
+              <Button asChild type="button" variant="ghost">
+                <Link href={`/print/labels?products=${productId}`} target="_blank" rel="noopener">
+                  <Printer />
+                  Печать этикеток
+                </Link>
+              </Button>
+            ) : null}
           </CardContent>
         </Card>
       </aside>

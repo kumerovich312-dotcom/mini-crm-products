@@ -17,12 +17,15 @@ export type PublicProduct = {
   keywords: string[];
   custom_fields: Record<string, string | number | boolean | null>;
   media: Array<{ type: MediaType; url: string; thumbnail_url: string | null }>;
+  /** EAN-13 / EAN-8 / UPC-A of a product without variants; null when the variants have their own. */
+  barcode: string | null;
   /** Sizes, colours…: on sale variants only; empty for a product without variants. */
   variants: PublicVariant[];
 };
 
 export type PublicVariant = {
   sku: string;
+  barcode: string;
   /** "38 / чёрный". */
   title: string;
   /** Characteristic key → value, e.g. { "size": "38" }. */
@@ -34,6 +37,8 @@ export type PublicVariant = {
 export type PublicProductFilters = {
   query?: string;
   sku?: string;
+  /** Exact barcode of the product or of one of its variants on sale. */
+  barcode?: string;
   category?: string;
   categoryId?: string;
   limit: number;
@@ -98,10 +103,18 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
        where v.company_id = $1 and v.product_id = any($2::uuid[]) and f.is_visible_in_api`,
       [companyId, ids],
     ),
-    getPool().query<{ product_id: string; sku: string; options: VariantOptions; price: number | null; stock: number }>(
-      `select product_id, sku, options, price, stock
+    getPool().query<{
+      product_id: string;
+      sku: string;
+      options: VariantOptions;
+      price: number | null;
+      stock: number;
+      barcode: string;
+    }>(
+      // The variant without options of a simple product is read too: it holds the product's barcode.
+      `select product_id, sku, options, price, stock, barcode
        from product_variants
-       where company_id = $1 and product_id = any($2::uuid[]) and is_active and options <> '{}'::jsonb
+       where company_id = $1 and product_id = any($2::uuid[]) and (is_active or options = '{}'::jsonb)
        order by sort_order, sku`,
       [companyId, ids],
     ),
@@ -114,6 +127,8 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
   const axisOrder = fields.rows.map((field) => field.id);
 
   return rows.map((row) => {
+    const own = variants.rows.filter((variant) => variant.product_id === row.id);
+    const simple = own.find((variant) => Object.keys(variant.options).length === 0);
     const customFields: PublicProduct["custom_fields"] = {};
     for (const value of values.rows) {
       if (value.product_id !== row.id) continue;
@@ -143,10 +158,12 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
           url: absoluteUrl(item.url) ?? item.url,
           thumbnail_url: absoluteUrl(item.thumbnail_url),
         })),
-      variants: variants.rows
-        .filter((variant) => variant.product_id === row.id)
+      barcode: simple?.barcode ?? null,
+      variants: own
+        .filter((variant) => Object.keys(variant.options).length > 0)
         .map((variant) => ({
           sku: variant.sku,
+          barcode: variant.barcode,
           title: variantLabel(variant.options, axisOrder),
           options: Object.fromEntries(
             Object.entries(variant.options).map(([fieldId, value]) => [fieldKeys.get(fieldId) ?? fieldId, value]),
@@ -172,6 +189,15 @@ export async function findPublicProducts(companyId: string, filters: PublicProdu
       `(lower(p.sku) = ${sku} or exists (
          select 1 from product_variants v
          where v.company_id = p.company_id and v.product_id = p.id and v.is_active and lower(v.sku) = ${sku}))`,
+    );
+  }
+  if (filters.barcode) {
+    const barcode = add(filters.barcode.replace(/\s+/g, ""));
+    where.push(
+      `exists (
+         select 1 from product_variants v
+         where v.company_id = p.company_id and v.product_id = p.id
+           and (v.is_active or v.options = '{}'::jsonb) and v.barcode = ${barcode})`,
     );
   }
   if (filters.categoryId) {

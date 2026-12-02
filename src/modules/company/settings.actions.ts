@@ -6,25 +6,49 @@ import { logAppError } from "@/lib/errors";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { diffFields, recordAudit } from "@/server/audit";
 import { getCompany } from "@/modules/catalog/queries";
+import { MAX_SKU_DIGITS, MAX_SKU_NUMBER, MIN_SKU_DIGITS, SKU_PREFIX_PATTERN } from "@/modules/catalog/sku-format";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
 import { assertStoredImage } from "@/server/stored-image";
 import type { Company } from "@/types/database";
 
 export type CompanySettings = Pick<
   Company,
-  "id" | "name" | "slug" | "sku_prefix" | "sku_random_digits" | "company_code" | "currency"
+  | "id"
+  | "name"
+  | "slug"
+  | "sku_prefix"
+  | "sku_number_digits"
+  | "sku_next_number"
+  | "variant_sku_mode"
+  | "barcode_next_number"
+  | "company_code"
+  | "currency"
 >;
 
 export type CompanySettingsInput = {
   name: string;
   slug: string;
   skuPrefix: string;
-  skuRandomDigits: number;
+  skuNumberDigits: number;
+  /** null: leave the counter as it is (it moves on while products are created). */
+  skuNextNumber: number | null;
+  variantSkuMode: Company["variant_sku_mode"];
   currency: string;
 };
 
 const CURRENCIES = ["KGS", "KZT", "USD", "EUR"];
-const SKU_RANDOM_DIGITS = [4, 5, 6];
+const VARIANT_SKU_MODES: ReadonlyArray<Company["variant_sku_mode"]> = ["values", "number"];
+const SETTING_LABELS: Record<string, string> = {
+  name: "название",
+  slug: "адрес",
+  sku_prefix: "префикс артикула",
+  sku_number_digits: "цифр в номере артикула",
+  sku_next_number: "следующий номер артикула",
+  variant_sku_mode: "артикулы вариантов",
+  currency: "валюта",
+};
+const SETTINGS_COLUMNS =
+  "id, name, slug, sku_prefix, sku_number_digits, sku_next_number, variant_sku_mode, barcode_next_number, company_code, currency";
 
 function pickSettings(company: Company): CompanySettings {
   return {
@@ -32,7 +56,10 @@ function pickSettings(company: Company): CompanySettings {
     name: company.name,
     slug: company.slug,
     sku_prefix: company.sku_prefix,
-    sku_random_digits: company.sku_random_digits,
+    sku_number_digits: company.sku_number_digits,
+    sku_next_number: company.sku_next_number,
+    variant_sku_mode: company.variant_sku_mode,
+    barcode_next_number: company.barcode_next_number,
     company_code: company.company_code,
     currency: company.currency,
   };
@@ -42,19 +69,25 @@ function cleanInput(input: CompanySettingsInput) {
   const name = String(input.name ?? "").trim();
   const slug = String(input.slug ?? "").trim().toLowerCase();
   const skuPrefix = String(input.skuPrefix ?? "").trim().toUpperCase();
-  const skuRandomDigits = Number(input.skuRandomDigits);
+  const skuNumberDigits = Number(input.skuNumberDigits);
+  const skuNextNumber = input.skuNextNumber === null || input.skuNextNumber === undefined ? null : Number(input.skuNextNumber);
+  const variantSkuMode = input.variantSkuMode;
   const currency = String(input.currency ?? "").trim();
 
   if (!name) throw new ActionError("Название компании не должно быть пустым.");
   if (!slug) throw new ActionError("Slug компании не должен быть пустым.");
   if (!/^[a-z0-9-]+$/.test(slug)) throw new ActionError("Slug может содержать латиницу, цифры и дефис.");
-  if (!/^[A-Z0-9]{2,6}$/.test(skuPrefix)) throw new ActionError("Префикс: латиница и цифры, 2-6 символов.");
-  if (!SKU_RANDOM_DIGITS.includes(skuRandomDigits)) {
-    throw new ActionError("Длина случайной части SKU должна быть 4, 5 или 6.");
+  if (!SKU_PREFIX_PATTERN.test(skuPrefix)) throw new ActionError("Префикс артикула: латиница и цифры, 2–6 символов.");
+  if (!Number.isInteger(skuNumberDigits) || skuNumberDigits < MIN_SKU_DIGITS || skuNumberDigits > MAX_SKU_DIGITS) {
+    throw new ActionError(`Цифр в номере артикула: от ${MIN_SKU_DIGITS} до ${MAX_SKU_DIGITS}.`);
   }
+  if (skuNextNumber !== null && (!Number.isSafeInteger(skuNextNumber) || skuNextNumber < 1 || skuNextNumber > MAX_SKU_NUMBER)) {
+    throw new ActionError("Следующий номер артикула — целое число от 1.");
+  }
+  if (!VARIANT_SKU_MODES.includes(variantSkuMode)) throw new ActionError("Выберите, как называть артикулы вариантов.");
   if (!CURRENCIES.includes(currency)) throw new ActionError("Выберите валюту из списка.");
 
-  return { name, slug, skuPrefix, skuRandomDigits, currency };
+  return { name, slug, skuPrefix, skuNumberDigits, skuNextNumber, variantSkuMode, currency };
 }
 
 /** Company settings and whether a Telegram chat is connected. Readable by every member of the company. */
@@ -85,15 +118,17 @@ export async function getCompanySettings(): Promise<
   });
 }
 
-/** Updates only the columns the settings page edits: name, slug, SKU prefix, SKU digits and currency. */
+/**
+ * Updates only the columns the settings page edits: name, slug, currency and the SKU rule
+ * (prefix, digits, next number, variant endings). Existing SKUs do not change.
+ */
 export async function updateCompanySettings(input: CompanySettingsInput): Promise<ActionResult<CompanySettings>> {
   return runAction("Settings company save error", async () => {
     const context = await requirePermission("settings.manage");
     const value = cleanInput(input);
     return withTransaction(async (client) => {
       const before = await client.query<CompanySettings>(
-        `select id, name, slug, sku_prefix, sku_random_digits, company_code, currency
-         from companies where id = $1 for update`,
+        `select ${SETTINGS_COLUMNS} from companies where id = $1 for update`,
         [context.companyId],
       );
       if (!before.rows[0]) throw new ActionError("Компания текущего пользователя не найдена.", 404);
@@ -101,10 +136,20 @@ export async function updateCompanySettings(input: CompanySettingsInput): Promis
       const result = await client
         .query<CompanySettings>(
           `update companies
-           set name = $2, slug = $3, sku_prefix = $4, sku_random_digits = $5, currency = $6
+           set name = $2, slug = $3, sku_prefix = $4, sku_number_digits = $5,
+               sku_next_number = coalesce($6::bigint, sku_next_number), variant_sku_mode = $7, currency = $8
            where id = $1
-           returning id, name, slug, sku_prefix, sku_random_digits, company_code, currency`,
-          [context.companyId, value.name, value.slug, value.skuPrefix, value.skuRandomDigits, value.currency],
+           returning ${SETTINGS_COLUMNS}`,
+          [
+            context.companyId,
+            value.name,
+            value.slug,
+            value.skuPrefix,
+            value.skuNumberDigits,
+            value.skuNextNumber,
+            value.variantSkuMode,
+            value.currency,
+          ],
         )
         .catch((error: unknown) => {
           const { code, constraint } = error as { code?: unknown; constraint?: unknown };
@@ -123,7 +168,9 @@ export async function updateCompanySettings(input: CompanySettingsInput): Promis
             action: "settings.update",
             entityType: "company",
             entityId: context.companyId,
-            summary: `Изменены настройки компании: ${Object.keys(changes).join(", ")}`,
+            summary: `Изменены настройки компании: ${Object.keys(changes)
+              .map((key) => SETTING_LABELS[key] ?? key)
+              .join(", ")}`,
             details: { changes },
           },
           client,

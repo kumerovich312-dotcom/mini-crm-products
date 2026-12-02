@@ -16,6 +16,7 @@ import {
   PackageOpen,
   Play,
   Plus,
+  Printer,
   RotateCcw,
   Search,
   Trash2,
@@ -31,6 +32,7 @@ import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { cn } from "@/lib/utils";
 import { categorySelectOptions, categoryWithDescendants } from "@/modules/catalog/category-tree";
+import { MAX_LABEL_PRODUCTS } from "@/modules/catalog/label-formats";
 import { formatQuantity } from "@/modules/catalog/variant-helpers";
 import type { Category, CustomField, Product, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 
@@ -229,7 +231,8 @@ export default function ProductsPage() {
         product.name.toLowerCase().includes(normalizedQuery) ||
         product.sku.toLowerCase().includes(normalizedQuery) ||
         product.keywords.some((keyword) => keyword.toLowerCase().includes(normalizedQuery)) ||
-        (variantsByProductId.get(product.id)?.skus ?? []).some((sku) => sku.toLowerCase().includes(normalizedQuery));
+        (variantsByProductId.get(product.id)?.skus ?? []).some((sku) => sku.toLowerCase().includes(normalizedQuery)) ||
+        (variantsByProductId.get(product.id)?.barcodes ?? []).some((code) => code.includes(normalizedQuery.replace(/\s+/g, "")));
 
       const matchesCategory = !categoryFilterIds || (product.category_id !== null && categoryFilterIds.has(product.category_id));
       const matchesStatus = !status || product.status === status;
@@ -343,6 +346,19 @@ export default function ProductsPage() {
     });
   }
 
+  /** Opens the label page for the products in the list as filtered now. */
+  function printFilteredLabels() {
+    if (filteredProducts.length > MAX_LABEL_PRODUCTS) {
+      setPageError(
+        `Для печати этикеток выберите не больше ${MAX_LABEL_PRODUCTS} товаров: сейчас в списке ${filteredProducts.length}. ` +
+          "Сузьте список фильтрами или поиском.",
+      );
+      return;
+    }
+    const ids = filteredProducts.map((product) => product.id).join(",");
+    window.open(`/print/labels?products=${ids}`, "_blank", "noopener");
+  }
+
   async function exportProducts(format: ExportFormat) {
     setPageError(null);
 
@@ -399,6 +415,15 @@ export default function ProductsPage() {
               <Download />
               Экспорт Excel
             </Button>
+            <Button
+              variant="outline"
+              disabled={isLoading || filteredProducts.length === 0}
+              title="Этикетки со штрих-кодом для товаров в списке (с учётом фильтров)"
+              onClick={printFilteredLabels}
+            >
+              <Printer />
+              Этикетки
+            </Button>
           </div>
         }
       />
@@ -417,7 +442,7 @@ export default function ProductsPage() {
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 className="pl-9"
-                placeholder="Поиск по названию и SKU"
+                placeholder="Название, артикул или штрих-код"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
@@ -466,12 +491,12 @@ export default function ProductsPage() {
 
           <div className="mt-4 overflow-hidden rounded-lg border">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1060px] table-fixed border-collapse bg-white text-sm">
+              <table className="w-full min-w-[1108px] table-fixed border-collapse bg-white text-sm">
                 <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">
                   <tr>
                     <th className="w-20 px-4 py-3 font-medium">Фото</th>
                     <th className="w-20 px-4 py-3 font-medium">Видео</th>
-                    <th className="w-36 px-4 py-3 font-medium">SKU</th>
+                    <th className="w-36 px-4 py-3 font-medium">Артикул</th>
                     <th className="w-[280px] px-4 py-3 font-medium">Название</th>
                     <th className="w-40 px-4 py-3 font-medium">Категория</th>
                     <th className="w-24 px-4 py-3 font-medium">Цена</th>
@@ -479,7 +504,7 @@ export default function ProductsPage() {
                     <th className="w-28 px-4 py-3 font-medium">Статус</th>
                     <th className="w-28 px-4 py-3 font-medium">Бот/API</th>
                     <th className="w-36 px-4 py-3 font-medium">Обновлено</th>
-                    <th className="w-40 px-4 py-3 text-right font-medium">Действия</th>
+                    <th className="w-52 px-4 py-3 text-right font-medium">Действия</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -556,7 +581,7 @@ export default function ProductsPage() {
                                 <p className="truncate whitespace-nowrap font-medium" title={product.name}>
                                   {product.name}
                                 </p>
-                                {variantsByProductId.has(product.id) ? (
+                                {(variantsByProductId.get(product.id)?.count ?? 0) > 0 ? (
                                   <p
                                     className="mt-1 truncate whitespace-nowrap text-xs text-muted-foreground"
                                     title={variantsByProductId.get(product.id)?.labels.join(", ")}
@@ -596,13 +621,29 @@ export default function ProductsPage() {
                             </td>
                             <td className="px-4 py-3 text-muted-foreground">{formatDate(product.updated_at)}</td>
                             <td className="px-4 py-3">
-                              <div className="flex justify-end gap-1">
+                              <div className="flex justify-end gap-1 [&>*]:size-8">
                                 <Button asChild variant="ghost" size="icon" aria-label="Редактировать" title="Редактировать">
                                   <Link
                                     href={`/dashboard/products/${product.id}/edit`}
                                     onClick={(event) => event.stopPropagation()}
                                   >
                                     <Edit3 />
+                                  </Link>
+                                </Button>
+                                <Button
+                                  asChild
+                                  variant="ghost"
+                                  size="icon"
+                                  aria-label="Печать этикеток"
+                                  title="Печать этикеток"
+                                >
+                                  <Link
+                                    href={`/print/labels?products=${product.id}`}
+                                    target="_blank"
+                                    rel="noopener"
+                                    onClick={(event) => event.stopPropagation()}
+                                  >
+                                    <Printer />
                                   </Link>
                                 </Button>
                                 <Button

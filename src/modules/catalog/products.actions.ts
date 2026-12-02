@@ -15,13 +15,16 @@ import type {
   VariantOptions,
 } from "@/types/database";
 
-/** Products with sizes, colours…: how many variants and which ones. */
+/** Variants of a product: how many sizes, colours… and which ones, and every barcode (for search). */
 export type ProductVariantSummary = {
   productId: string;
+  /** 0 for a product without variants. */
   count: number;
   /** "38, 39, 40" or "38 / чёрный, 39 / чёрный". */
   labels: string[];
   skus: string[];
+  /** One for a product without variants, one per variant otherwise. */
+  barcodes: string[];
 };
 
 export type ProductsPageData = {
@@ -72,10 +75,10 @@ export async function loadProductsPage(): Promise<ActionResult<ProductsPageData>
          where v.company_id = $1`,
         [companyId],
       ),
-      pool.query<{ product_id: string; options: VariantOptions; sku: string }>(
-        `select product_id, options, sku
+      pool.query<{ product_id: string; options: VariantOptions; sku: string; barcode: string }>(
+        `select product_id, options, sku, barcode
          from product_variants
-         where company_id = $1 and options <> '{}'::jsonb
+         where company_id = $1
          order by product_id, sort_order, sku`,
         [companyId],
       ),
@@ -84,10 +87,19 @@ export async function loadProductsPage(): Promise<ActionResult<ProductsPageData>
     const axisOrder = customFields.map((field) => field.id);
     const summaries = new Map<string, ProductVariantSummary>();
     for (const row of variantRows.rows) {
-      const summary = summaries.get(row.product_id) ?? { productId: row.product_id, count: 0, labels: [], skus: [] };
-      summary.count += 1;
-      summary.labels.push(variantLabel(row.options, axisOrder));
-      summary.skus.push(row.sku);
+      const summary = summaries.get(row.product_id) ?? {
+        productId: row.product_id,
+        count: 0,
+        labels: [],
+        skus: [],
+        barcodes: [],
+      };
+      summary.barcodes.push(row.barcode);
+      if (Object.keys(row.options).length > 0) {
+        summary.count += 1;
+        summary.labels.push(variantLabel(row.options, axisOrder));
+        summary.skus.push(row.sku);
+      }
       summaries.set(row.product_id, summary);
     }
 

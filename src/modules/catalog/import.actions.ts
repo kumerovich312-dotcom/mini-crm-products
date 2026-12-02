@@ -1,12 +1,11 @@
 "use server";
 
-import { randomInt } from "node:crypto";
 import type { PoolClient } from "pg";
 
 import { getPool } from "@/lib/db/pool";
 import { logAppError } from "@/lib/errors";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
-import { getCompany, listCategories, listCustomFields } from "@/modules/catalog/queries";
+import { listCategories, listCustomFields } from "@/modules/catalog/queries";
 import { recordAudit } from "@/server/audit";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
 import { databaseRuleMessage } from "@/server/db-rules";
@@ -105,10 +104,6 @@ function splitKeywords(value: string) {
     .split(/[,;]+/)
     .map((keyword) => keyword.trim())
     .filter(Boolean);
-}
-
-function generateSkuDigits(length: number) {
-  return String(randomInt(0, 10 ** length)).padStart(length, "0");
 }
 
 /** Locks an unfinished import of the company for the rest of the transaction. */
@@ -280,36 +275,6 @@ async function findTakenSkus(client: PoolClient, companyId: string, candidates: 
   return new Map(result.rows.map((row) => [row.sku_key, row.id]));
 }
 
-/** Assigns a generated SKU ({prefix}-{category code}-{digits}) to every row without one. */
-async function assignGeneratedSkus(
-  client: PoolClient,
-  companyId: string,
-  rows: PreparedRow[],
-  reserved: Set<string>,
-  skuPrefix: string,
-  skuDigits: number,
-) {
-  let pending = rows.filter((row) => !row.sku);
-
-  for (let attempt = 0; attempt < 20 && pending.length > 0; attempt += 1) {
-    const proposals = new Map<string, PreparedRow>();
-    for (const row of pending) {
-      const candidate = `${skuPrefix}-${row.category?.code ?? "000"}-${generateSkuDigits(skuDigits)}`.toUpperCase();
-      if (!reserved.has(candidate) && !proposals.has(candidate)) proposals.set(candidate, row);
-    }
-
-    const taken = await findTakenSkus(client, companyId, Array.from(proposals.keys()));
-    for (const [candidate, row] of proposals) {
-      if (taken.has(candidate)) continue;
-      row.sku = candidate;
-      reserved.add(candidate);
-    }
-    pending = pending.filter((row) => !row.sku);
-  }
-
-  return pending;
-}
-
 const ROW_PG_MESSAGES: Record<string, string> = {
   "23505": "Товар с таким артикулом уже существует.",
   "23503": "Категория или пользовательское поле не найдены.",
@@ -337,7 +302,8 @@ async function saveRow(client: PoolClient, companyId: string, row: PreparedRow, 
     const values = [
       row.category?.id ?? null,
       row.name,
-      row.sku,
+      // Empty: the database gives the company's next SKU (catalog_next_sku()).
+      row.sku || null,
       row.price,
       row.stock,
       row.status,
@@ -472,8 +438,9 @@ export async function recordImportErrors(importId: string, errors: ImportErrorIt
 
 /**
  * Creates or updates the products of one batch (at most MAX_PRODUCTS_PER_CHUNK = 200 rows) in one transaction.
- * A product is matched by SKU (case-insensitive); rows without SKU get a generated one. The page sends
- * rows that have an SKU before rows that do not, so generated SKUs are checked against every file SKU.
+ * A product is matched by SKU (case-insensitive); rows without SKU get the company's next SKU from the
+ * database. The page sends rows that have an SKU before rows that do not, so the counter skips every
+ * file SKU.
  * Each row is saved under its own savepoint, so a failing row is reported and skipped while the
  * rest of the batch is kept. Row errors are stored in import_errors and returned to the page.
  */
@@ -490,11 +457,7 @@ export async function importProductsChunk(
     }
     if (rows.length === 0) return { created: 0, updated: 0, errors: [] };
 
-    const [company, categories, customFields] = await Promise.all([
-      getCompany(companyId),
-      listCategories(companyId),
-      listCustomFields(companyId),
-    ]);
+    const [categories, customFields] = await Promise.all([listCategories(companyId), listCustomFields(companyId)]);
     const categoriesById = new Map(categories.map((category) => [category.id.toLowerCase(), category]));
     const fieldsById = new Map(customFields.map((field) => [field.id.toLowerCase(), field]));
     const requiredFields = customFields.filter((field) => field.is_required);
@@ -522,28 +485,11 @@ export async function importProductsChunk(
       }
 
       const existingBySku = await findTakenSkus(client, companyId, Array.from(seenSkus));
-      const notGenerated = await assignGeneratedSkus(
-        client,
-        companyId,
-        prepared,
-        new Set(seenSkus),
-        company.sku_prefix,
-        company.sku_random_digits,
-      );
-      for (const row of notGenerated) {
-        errors.push({
-          row: row.rowNumber,
-          field: "sku",
-          value: "",
-          error: "Не удалось сгенерировать уникальный артикул, попробуйте ещё раз",
-        });
-      }
 
       let created = 0;
       let updated = 0;
       for (const row of prepared) {
-        if (!row.sku) continue;
-        const existingId = existingBySku.get(row.sku);
+        const existingId = row.sku ? existingBySku.get(row.sku) : undefined;
         const rowError = await saveRow(client, companyId, row, existingId);
         if (rowError) {
           errors.push(rowError);

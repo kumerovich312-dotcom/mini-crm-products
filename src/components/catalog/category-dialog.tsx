@@ -90,7 +90,10 @@ function Counter({ value, max }: { value: string; max: number }) {
   );
 }
 
-/** Create or edit a category: place in the tree, code for the SKU and the fields for its website page. */
+/**
+ * Create or edit a category: place in the tree and the fields for its website page.
+ * The category code (001, 002…) is kept for the API and filled in by itself; SKUs no longer use it.
+ */
 export function CategoryDialog({
   open,
   onOpenChange,
@@ -148,10 +151,11 @@ export function CategoryDialog({
     const code = form.code.trim();
     const slug = form.slug.trim().toLowerCase();
     if (!form.name.trim()) next.name = "Введите название.";
-    if (!/^\d{3}$/.test(code)) next.code = "Три цифры, например 001.";
+    // The code is filled in by itself; this only fails when all 999 codes are taken.
+    if (!/^\d{3}$/.test(code)) next.code = "Категорий уже 999 — больше создать нельзя.";
     else {
       const sameCode = categories.find((category) => category.id !== editing?.id && category.code === code);
-      if (sameCode) next.code = `Этот код уже у категории «${sameCode.name}».`;
+      if (sameCode) next.code = "Категорию только что создали в другом окне. Закройте окно и откройте снова.";
     }
     if (slug && !SLUG_PATTERN.test(slug)) next.slug = "Только латинские буквы, цифры и дефис.";
     setErrors(next);
@@ -247,7 +251,7 @@ export function CategoryDialog({
             {errors.name ? <p className="text-xs text-red-600">{errors.name}</p> : null}
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-[1fr_8rem]">
+          <div className="space-y-1.5">
             <div className="space-y-1.5">
               <label className="text-sm font-medium" htmlFor="category-parent">
                 Где находится
@@ -268,23 +272,8 @@ export function CategoryDialog({
                 ))}
               </select>
             </div>
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium" htmlFor="category-code">
-                Код
-              </label>
-              <Input
-                id="category-code"
-                className="font-mono"
-                inputMode="numeric"
-                maxLength={3}
-                value={form.code}
-                placeholder="001"
-                onChange={(event) => update("code", event.target.value)}
-              />
-            </div>
           </div>
           {errors.code ? <p className="-mt-2 text-xs text-red-600">{errors.code}</p> : null}
-          <p className="-mt-2 text-xs text-muted-foreground">Код входит в артикул товаров этой категории.</p>
 
           <label className="flex cursor-pointer items-center gap-3 text-sm">
             <input

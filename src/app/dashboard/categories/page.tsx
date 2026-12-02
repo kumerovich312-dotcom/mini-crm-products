@@ -130,13 +130,7 @@ export default function CategoriesPage() {
     <>
       <PageHeader
         title="Категории"
-        description={
-          <>
-            До трёх уровней. Код категории — средняя часть артикула: в{" "}
-            <span className="whitespace-nowrap font-mono text-foreground">ABC-001-4937</span> это{" "}
-            <span className="font-mono text-foreground">001</span>.
-          </>
-        }
+        description="До трёх уровней: например, Обувь › Женская › Кроссовки. Перенос товара в другую категорию артикул не меняет."
         action={
           <Button onClick={() => setDialog({ open: true, editing: null, parentId: null })} disabled={isLoading}>
             <Plus />
@@ -156,7 +150,6 @@ export default function CategoriesPage() {
               <thead className="border-b bg-slate-50 text-left text-xs uppercase text-muted-foreground">
                 <tr>
                   <th className="px-4 py-3 font-medium">Категория</th>
-                  <th className="w-16 px-3 py-3 font-medium">Код</th>
                   <th className="w-24 px-3 py-3 text-right font-medium">Товаров</th>
                   <th className="w-40 px-4 py-3">
                     <span className="sr-only">Действия</span>
@@ -224,7 +217,6 @@ export default function CategoriesPage() {
                               </div>
                             </div>
                           </td>
-                          <td className="px-3 py-2.5 font-mono text-xs">{row.code}</td>
                           {/* Like a folder: everything inside, subcategories included. */}
                           <td
                             className="px-3 py-2.5 text-right tabular-nums"
