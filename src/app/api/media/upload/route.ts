@@ -5,12 +5,16 @@ import { NextResponse } from "next/server";
 
 import { getSession } from "@/lib/auth/session";
 import { resolveMediaPath } from "@/lib/media";
+import { can, isRole } from "@/server/permissions";
 
 const MAX_SIZE = 300 * 1024 * 1024;
 
 export async function POST(request: Request) {
   const session = await getSession();
   if (!session?.companyId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!isRole(session.role) || !can(session.role, "catalog.edit")) {
+    return NextResponse.json({ error: "Недостаточно прав для этого действия." }, { status: 403 });
+  }
 
   const form = await request.formData();
   const path = form.get("path");

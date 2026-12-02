@@ -5,14 +5,15 @@ import { useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { LogOut, Menu, Search, X } from "lucide-react";
 
-import { navItems } from "@/components/layout/sidebar";
+import { navItemsFor } from "@/components/layout/sidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { signOut } from "@/lib/auth/client";
 import { logAppError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
+import { ROLE_LABELS, type Role } from "@/server/permissions";
 
-export function TopHeader({ companyName }: { companyName: string }) {
+export function TopHeader({ companyName, role }: { companyName: string; role: Role | null }) {
   const router = useRouter();
   const pathname = usePathname();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -39,7 +40,10 @@ export function TopHeader({ companyName }: { companyName: string }) {
             {isMobileMenuOpen ? <X /> : <Menu />}
           </Button>
           <div className="min-w-0">
-            <p className="text-sm font-medium text-muted-foreground">{companyName}</p>
+            <p className="truncate text-sm font-medium text-muted-foreground">
+              {companyName}
+              {role ? <span className="font-normal"> · {ROLE_LABELS[role]}</span> : null}
+            </p>
             <h1 className="truncate text-lg font-semibold">Каталог товаров</h1>
           </div>
         </div>
@@ -57,7 +61,7 @@ export function TopHeader({ companyName }: { companyName: string }) {
       {isMobileMenuOpen ? (
         <nav className="border-t bg-white px-3 py-3 shadow-sm lg:hidden">
           <div className="space-y-1">
-            {navItems.map((item) => {
+            {navItemsFor(role).map((item) => {
               const Icon = item.icon;
               const isExcluded = item.exclude?.some((path) => pathname === path);
               const isActive =

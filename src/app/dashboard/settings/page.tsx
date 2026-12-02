@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { getErrorMessage, logAppError } from "@/lib/errors";
 
-import { getCompanySettings, updateCompanySettings } from "./actions";
+import { getCompanySettings, updateCompanySettings } from "@/modules/company/settings.actions";
 
 type SettingsState = {
   companyName: string;

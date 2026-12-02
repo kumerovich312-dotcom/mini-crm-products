@@ -19,7 +19,7 @@ import {
   setCustomFieldRequired,
   setCustomFieldVisibleInApi,
   updateCustomField,
-} from "./actions";
+} from "@/modules/catalog/custom-fields.actions";
 
 type CustomFieldForm = {
   name: string;

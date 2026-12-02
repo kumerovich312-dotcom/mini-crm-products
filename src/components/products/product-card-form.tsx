@@ -31,7 +31,7 @@ import { createId } from "@/lib/create-id";
 import { getErrorMessage, logAppError } from "@/lib/errors";
 import { uploadMediaFile as storeMediaFile } from "@/lib/media-client";
 import { cn } from "@/lib/utils";
-import { getCurrentAccount } from "@/server/account-actions";
+import { getCurrentAccount } from "@/modules/company/account.actions";
 import type { Category, CustomField, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 
 import {
@@ -41,7 +41,7 @@ import {
   getProductFormData,
   removeProductMedia,
   saveProduct,
-} from "./actions";
+} from "@/modules/catalog/product-form.actions";
 
 const MEDIA_BUCKET = "product-media";
 const MAX_PHOTO_SIZE = 20 * 1024 * 1024;

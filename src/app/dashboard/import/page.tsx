@@ -31,7 +31,7 @@ import {
   startImport,
   type ImportErrorItem,
   type ImportProductRow,
-} from "./actions";
+} from "@/modules/catalog/import.actions";
 
 type ImportRow = Record<string, string>;
 type ImportResult = {

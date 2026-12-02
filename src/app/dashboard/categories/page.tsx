@@ -30,7 +30,7 @@ import {
   swapCategoryOrder,
   updateCategory,
   type CategoryItem,
-} from "./actions";
+} from "@/modules/catalog/categories.actions";
 
 type CategoryStatus = "active" | "inactive";
 

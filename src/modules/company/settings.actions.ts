@@ -2,9 +2,10 @@
 
 import { getPool } from "@/lib/db/pool";
 import { logAppError } from "@/lib/errors";
-import { runAction, type ActionResult } from "@/server/action";
-import { getCompany } from "@/server/catalog";
-import { ActionError, MANAGERS, requireCompany, requireRole } from "@/server/context";
+import { runAction, withTransaction, type ActionResult } from "@/server/action";
+import { diffFields, recordAudit } from "@/server/audit";
+import { getCompany } from "@/modules/catalog/queries";
+import { ActionError, requireCompany, requirePermission } from "@/server/context";
 import type { Company } from "@/types/database";
 
 export type CompanySettings = Pick<
@@ -83,24 +84,48 @@ export async function getCompanySettings(): Promise<
 /** Updates only the columns the settings page edits: name, slug, SKU prefix, SKU digits and currency. */
 export async function updateCompanySettings(input: CompanySettingsInput): Promise<ActionResult<CompanySettings>> {
   return runAction("Settings company save error", async () => {
-    const { companyId } = await requireRole(MANAGERS);
+    const context = await requirePermission("settings.manage");
     const value = cleanInput(input);
-    const result = await getPool()
-      .query<CompanySettings>(
-        `update companies
-         set name = $2, slug = $3, sku_prefix = $4, sku_random_digits = $5, currency = $6
-         where id = $1
-         returning id, name, slug, sku_prefix, sku_random_digits, company_code, currency`,
-        [companyId, value.name, value.slug, value.skuPrefix, value.skuRandomDigits, value.currency],
-      )
-      .catch((error: unknown) => {
-        const { code, constraint } = error as { code?: unknown; constraint?: unknown };
-        if (code === "23505" && typeof constraint === "string" && constraint.includes("slug")) {
-          throw new ActionError("Компания с таким slug уже существует.", 409);
-        }
-        throw error;
-      });
-    if (!result.rows[0]) throw new ActionError("Компания текущего пользователя не найдена.", 404);
-    return result.rows[0];
+    return withTransaction(async (client) => {
+      const before = await client.query<CompanySettings>(
+        `select id, name, slug, sku_prefix, sku_random_digits, company_code, currency
+         from companies where id = $1 for update`,
+        [context.companyId],
+      );
+      if (!before.rows[0]) throw new ActionError("Компания текущего пользователя не найдена.", 404);
+
+      const result = await client
+        .query<CompanySettings>(
+          `update companies
+           set name = $2, slug = $3, sku_prefix = $4, sku_random_digits = $5, currency = $6
+           where id = $1
+           returning id, name, slug, sku_prefix, sku_random_digits, company_code, currency`,
+          [context.companyId, value.name, value.slug, value.skuPrefix, value.skuRandomDigits, value.currency],
+        )
+        .catch((error: unknown) => {
+          const { code, constraint } = error as { code?: unknown; constraint?: unknown };
+          if (code === "23505" && typeof constraint === "string" && constraint.includes("slug")) {
+            throw new ActionError("Компания с таким slug уже существует.", 409);
+          }
+          throw error;
+        });
+      const saved = result.rows[0];
+
+      const changes = diffFields(before.rows[0], saved);
+      if (Object.keys(changes).length > 0) {
+        await recordAudit(
+          context,
+          {
+            action: "settings.update",
+            entityType: "company",
+            entityId: context.companyId,
+            summary: `Изменены настройки компании: ${Object.keys(changes).join(", ")}`,
+            details: { changes },
+          },
+          client,
+        );
+      }
+      return saved;
+    });
   });
 }

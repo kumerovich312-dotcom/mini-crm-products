@@ -7,6 +7,7 @@ import {
   Boxes,
   Braces,
   FileSpreadsheet,
+  History,
   Home,
   KeyRound,
   Layers3,
@@ -15,8 +16,20 @@ import {
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { can, type Permission, type Role } from "@/server/permissions";
 
-export const navItems = [
+type NavItem = {
+  href: string;
+  label: string;
+  icon: typeof Home;
+  active: string[];
+  activePrefix?: string;
+  exclude?: string[];
+  /** Shown only to roles with this permission. */
+  permission?: Permission;
+};
+
+const navItems: NavItem[] = [
   { href: "/dashboard", label: "Дашборд", icon: Home, active: ["/dashboard"] },
   {
     href: "/dashboard/products",
@@ -31,10 +44,22 @@ export const navItems = [
   { href: "/dashboard/custom-fields", label: "Поля", icon: Braces, active: ["/dashboard/custom-fields"] },
   { href: "/dashboard/import", label: "Импорт", icon: FileSpreadsheet, active: ["/dashboard/import"] },
   { href: "/dashboard/api", label: "API для ИИ", icon: KeyRound, active: ["/dashboard/api"] },
+  {
+    href: "/dashboard/audit",
+    label: "Журнал действий",
+    icon: History,
+    active: ["/dashboard/audit"],
+    permission: "audit.view",
+  },
   { href: "/dashboard/settings", label: "Настройки", icon: Settings, active: ["/dashboard/settings"] },
 ];
 
-export function Sidebar() {
+/** Menu items the role may open. The pages check permissions again on the server. */
+export function navItemsFor(role: Role | null) {
+  return navItems.filter((item) => !item.permission || can(role, item.permission));
+}
+
+export function Sidebar({ role }: { role: Role | null }) {
   const pathname = usePathname();
 
   return (
@@ -49,7 +74,7 @@ export function Sidebar() {
         </div>
       </div>
       <nav className="space-y-1 p-4">
-        {navItems.map((item) => {
+        {navItemsFor(role).map((item) => {
           const Icon = item.icon;
           const isExcluded = item.exclude?.some((path) => pathname === path);
           const isActive =

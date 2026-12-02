@@ -5,7 +5,8 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
 import { getPool } from "@/lib/db/pool";
 import { checkRateLimit, getRequestIp, rateLimitHeaders } from "@/lib/rate-limit";
-import { MANAGERS, type Role } from "@/server/context";
+import { recordAudit } from "@/server/audit";
+import { can, isRole } from "@/server/permissions";
 
 const LIMIT = 5;
 const WINDOW_MS = 10 * 60_000;
@@ -22,7 +23,7 @@ export async function POST(request: Request) {
 
   const session = await getSession();
   if (!session?.companyId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!MANAGERS.includes(session.role as Role)) {
+  if (!isRole(session.role) || !can(session.role, "settings.manage")) {
     return NextResponse.json({ error: "Недостаточно прав для этого действия." }, { status: 403 });
   }
 
@@ -34,6 +35,21 @@ export async function POST(request: Request) {
         `insert into telegram_connection_codes (company_id, code, expires_at)
          values ($1, $2, $3) returning code, expires_at`,
         [session.companyId, code, expiresAt],
+      );
+      await recordAudit(
+        {
+          companyId: session.companyId,
+          userId: session.userId,
+          email: session.email,
+          fullName: session.fullName,
+          role: session.role,
+        },
+        {
+          action: "telegram.connect_code",
+          entityType: "company",
+          entityId: session.companyId,
+          summary: "Создан код подключения Telegram-бота",
+        },
       );
       return NextResponse.json(result.rows[0]);
     } catch (error) {

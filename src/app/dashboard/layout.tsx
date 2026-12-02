@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { getSession } from "@/lib/auth/session";
 import { getPool } from "@/lib/db/pool";
+import { isRole } from "@/server/permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -16,5 +17,9 @@ export default async function DashboardLayout({ children }: { children: React.Re
     companyName = result.rows[0]?.name ?? null;
   }
 
-  return <DashboardShell companyName={companyName}>{children}</DashboardShell>;
+  return (
+    <DashboardShell companyName={companyName} role={isRole(session.role) ? session.role : null}>
+      {children}
+    </DashboardShell>
+  );
 }

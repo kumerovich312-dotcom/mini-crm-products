@@ -9,8 +9,9 @@ import { getPool } from "@/lib/db/pool";
 import { resolveMediaPath } from "@/lib/media";
 import { mediaPublicUrl } from "@/lib/media-client";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
-import { getCompany, listCategories, listCustomFields } from "@/server/catalog";
-import { ActionError, CATALOG_EDITORS, requireCompany, requireRole } from "@/server/context";
+import { getCompany, listCategories, listCustomFields } from "@/modules/catalog/queries";
+import { recordAudit, type AuditEntry } from "@/server/audit";
+import { ActionError, requireCompany, requirePermission } from "@/server/context";
 import type {
   Category,
   CustomField,
@@ -218,6 +219,59 @@ async function isSkuTaken(db: Pool | PoolClient, companyId: string, sku: string,
 }
 
 // ---------------------------------------------------------------------------
+// Action log
+// ---------------------------------------------------------------------------
+
+const AUDITED_PRODUCT_COLUMNS =
+  "name, sku, price, stock, status, category_id, description, keywords, is_visible_in_api";
+
+type AuditedProductFields = {
+  name: string;
+  sku: string;
+  price: number;
+  stock: number;
+  status: string;
+  category_id: string | null;
+  description: string | null;
+  keywords: string[];
+  is_visible_in_api: boolean;
+};
+
+/** Log entry for a product save: what changed, with old and new values (the description only as "changed"). */
+function describeProductSave(
+  productId: string,
+  before: AuditedProductFields | null,
+  after: AuditedProductFields,
+): AuditEntry {
+  const label = `«${after.name}» (${after.sku})`;
+  if (!before) {
+    return {
+      action: "product.create",
+      entityType: "product",
+      entityId: productId,
+      summary: `Создан товар ${label}, цена ${after.price}, остаток ${after.stock}`,
+    };
+  }
+
+  const changes: Record<string, unknown> = {};
+  for (const key of Object.keys(after) as Array<keyof AuditedProductFields>) {
+    if (JSON.stringify(before[key]) === JSON.stringify(after[key])) continue;
+    changes[key] = key === "description" ? "изменено" : { from: before[key], to: after[key] };
+  }
+
+  const notes: string[] = [];
+  if (changes.price) notes.push(`цена ${before.price} → ${after.price}`);
+  if (changes.stock) notes.push(`остаток ${before.stock} → ${after.stock}`);
+  return {
+    action: "product.update",
+    entityType: "product",
+    entityId: productId,
+    summary: `Изменён товар ${label}${notes.length ? `: ${notes.join(", ")}` : ""}`,
+    details: { changes },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Reads
 // ---------------------------------------------------------------------------
 
@@ -298,7 +352,8 @@ export async function generateProductSku(
  */
 export async function saveProduct(input: ProductSaveInput): Promise<ActionResult<{ id: string; sku: string }>> {
   return runAction("Product save error", async () => {
-    const { companyId } = await requireRole(CATALOG_EDITORS);
+    const context = await requirePermission("catalog.edit");
+    const { companyId } = context;
     const value = cleanProductInput(input);
     const rawCustomValues: Record<string, unknown> =
       input.customValues && typeof input.customValues === "object" ? input.customValues : {};
@@ -310,12 +365,14 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
       );
       if (!category.rows[0]) throw new ActionError("Выбранная категория не найдена в текущей компании.");
 
+      let before: AuditedProductFields | null = null;
       if (value.productId) {
-        const existing = await client.query("select id from products where id = $1 and company_id = $2 for update", [
-          value.productId,
-          companyId,
-        ]);
+        const existing = await client.query<AuditedProductFields>(
+          `select ${AUDITED_PRODUCT_COLUMNS} from products where id = $1 and company_id = $2 for update`,
+          [value.productId, companyId],
+        );
         if (existing.rowCount !== 1) throw new ActionError("Товар не найден в текущей компании.", 404);
+        before = existing.rows[0];
       }
 
       let sku = value.sku;
@@ -399,6 +456,19 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
         );
       }
 
+      const after: AuditedProductFields = {
+        name: value.name,
+        sku,
+        price: value.price,
+        stock: value.stock,
+        status: value.status,
+        category_id: value.categoryId,
+        description: value.description,
+        keywords: value.keywords,
+        is_visible_in_api: value.isVisibleInApi,
+      };
+      await recordAudit(context, describeProductSave(productId, before, after), client);
+
       return { id: productId, sku };
     });
   });
@@ -410,7 +480,7 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
  */
 export async function addProductMedia(input: ProductMediaInput): Promise<ActionResult<ProductMedia>> {
   return runAction("Product media insert error", async () => {
-    const { companyId } = await requireRole(CATALOG_EDITORS);
+    const { companyId } = await requirePermission("catalog.edit");
 
     const productId = input?.productId;
     if (!isUuid(productId)) throw new ActionError("Товар не найден в текущей компании.", 404);
@@ -459,7 +529,7 @@ export async function addProductMedia(input: ProductMediaInput): Promise<ActionR
 /** Deletes a product_media row of the current company. Missing rows are treated as already removed. */
 export async function removeProductMedia(mediaId: string): Promise<ActionResult<null>> {
   return runAction("Product media delete error", async () => {
-    const { companyId } = await requireRole(CATALOG_EDITORS);
+    const { companyId } = await requirePermission("catalog.edit");
     if (!isUuid(mediaId)) throw new ActionError("Медиа не найдено.", 404);
 
     await getPool().query("delete from product_media where id = $1 and company_id = $2", [mediaId, companyId]);
