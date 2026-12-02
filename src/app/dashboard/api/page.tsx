@@ -94,7 +94,7 @@ export default function ApiPage() {
     <>
       <PageHeader
         badge="Read-only API"
-        title="API для ИИ"
+        title="Боты и API"
         description="Публичный GET API для внешнего AI-бота, который читает каталог товаров."
       />
 

@@ -1,6 +1,10 @@
 "use server";
 
+import { stat } from "node:fs/promises";
+
 import { getPool } from "@/lib/db/pool";
+import { resolveMediaPath } from "@/lib/media";
+import { mediaPublicUrl } from "@/lib/media-client";
 import { logAppError } from "@/lib/errors";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { diffFields, recordAudit } from "@/server/audit";
@@ -57,11 +61,13 @@ function cleanInput(input: CompanySettingsInput) {
 
 /** Company settings and whether a Telegram chat is connected. Readable by every member of the company. */
 export async function getCompanySettings(): Promise<
-  ActionResult<{ company: CompanySettings; isTelegramConnected: boolean }>
+  ActionResult<{ company: CompanySettings; isTelegramConnected: boolean; logoUrl: string | null }>
 > {
   return runAction("Settings load error", async () => {
     const { companyId } = await requireCompany();
-    const company = pickSettings(await getCompany(companyId));
+    const fullCompany = await getCompany(companyId);
+    const company = pickSettings(fullCompany);
+    const logoUrl = fullCompany.logo_path ? mediaPublicUrl(fullCompany.logo_path) : null;
 
     let isTelegramConnected = false;
     try {
@@ -77,7 +83,7 @@ export async function getCompanySettings(): Promise<
       logAppError("Settings telegram connection load error", error);
     }
 
-    return { company, isTelegramConnected };
+    return { company, isTelegramConnected, logoUrl };
   });
 }
 
@@ -127,5 +133,89 @@ export async function updateCompanySettings(input: CompanySettingsInput): Promis
       }
       return saved;
     });
+  });
+}
+
+const LOGO_EXTENSIONS = /\.(png|jpe?g|webp)$/i;
+const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Makes a file already stored through /api/media/upload the company logo.
+ * The file must be a PNG, JPEG or WebP image up to 2 MB in the company's `branding` folder.
+ * SVG is not accepted: it can carry scripts and is served from the app's own origin.
+ */
+export async function setCompanyLogo(path: string): Promise<ActionResult<{ logoUrl: string }>> {
+  return runAction("Company logo save error", async () => {
+    const context = await requirePermission("settings.manage");
+    const value = String(path ?? "");
+    const folder = `${context.companyId}/branding/`;
+    const fileName = value.startsWith(folder) ? value.slice(folder.length) : "";
+    if (!fileName || fileName.length > 200 || /[/\\\0]/.test(fileName) || !LOGO_EXTENSIONS.test(fileName)) {
+      throw new ActionError("Логотип должен быть файлом PNG, JPG или WebP.");
+    }
+
+    let size: number;
+    try {
+      const info = await stat(resolveMediaPath(value));
+      if (!info.isFile()) throw new Error("not a file");
+      size = info.size;
+    } catch {
+      throw new ActionError("Файл логотипа не найден. Загрузите его ещё раз.", 404);
+    }
+    if (size > MAX_LOGO_BYTES) throw new ActionError("Логотип должен быть не больше 2 МБ.");
+
+    await withTransaction(async (client) => {
+      const result = await client.query<{ logo_path: string | null }>(
+        `update companies c set logo_path = $2
+         from (select logo_path from companies where id = $1 for update) old
+         where c.id = $1
+         returning old.logo_path`,
+        [context.companyId, value],
+      );
+      if (result.rowCount !== 1) throw new ActionError("Компания текущего пользователя не найдена.", 404);
+      await recordAudit(
+        context,
+        {
+          action: "settings.update",
+          entityType: "company",
+          entityId: context.companyId,
+          summary: result.rows[0].logo_path ? "Заменён логотип компании" : "Загружен логотип компании",
+          details: { changes: { logo_path: { from: result.rows[0].logo_path, to: value } } },
+        },
+        client,
+      );
+    });
+    return { logoUrl: mediaPublicUrl(value) };
+  });
+}
+
+/** Removes the company logo; the side menu falls back to the first letter of the company name. */
+export async function removeCompanyLogo(): Promise<ActionResult<null>> {
+  return runAction("Company logo remove error", async () => {
+    const context = await requirePermission("settings.manage");
+    await withTransaction(async (client) => {
+      const result = await client.query<{ logo_path: string | null }>(
+        `update companies c set logo_path = null
+         from (select logo_path from companies where id = $1 for update) old
+         where c.id = $1
+         returning old.logo_path`,
+        [context.companyId],
+      );
+      if (result.rowCount !== 1) throw new ActionError("Компания текущего пользователя не найдена.", 404);
+      if (result.rows[0].logo_path) {
+        await recordAudit(
+          context,
+          {
+            action: "settings.update",
+            entityType: "company",
+            entityId: context.companyId,
+            summary: "Удалён логотип компании",
+            details: { changes: { logo_path: { from: result.rows[0].logo_path, to: null } } },
+          },
+          client,
+        );
+      }
+    });
+    return null;
   });
 }

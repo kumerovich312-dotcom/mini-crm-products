@@ -13,6 +13,8 @@ export interface Company {
   sku_random_digits: number;
   company_code: string | null;
   currency: string;
+  /** Relative media path of the company logo (<company_id>/branding/<file>), or null. */
+  logo_path: string | null;
   created_at: string;
   updated_at: string;
 }
