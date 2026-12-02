@@ -9,7 +9,7 @@
 - Telegram bot should listen on `127.0.0.1`; Nginx proxies public traffic to it.
 - PM2 processes: `mini-crm` and `mini-crm-bot`
 - Run the Next.js CRM and Telegram bot as separate PM2 processes.
-- Required bot env: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, Supabase env values, and `NODE_OPTIONS=--dns-result-order=ipv4first`.
+- Required bot env: `DATABASE_URL`, `PUBLIC_APP_URL`, `UPLOAD_DIR`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, and `NODE_OPTIONS=--dns-result-order=ipv4first`.
 - The bot PM2 process name is `mini-crm-bot`. Do not use or keep a separate `telegram-bot` PM2 process.
 
 ### Telegram Bot Deploy

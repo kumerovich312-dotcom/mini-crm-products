@@ -27,14 +27,22 @@ import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { getCurrentCompanyId } from "@/lib/auth/get-current-company";
 import { createId } from "@/lib/create-id";
 import { getErrorMessage, logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
+import { uploadMediaFile as storeMediaFile } from "@/lib/media-client";
 import { cn } from "@/lib/utils";
-import type { Category, CustomField, Product, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
+import { getCurrentAccount } from "@/server/account-actions";
+import type { Category, CustomField, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 
-const FALLBACK_COMPANY_PREFIX = "JWL";
+import {
+  addProductMedia,
+  generateProductSku,
+  getProductForEdit,
+  getProductFormData,
+  removeProductMedia,
+  saveProduct,
+} from "./actions";
+
 const MEDIA_BUCKET = "product-media";
 const MAX_PHOTO_SIZE = 20 * 1024 * 1024;
 const MAX_VIDEO_SIZE = 300 * 1024 * 1024;
@@ -200,14 +208,6 @@ function logMediaError({
   });
 }
 
-function generateSkuDigits(length: number) {
-  const max = 10 ** length;
-
-  return Math.floor(Math.random() * max)
-    .toString()
-    .padStart(length, "0");
-}
-
 function FieldLabel({ children, htmlFor }: { children: React.ReactNode; htmlFor?: string }) {
   return (
     <label className="text-sm font-medium text-foreground" htmlFor={htmlFor}>
@@ -300,8 +300,6 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
   const previewUrlsRef = useRef<Set<string>>(new Set());
   const [categories, setCategories] = useState<Category[]>([]);
   const [companyId, setCompanyId] = useState<string | null>(null);
-  const [companyPrefix, setCompanyPrefix] = useState(FALLBACK_COMPANY_PREFIX);
-  const [skuRandomDigits, setSkuRandomDigits] = useState(4);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
@@ -325,80 +323,24 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
     showInApi: isEdit,
   });
 
-  const buildUniqueSku = useCallback(
-    async (categoryId: string, prefix = companyPrefix, randomDigits = skuRandomDigits) => {
-      if (!companyId) {
-        return "";
-      }
-
-      const category = categories.find((item) => item.id === categoryId);
-
-      if (!category) {
-        return "";
-      }
-
-      for (let attempt = 0; attempt < 20; attempt += 1) {
-        const candidate = `${prefix}-${category.code}-${generateSkuDigits(randomDigits)}`.toUpperCase();
-        const query = supabase
-          .from("products")
-          .select("id")
-          .eq("company_id", companyId)
-          .eq("sku", candidate);
-
-        const { data, error } = productId ? await query.neq("id", productId) : await query;
-
-        if (!error && (!data || data.length === 0)) {
-          return candidate;
-        }
-      }
-
-      return null;
-    },
-    [categories, companyId, companyPrefix, productId, skuRandomDigits],
-  );
-
   const loadData = useCallback(async () => {
     setIsLoading(true);
     setPageError(null);
     setIsEditableProduct(!isEdit);
 
-    let currentCompanyId: string | null = null;
+    const formDataResult = await getProductFormData();
 
-    try {
-      currentCompanyId = await getCurrentCompanyId();
-    } catch (error) {
-      logAppError("Product form profile error", error);
-      setPageError(getErrorMessage(error));
+    if (!formDataResult.ok) {
+      setPageError(formDataResult.error);
       setIsLoading(false);
       return;
     }
 
-    if (!currentCompanyId) {
-      setPageError("Компания текущего пользователя не найдена. Войдите заново.");
-      setIsLoading(false);
-      return;
-    }
-
-    setCompanyId(currentCompanyId);
-
-    const [companyResult, categoriesResult, customFieldsResult] = await Promise.all([
-      supabase.from("companies").select("sku_prefix, sku_random_digits").eq("id", currentCompanyId).maybeSingle(),
-      supabase
-        .from("categories")
-        .select("*")
-        .eq("company_id", currentCompanyId)
-        .order("sort_order", { ascending: true }),
-      supabase
-        .from("custom_fields")
-        .select("*")
-        .eq("company_id", currentCompanyId)
-        .order("sort_order", { ascending: true }),
-    ]);
-
-    const nextPrefix = companyResult.data?.sku_prefix ?? FALLBACK_COMPANY_PREFIX;
-    const nextSkuRandomDigits = companyResult.data?.sku_random_digits ?? 4;
-    const nextCategories = ((categoriesResult.data ?? []) as Category[]) ?? [];
-    const nextCustomFields = ((customFieldsResult.data ?? []) as CustomField[]) ?? [];
+    const {
+      companyId: currentCompanyId,
+      categories: nextCategories,
+      customFields: nextCustomFields,
+    } = formDataResult.data;
     const defaultCustomValues = nextCustomFields.reduce<CustomFieldValuesState>((acc, field) => {
       if (field.field_type === "boolean") {
         acc[field.id] = false;
@@ -407,42 +349,21 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
       return acc;
     }, {});
 
-    if (companyResult.error) {
-      logAppError("Product form company error", companyResult.error);
-      setPageError(companyResult.error.message);
-    }
-
-    if (categoriesResult.error) {
-      logAppError("Product form categories error", categoriesResult.error);
-      setPageError(categoriesResult.error.message);
-    }
-
-    if (customFieldsResult.error) {
-      logAppError("Product form custom fields error", customFieldsResult.error);
-      setPageError("Не удалось загрузить пользовательские поля. Попробуйте обновить страницу.");
-    }
-
-    setCompanyPrefix(nextPrefix);
-    setSkuRandomDigits(nextSkuRandomDigits);
+    setCompanyId(currentCompanyId);
     setCategories(nextCategories);
     setCustomFieldDefinitions(nextCustomFields);
     setCustomFieldValues(defaultCustomValues);
 
     if (isEdit && productId) {
-      const { data, error } = await supabase
-        .from("products")
-        .select("*")
-        .eq("company_id", currentCompanyId)
-        .eq("id", productId)
-        .maybeSingle();
+      const productResult = await getProductForEdit(productId);
 
-      if (error) {
-        logAppError("Product form product load error", error);
-        setPageError(error.message);
+      if (!productResult.ok) {
+        setPageError(productResult.error);
       }
 
-      if (data) {
-        const product = data as Product;
+      const product = productResult.ok ? productResult.data.product : null;
+
+      if (product) {
         setIsEditableProduct(true);
 
         setForm({
@@ -458,25 +379,13 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
         setVisibility({
           showInApi: product.status === "hidden" || product.status === "draft" ? false : product.is_visible_in_api,
         });
-      } else if (!error) {
+      } else if (productResult.ok) {
         setIsEditableProduct(false);
         setPageError("Товар не найден в текущей компании.");
       }
 
-      const { data: customValuesData, error: customValuesError } = await supabase
-        .from("product_custom_values")
-        .select("*")
-        .eq("company_id", currentCompanyId)
-        .eq("product_id", productId);
-
-      if (customValuesError) {
-        logAppError("Product form custom values error", customValuesError);
-        setPageError("Не удалось загрузить значения пользовательских полей.");
-      }
-
-      if (customValuesData) {
-        const rows = customValuesData as ProductCustomValue[];
-        const nextValues = rows.reduce<CustomFieldValuesState>((acc, row) => {
+      if (productResult.ok) {
+        const nextValues = productResult.data.customValues.reduce<CustomFieldValuesState>((acc, row) => {
           const field = nextCustomFields.find((item) => item.id === row.custom_field_id);
 
           if (field) {
@@ -487,42 +396,14 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
         }, { ...defaultCustomValues });
 
         setCustomFieldValues(nextValues);
-      }
-
-      const { data: mediaData, error: mediaError } = await supabase
-        .from("product_media")
-        .select("*")
-        .eq("company_id", currentCompanyId)
-        .eq("product_id", productId)
-        .order("sort_order", { ascending: true });
-
-      if (mediaError) {
-        logAppError("Product form media load error", mediaError);
-        setPageError("Не удалось загрузить медиа товара.");
-      }
-
-      if (mediaData) {
-        setMedia(((mediaData ?? []) as ProductMedia[]).map(mapProductMedia));
+        setMedia(productResult.data.media.map(mapProductMedia));
       }
     }
 
     if (!isEdit && nextCategories[0]) {
       const category = nextCategories[0];
-      let candidate: string | null = null;
-
-      for (let attempt = 0; attempt < 20; attempt += 1) {
-        const nextSku = `${nextPrefix}-${category.code}-${generateSkuDigits(nextSkuRandomDigits)}`.toUpperCase();
-        const { data, error } = await supabase
-          .from("products")
-          .select("id")
-          .eq("company_id", currentCompanyId)
-          .eq("sku", nextSku);
-
-        if (!error && (!data || data.length === 0)) {
-          candidate = nextSku;
-          break;
-        }
-      }
+      const skuResult = await generateProductSku(category.id);
+      const candidate = skuResult.ok ? skuResult.data : null;
 
       setForm((current) => ({
         ...current,
@@ -530,8 +411,8 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
         sku: current.sku || candidate || "",
       }));
 
-      if (!candidate) {
-        setPageError("Не удалось сгенерировать уникальный артикул, попробуйте ещё раз");
+      if (!skuResult.ok) {
+        setPageError(skuResult.error);
       }
     }
 
@@ -629,13 +510,13 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
       return { error: "Компания текущего пользователя не найдена." };
     }
 
-    const { data: userData, error: userError } = await supabase.auth.getUser();
+    const accountResult = await getCurrentAccount();
 
-    if (userError) {
-      return { error: `Не удалось проверить сессию: ${getErrorMessage(userError)}` };
+    if (!accountResult.ok) {
+      return { error: `Не удалось проверить сессию: ${accountResult.error}` };
     }
 
-    if (!userData.user) {
+    if (!accountResult.data.user) {
       return { error: "Сессия пользователя не найдена. Войдите заново и повторите загрузку." };
     }
 
@@ -647,44 +528,29 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
     const filePath = `${companyId}/${productIdForMedia}/${storageFileName}`;
 
     try {
-      const { error: uploadError } = await supabase.storage.from(MEDIA_BUCKET).upload(filePath, file, {
+      const upload = await storeMediaFile(filePath, file, {
         contentType: file.type || undefined,
         upsert: false,
       });
 
-      if (uploadError) {
-        logMediaError({ stage: "storage_upload", file, path: filePath, error: uploadError });
-        return { error: `Не удалось загрузить файл в Supabase Storage: ${getErrorMessage(uploadError)}` };
+      if (upload.error !== null) {
+        logMediaError({ stage: "storage_upload", file, path: filePath, error: upload.error });
+        return { error: `Не удалось загрузить файл в локальное хранилище: ${upload.error}` };
       }
 
-      const { data: publicUrlData } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(filePath);
-      const originalUrl = publicUrlData.publicUrl;
+      const insertResult = await addProductMedia({
+        productId: productIdForMedia,
+        path: upload.path,
+        mediaType: type,
+        sortOrder,
+      });
 
-      const mediaPayload = {
-        company_id: companyId,
-        product_id: productIdForMedia,
-        media_type: type,
-        original_url: originalUrl,
-        processed_url: originalUrl,
-        thumbnail_url: type === "photo" ? originalUrl : null,
-        file_name: storageFileName,
-        file_size_bytes: file.size,
-        status: "ready",
-        sort_order: sortOrder,
-      };
-
-      const { data, error: insertError } = await supabase
-        .from("product_media")
-        .insert(mediaPayload)
-        .select("*")
-        .single();
-
-      if (insertError) {
-        logMediaError({ stage: "product_media_insert", file, path: filePath, error: insertError });
-        return { error: `Не удалось сохранить запись медиа: ${getErrorMessage(insertError)}` };
+      if (!insertResult.ok) {
+        logMediaError({ stage: "product_media_insert", file, path: filePath, error: insertResult.error });
+        return { error: `Не удалось сохранить запись медиа: ${insertResult.error}` };
       }
 
-      return { media: mapProductMedia(data as ProductMedia) };
+      return { media: mapProductMedia(insertResult.data) };
     } catch (error) {
       logMediaError({ stage: "storage_upload", file, path: filePath, error });
       return { error: `Не удалось загрузить файл: ${getErrorMessage(error)}` };
@@ -826,15 +692,10 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
     if (itemToRemove.source === "existing") {
       setPageError(null);
 
-      const { error } = await supabase
-        .from("product_media")
-        .delete()
-        .eq("id", id)
-        .eq("company_id", companyId);
+      const result = await removeProductMedia(id);
 
-      if (error) {
-        logAppError("Product form media delete error", error);
-        setPageError("Не удалось удалить медиа.");
+      if (!result.ok) {
+        setPageError(result.error);
         return;
       }
     }
@@ -857,35 +718,15 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
       return;
     }
 
-    const nextSku = await buildUniqueSku(form.categoryId);
-    if (!nextSku) {
-      setPageError("Не удалось сгенерировать уникальный артикул, попробуйте ещё раз");
+    const result = await generateProductSku(form.categoryId, productId);
+
+    if (!result.ok) {
+      setPageError(result.error);
       return;
     }
 
+    const nextSku = result.data;
     setForm((current) => ({ ...current, sku: nextSku }));
-  }
-
-  async function validateSkuUnique(sku: string) {
-    if (!companyId) {
-      setPageError("Компания текущего пользователя не найдена.");
-      return false;
-    }
-
-    const query = supabase
-      .from("products")
-      .select("id")
-      .eq("company_id", companyId)
-      .eq("sku", sku.trim().toUpperCase());
-
-    const { data, error } = productId ? await query.neq("id", productId) : await query;
-
-    if (error) {
-      setPageError(error.message);
-      return false;
-    }
-
-    return !data || data.length === 0;
   }
 
   function validateCustomFields() {
@@ -921,76 +762,6 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
     return Object.keys(nextErrors).length === 0;
   }
 
-  function buildCustomValuePayload(field: CustomField, productIdForValues: string) {
-    const value = customFieldValues[field.id];
-
-    return {
-      company_id: companyId,
-      product_id: productIdForValues,
-      custom_field_id: field.id,
-      value_text: field.field_type === "text" || field.field_type === "select" ? String(value ?? "").trim() : null,
-      value_number: field.field_type === "number" ? Number(value) : null,
-      value_boolean: field.field_type === "boolean" ? Boolean(value) : null,
-      value_date: null,
-    };
-  }
-
-  async function saveCustomFieldValues(productIdForValues: string) {
-    if (!companyId) {
-      return "Компания текущего пользователя не найдена.";
-    }
-
-    for (const field of customFieldDefinitions) {
-      const value = customFieldValues[field.id];
-      const isEmpty = isEmptyCustomFieldValue(field, value);
-
-      if (isEmpty) {
-        const { error } = await supabase
-          .from("product_custom_values")
-          .delete()
-          .eq("company_id", companyId)
-          .eq("product_id", productIdForValues)
-          .eq("custom_field_id", field.id);
-
-        if (error) {
-          logAppError("Product form custom value delete error", error);
-          return "Не удалось очистить значение пользовательского поля.";
-        }
-
-        continue;
-      }
-
-      const { data: existingValue, error: existingError } = await supabase
-        .from("product_custom_values")
-        .select("id")
-        .eq("company_id", companyId)
-        .eq("product_id", productIdForValues)
-        .eq("custom_field_id", field.id)
-        .maybeSingle();
-
-      if (existingError) {
-        logAppError("Product form custom value lookup error", existingError);
-        return "Не удалось проверить значение пользовательского поля.";
-      }
-
-      const payload = buildCustomValuePayload(field, productIdForValues);
-      const saveResult = existingValue
-        ? await supabase
-            .from("product_custom_values")
-            .update(payload)
-            .eq("id", existingValue.id)
-            .eq("company_id", companyId)
-        : await supabase.from("product_custom_values").insert(payload);
-
-      if (saveResult.error) {
-        logAppError("Product form custom value save error", saveResult.error);
-        return "Не удалось сохранить значения пользовательских полей.";
-      }
-    }
-
-    return null;
-  }
-
   async function handleSave() {
     setPageError(null);
     setCustomFieldErrors({});
@@ -1023,13 +794,14 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
     let skuForSave = form.sku.trim().toUpperCase();
 
     if (!skuForSave) {
-      const generatedSku = await buildUniqueSku(form.categoryId);
+      const generatedResult = await generateProductSku(form.categoryId, productId);
 
-      if (!generatedSku) {
-        setPageError("Не удалось сгенерировать уникальный артикул, попробуйте ещё раз");
+      if (!generatedResult.ok) {
+        setPageError(generatedResult.error);
         return;
       }
 
+      const generatedSku = generatedResult.data;
       skuForSave = generatedSku;
       setForm((current) => ({ ...current, sku: generatedSku }));
     }
@@ -1039,66 +811,33 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
       return;
     }
 
-    const isSkuUnique = await validateSkuUnique(skuForSave);
-
-    if (!isSkuUnique) {
-      setPageError("SKU уже используется внутри компании.");
-      return;
-    }
-
     setIsSaving(true);
 
     try {
-    const nextStatus = form.status;
-    const canShowInApi = nextStatus === "active" || nextStatus === "out_of_stock";
-    const payload = {
-      company_id: companyId,
-      category_id: form.categoryId,
-      name: form.name.trim(),
+    // One transaction on the server: SKU uniqueness, the product row, keywords and custom field values.
+    const productResult = await saveProduct({
+      productId: isEdit ? (productId ?? null) : null,
+      name: form.name,
       sku: skuForSave,
-      price: Number(form.price) || 0,
-      stock: Number(form.stock) || 0,
-      status: nextStatus,
-      description: form.description.trim() || null,
+      categoryId: form.categoryId,
+      price: form.price,
+      stock: form.stock,
+      status: form.status,
+      description: form.description,
       keywords,
-      is_visible_in_api: canShowInApi ? visibility.showInApi : false,
-    };
+      showInApi: visibility.showInApi,
+      customValues: customFieldValues,
+    });
 
-    const productResult =
-      isEdit && productId
-        ? await supabase
-            .from("products")
-            .update(payload)
-            .eq("id", productId)
-            .eq("company_id", companyId)
-            .select("id")
-            .single()
-        : await supabase.from("products").insert(payload).select("id").single();
-
-    if (productResult.error) {
-      logAppError("Product form product save error", productResult.error);
-      setPageError(productResult.error.message);
+    if (!productResult.ok) {
+      setPageError(productResult.error);
       setIsSaving(false);
       return;
     }
 
-    const savedProductId = productResult.data?.id ?? productId;
+    const savedProductId = productResult.data.id;
 
-    if (!savedProductId) {
-      setPageError("Не удалось определить ID сохраненного товара.");
-      setIsSaving(false);
-      return;
-    }
-
-    const customValuesError = await saveCustomFieldValues(savedProductId);
-
-    if (customValuesError) {
-      setPageError(customValuesError);
-      setIsSaving(false);
-      return;
-    }
-
-    const mediaError = await uploadPendingMedia(savedProductId, skuForSave);
+    const mediaError = await uploadPendingMedia(savedProductId, productResult.data.sku);
 
     if (mediaError) {
       setPageError(mediaError);
@@ -1127,7 +866,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
         <Card>
           <CardHeader>
             <CardTitle>Фото и видео</CardTitle>
-            <CardDescription>Файлы загружаются в Supabase Storage после сохранения товара.</CardDescription>
+            <CardDescription>Файлы загружаются в локальное хранилище после сохранения товара.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
             <input

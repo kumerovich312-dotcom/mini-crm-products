@@ -8,10 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
-import { getCurrentCompanyId } from "@/lib/auth/get-current-company";
 import { getErrorMessage, logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
-import type { Company } from "@/types/database";
+
+import { getCompanySettings, updateCompanySettings } from "./actions";
 
 type SettingsState = {
   companyName: string;
@@ -59,7 +58,6 @@ function buildExampleSku(prefix: string, digits: string) {
 }
 
 export default function SettingsPage() {
-  const [companyId, setCompanyId] = useState<string | null>(null);
   const [settings, setSettings] = useState(initialSettings);
   const [errors, setErrors] = useState<Partial<Record<keyof SettingsState, string>>>({});
   const [pageError, setPageError] = useState<string | null>(null);
@@ -83,50 +81,15 @@ export default function SettingsPage() {
     setSuccessMessage(null);
 
     try {
-      const currentCompanyId = await getCurrentCompanyId();
+      const result = await getCompanySettings();
 
-      if (!currentCompanyId) {
-        setPageError("Компания текущего пользователя не найдена. Войдите заново.");
-        setCompanyId(null);
+      if (!result.ok) {
+        setPageError(result.error);
         setSettings(initialSettings);
         return;
       }
 
-      setCompanyId(currentCompanyId);
-
-      const [{ data, error }, connectionsResult] = await Promise.all([
-        supabase
-          .from("companies")
-          .select("id, name, slug, sku_prefix, sku_random_digits, company_code, currency")
-          .eq("id", currentCompanyId)
-          .maybeSingle(),
-        supabase
-          .from("telegram_connections")
-          .select("id")
-          .eq("company_id", currentCompanyId)
-          .eq("is_active", true)
-          .limit(1),
-      ]);
-
-      if (error) {
-        logAppError("Settings company load error", error);
-        setPageError(error.message);
-        return;
-      }
-
-      if (connectionsResult.error) {
-        logAppError("Settings telegram connection load error", connectionsResult.error);
-      }
-
-      if (!data) {
-        setPageError("Компания текущего пользователя не найдена.");
-        return;
-      }
-
-      const company = data as Pick<
-        Company,
-        "id" | "name" | "slug" | "sku_prefix" | "sku_random_digits" | "company_code" | "currency"
-      >;
+      const { company, isTelegramConnected } = result.data;
 
       setSettings({
         companyName: company.name,
@@ -137,7 +100,7 @@ export default function SettingsPage() {
         skuRandomDigits: String(company.sku_random_digits ?? 4),
         currency: company.currency,
       });
-      setIsTelegramConnected((connectionsResult.data?.length ?? 0) > 0);
+      setIsTelegramConnected(isTelegramConnected);
     } catch (error) {
       logAppError("Settings load error", error);
       setPageError(getErrorMessage(error));
@@ -178,7 +141,8 @@ export default function SettingsPage() {
   }
 
   async function saveSettings() {
-    if (!companyId || !validateSettings()) {
+    // technicalCompanyId is only filled after the company has loaded successfully.
+    if (!settings.technicalCompanyId || !validateSettings()) {
       return;
     }
 
@@ -187,29 +151,20 @@ export default function SettingsPage() {
     setSuccessMessage(null);
 
     try {
-      const { data, error } = await supabase
-        .from("companies")
-        .update({
-          name: settings.companyName.trim(),
-          slug: settings.companySlug.trim().toLowerCase(),
-          sku_prefix: settings.skuPrefix.trim().toUpperCase(),
-          sku_random_digits: Number(settings.skuRandomDigits),
-          currency: settings.currency,
-        })
-        .eq("id", companyId)
-        .select("id, name, slug, sku_prefix, sku_random_digits, company_code, currency")
-        .single();
+      const result = await updateCompanySettings({
+        name: settings.companyName.trim(),
+        slug: settings.companySlug.trim().toLowerCase(),
+        skuPrefix: settings.skuPrefix.trim().toUpperCase(),
+        skuRandomDigits: Number(settings.skuRandomDigits),
+        currency: settings.currency,
+      });
 
-      if (error) {
-        logAppError("Settings company save error", error);
-        setPageError(error.message);
+      if (!result.ok) {
+        setPageError(result.error);
         return;
       }
 
-      const company = data as Pick<
-        Company,
-        "id" | "name" | "slug" | "sku_prefix" | "sku_random_digits" | "company_code" | "currency"
-      >;
+      const company = result.data;
 
       setSettings({
         companyName: company.name,
@@ -237,25 +192,14 @@ export default function SettingsPage() {
     setTelegramCodeExpiresAt(null);
 
     try {
-      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      // The route authenticates with the HttpOnly session cookie, which fetch sends for same-origin requests.
+      const response = await fetch("/api/telegram/generate-code", { method: "POST" });
 
-      if (sessionError) {
-        throw sessionError;
-      }
-
-      const token = sessionData.session?.access_token;
-
-      if (!token) {
+      if (response.status === 401) {
         setPageError("Сессия пользователя не найдена. Войдите заново.");
         return;
       }
 
-      const response = await fetch("/api/telegram/generate-code", {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${token}`,
-        },
-      });
       const payload = (await response.json()) as { code?: string; expires_at?: string; error?: string };
 
       if (!response.ok || !payload.code) {

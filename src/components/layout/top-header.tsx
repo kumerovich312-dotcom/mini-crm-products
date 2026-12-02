@@ -1,75 +1,25 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { LogOut, Menu, Search, X } from "lucide-react";
 
 import { navItems } from "@/components/layout/sidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { signOut } from "@/lib/auth/client";
 import { logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
-export function TopHeader() {
+export function TopHeader({ companyName }: { companyName: string }) {
   const router = useRouter();
   const pathname = usePathname();
-  const [companyName, setCompanyName] = useState("Компания");
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  useEffect(() => {
-    async function loadCompanyName() {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
-
-      if (userError) {
-        logAppError("Top header auth error", userError);
-        return;
-      }
-
-      if (!user) {
-        return;
-      }
-
-      const { data: profile, error: profileError } = await supabase
-        .from("profiles")
-        .select("company_id")
-        .eq("user_id", user.id)
-        .maybeSingle();
-
-      if (profileError) {
-        logAppError("Top header profile error", profileError);
-        return;
-      }
-
-      if (!profile?.company_id) {
-        return;
-      }
-
-      const { data: company, error: companyError } = await supabase
-        .from("companies")
-        .select("name")
-        .eq("id", profile.company_id)
-        .maybeSingle();
-
-      if (companyError) {
-        logAppError("Top header company error", companyError);
-        return;
-      }
-
-      if (company?.name) {
-        setCompanyName(company.name);
-      }
-    }
-
-    void loadCompanyName();
-  }, []);
-
   async function handleLogout() {
-    await supabase.auth.signOut();
+    const { error } = await signOut();
+    if (error) logAppError("Logout error", error);
     router.push("/login");
     router.refresh();
   }

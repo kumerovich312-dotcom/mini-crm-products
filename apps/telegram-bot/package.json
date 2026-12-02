@@ -10,15 +10,14 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.105.4",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1",
-    "undici": "^6.25.0",
-    "ws": "^8.20.1"
+    "pg": "^8.22.0",
+    "undici": "^6.25.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
-    "@types/ws": "^8.18.1",
+    "@types/pg": "^8.20.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
   }

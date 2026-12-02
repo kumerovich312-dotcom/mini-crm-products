@@ -15,9 +15,9 @@ AI не обрабатывает заявки и не ведёт клиенто�
 - TypeScript
 - Tailwind CSS
 - shadcn/ui
-- PostgreSQL / Supabase
-- Supabase Auth или NextAuth
-- Supabase Storage / Cloudflare R2 / S3
+- PostgreSQL
+- Встроенная авторизация с серверными сессиями
+- Локальное файловое хранилище на VPS
 - FFmpeg + Sharp для обработки медиа
 - Redis / BullMQ для очереди обработки медиа
 - Telegram Bot API

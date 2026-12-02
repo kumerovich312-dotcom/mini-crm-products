@@ -20,16 +20,19 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { getCurrentCompanyId } from "@/lib/auth/get-current-company";
-import { getErrorMessage, logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
 import type { Category } from "@/types/database";
 
-type CategoryStatus = "active" | "inactive";
+import {
+  createCategory,
+  deleteCategory as deleteCategoryAction,
+  listCategoriesWithCounts,
+  setCategoryActive,
+  swapCategoryOrder,
+  updateCategory,
+  type CategoryItem,
+} from "./actions";
 
-type CategoryItem = Category & {
-  productsCount: number;
-};
+type CategoryStatus = "active" | "inactive";
 
 type CategoryForm = {
   name: string;
@@ -58,7 +61,6 @@ function mapCategoryStatus(category: Category): CategoryStatus {
 }
 
 export default function CategoriesPage() {
-  const [companyId, setCompanyId] = useState<string | null>(null);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -78,57 +80,17 @@ export default function CategoriesPage() {
   const loadCategories = useCallback(async () => {
     setIsLoading(true);
     setPageError(null);
-    let currentCompanyId: string | null = null;
 
-    try {
-      currentCompanyId = await getCurrentCompanyId();
-    } catch (error) {
-      logAppError("Categories profile error", error);
-      setPageError(getErrorMessage(error));
+    const result = await listCategoriesWithCounts();
+
+    if (!result.ok) {
+      setPageError(result.error);
       setCategories([]);
       setIsLoading(false);
       return;
     }
 
-    if (!currentCompanyId) {
-      setPageError("Компания текущего пользователя не найдена. Войдите заново.");
-      setCategories([]);
-      setIsLoading(false);
-      return;
-    }
-
-    setCompanyId(currentCompanyId);
-
-    const { data, error } = await supabase
-      .from("categories")
-      .select("*")
-      .eq("company_id", currentCompanyId)
-      .order("sort_order", { ascending: true });
-
-    if (error) {
-      setPageError(error.message);
-      setCategories([]);
-      setIsLoading(false);
-      return;
-    }
-
-    const categoryRows = (data ?? []) as Category[];
-    const categoriesWithCounts = await Promise.all(
-      categoryRows.map(async (category) => {
-        const { count } = await supabase
-          .from("products")
-          .select("id", { count: "exact", head: true })
-          .eq("company_id", currentCompanyId)
-          .eq("category_id", category.id);
-
-        return {
-          ...category,
-          productsCount: count ?? 0,
-        };
-      }),
-    );
-
-    setCategories(categoriesWithCounts);
+    setCategories(result.data);
     setIsLoading(false);
   }, []);
 
@@ -170,11 +132,6 @@ export default function CategoriesPage() {
   }
 
   function validateForm() {
-    if (!companyId) {
-      setPageError("Компания текущего пользователя не найдена.");
-      return false;
-    }
-
     const nextErrors: Partial<Record<keyof CategoryForm, string>> = {};
     const normalizedCode = form.code.trim();
 
@@ -188,9 +145,7 @@ export default function CategoriesPage() {
       nextErrors.code = "Код должен быть в формате 001, 002, 003";
     }
 
-    const duplicateCode = categories.some(
-      (category) => category.id !== editingId && category.company_id === companyId && category.code === normalizedCode,
-    );
+    const duplicateCode = categories.some((category) => category.id !== editingId && category.code === normalizedCode);
 
     if (duplicateCode) {
       nextErrors.code = "Категория с таким кодом уже есть";
@@ -209,36 +164,20 @@ export default function CategoriesPage() {
       return;
     }
 
-    const currentCompanyId = companyId;
-
-    if (!currentCompanyId) {
-      setPageError("Компания текущего пользователя не найдена.");
-      return;
-    }
-
     setIsSaving(true);
     setPageError(null);
 
     const payload = {
       name: form.name.trim(),
       code: form.code.trim(),
-      sort_order: Number(form.order),
-      is_active: form.status === "active",
+      sortOrder: Number(form.order),
+      isActive: form.status === "active",
     };
 
-    const result = editingId
-      ? await supabase
-          .from("categories")
-          .update(payload)
-          .eq("id", editingId)
-          .eq("company_id", currentCompanyId)
-      : await supabase.from("categories").insert({
-          company_id: currentCompanyId,
-          ...payload,
-        });
+    const result = editingId ? await updateCategory(editingId, payload) : await createCategory(payload);
 
-    if (result.error) {
-      setPageError(result.error.message);
+    if (!result.ok) {
+      setPageError(result.error);
       setIsSaving(false);
       return;
     }
@@ -249,17 +188,12 @@ export default function CategoriesPage() {
   }
 
   async function deleteCategory(id: string) {
-    if (!companyId) {
-      setPageError("Компания текущего пользователя не найдена.");
-      return;
-    }
-
     setPageError(null);
 
-    const { error } = await supabase.from("categories").delete().eq("id", id).eq("company_id", companyId);
+    const result = await deleteCategoryAction(id);
 
-    if (error) {
-      setPageError(error.message);
+    if (!result.ok) {
+      setPageError(result.error);
       return;
     }
 
@@ -267,21 +201,12 @@ export default function CategoriesPage() {
   }
 
   async function toggleStatus(category: CategoryItem) {
-    if (!companyId) {
-      setPageError("Компания текущего пользователя не найдена.");
-      return;
-    }
-
     setPageError(null);
 
-    const { error } = await supabase
-      .from("categories")
-      .update({ is_active: !category.is_active })
-      .eq("id", category.id)
-      .eq("company_id", companyId);
+    const result = await setCategoryActive(category.id, !category.is_active);
 
-    if (error) {
-      setPageError(error.message);
+    if (!result.ok) {
+      setPageError(result.error);
       return;
     }
 
@@ -289,11 +214,6 @@ export default function CategoriesPage() {
   }
 
   async function moveCategory(category: CategoryItem, direction: "up" | "down") {
-    if (!companyId) {
-      setPageError("Компания текущего пользователя не найдена.");
-      return;
-    }
-
     const index = sortedCategories.findIndex((item) => item.id === category.id);
     const swapIndex = direction === "up" ? index - 1 : index + 1;
     const swapCategory = sortedCategories[swapIndex];
@@ -304,23 +224,10 @@ export default function CategoriesPage() {
 
     setPageError(null);
 
-    const firstUpdate = supabase
-      .from("categories")
-      .update({ sort_order: swapCategory.sort_order })
-      .eq("id", category.id)
-      .eq("company_id", companyId);
+    const result = await swapCategoryOrder(category.id, swapCategory.id);
 
-    const secondUpdate = supabase
-      .from("categories")
-      .update({ sort_order: category.sort_order })
-      .eq("id", swapCategory.id)
-      .eq("company_id", companyId);
-
-    const [firstResult, secondResult] = await Promise.all([firstUpdate, secondUpdate]);
-    const error = firstResult.error ?? secondResult.error;
-
-    if (error) {
-      setPageError(error.message);
+    if (!result.ok) {
+      setPageError(result.error);
       return;
     }
 
@@ -369,7 +276,7 @@ export default function CategoriesPage() {
               <CardTitle>Список категорий</CardTitle>
               <CardDescription>Всего категорий: {categories.length}</CardDescription>
             </div>
-            <Badge className="w-fit bg-blue-50 text-blue-700">Supabase</Badge>
+            <Badge className="w-fit bg-blue-50 text-blue-700">PostgreSQL</Badge>
           </div>
         </CardHeader>
         <CardContent>

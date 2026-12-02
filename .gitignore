@@ -2,6 +2,7 @@ node_modules
 .next
 out
 dist
+uploads
 .env*
 !.env.example
 .vercel

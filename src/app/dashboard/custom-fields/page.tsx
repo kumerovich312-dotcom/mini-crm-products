@@ -10,10 +10,16 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { Switch } from "@/components/ui/switch";
-import { getCurrentCompanyId } from "@/lib/auth/get-current-company";
-import { getErrorMessage, logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
 import type { CustomField as DatabaseCustomField, CustomFieldType } from "@/types/database";
+
+import {
+  createCustomField,
+  deleteCustomField,
+  listCustomFieldDefinitions,
+  setCustomFieldRequired,
+  setCustomFieldVisibleInApi,
+  updateCustomField,
+} from "./actions";
 
 type CustomFieldForm = {
   name: string;
@@ -64,28 +70,7 @@ function getFieldOptions(field: DatabaseCustomField) {
   return field.options.filter((option): option is string => typeof option === "string");
 }
 
-function getFriendlyErrorMessage(message: string) {
-  if (message.includes("custom_fields_company_key_unique")) {
-    return "Поле с таким техническим ключом уже есть в этой компании.";
-  }
-
-  if (message.includes("custom_fields_company_name_unique")) {
-    return "Поле с таким названием уже есть в этой компании.";
-  }
-
-  if (message.includes("custom_fields_key_check")) {
-    return "Ключ может содержать только латиницу, цифры и underscore.";
-  }
-
-  if (message.includes("custom_fields_type_check")) {
-    return "Тип поля должен быть text, number, select или boolean.";
-  }
-
-  return message;
-}
-
 export default function CustomFieldsPage() {
-  const [companyId, setCompanyId] = useState<string | null>(null);
   const [fields, setFields] = useState<DatabaseCustomField[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -102,50 +87,25 @@ export default function CustomFieldsPage() {
   const isEditing = editingId !== null;
 
   function showError(message: string) {
-    const friendlyMessage = getFriendlyErrorMessage(message);
-    setPageError(friendlyMessage);
-    window.alert(friendlyMessage);
+    setPageError(message);
+    window.alert(message);
   }
 
   const loadFields = useCallback(async () => {
     setIsLoading(true);
     setPageError(null);
 
-    let currentCompanyId: string | null = null;
+    const result = await listCustomFieldDefinitions();
 
-    try {
-      currentCompanyId = await getCurrentCompanyId();
-    } catch (error) {
-      logAppError("Custom fields profile error", error);
+    if (!result.ok) {
       setFields([]);
-      setPageError(getErrorMessage(error));
       setIsLoading(false);
+      setPageError(result.error);
+      window.alert(result.error);
       return;
     }
 
-    if (!currentCompanyId) {
-      setFields([]);
-      setPageError("Компания текущего пользователя не найдена. Войдите заново.");
-      setIsLoading(false);
-      return;
-    }
-
-    setCompanyId(currentCompanyId);
-
-    const { data, error } = await supabase
-      .from("custom_fields")
-      .select("*")
-      .eq("company_id", currentCompanyId)
-      .order("sort_order", { ascending: true });
-
-    if (error) {
-      setFields([]);
-      setIsLoading(false);
-      showError(error.message);
-      return;
-    }
-
-    setFields((data ?? []) as DatabaseCustomField[]);
+    setFields(result.data);
     setIsLoading(false);
   }, []);
 
@@ -240,11 +200,6 @@ export default function CustomFieldsPage() {
   }
 
   async function saveField() {
-    if (!companyId) {
-      showError("Компания текущего пользователя не найдена.");
-      return;
-    }
-
     if (!validateForm()) {
       return;
     }
@@ -255,27 +210,18 @@ export default function CustomFieldsPage() {
     const payload = {
       name: form.name.trim(),
       key: form.key.trim(),
-      field_type: form.type,
+      fieldType: form.type,
       unit: form.unit.trim() || null,
       options: form.type === "select" ? parseOptions() : [],
-      is_required: form.required,
-      is_visible_in_api: form.showInApi,
-      sort_order: Number(form.order),
+      isRequired: form.required,
+      isVisibleInApi: form.showInApi,
+      sortOrder: Number(form.order),
     };
 
-    const result = editingId
-      ? await supabase
-          .from("custom_fields")
-          .update(payload)
-          .eq("id", editingId)
-          .eq("company_id", companyId)
-      : await supabase.from("custom_fields").insert({
-          company_id: companyId,
-          ...payload,
-        });
+    const result = editingId ? await updateCustomField(editingId, payload) : await createCustomField(payload);
 
-    if (result.error) {
-      showError(result.error.message);
+    if (!result.ok) {
+      showError(result.error);
       setIsSaving(false);
       return;
     }
@@ -286,21 +232,16 @@ export default function CustomFieldsPage() {
   }
 
   async function deleteField(id: string) {
-    if (!companyId) {
-      showError("Компания текущего пользователя не найдена.");
-      return;
-    }
-
     if (!window.confirm("Удалить пользовательское поле?")) {
       return;
     }
 
     setPageError(null);
 
-    const { error } = await supabase.from("custom_fields").delete().eq("id", id).eq("company_id", companyId);
+    const result = await deleteCustomField(id);
 
-    if (error) {
-      showError(error.message);
+    if (!result.ok) {
+      showError(result.error);
       return;
     }
 
@@ -308,21 +249,12 @@ export default function CustomFieldsPage() {
   }
 
   async function toggleRequired(field: DatabaseCustomField) {
-    if (!companyId) {
-      showError("Компания текущего пользователя не найдена.");
-      return;
-    }
-
     setPageError(null);
 
-    const { error } = await supabase
-      .from("custom_fields")
-      .update({ is_required: !field.is_required })
-      .eq("id", field.id)
-      .eq("company_id", companyId);
+    const result = await setCustomFieldRequired(field.id, !field.is_required);
 
-    if (error) {
-      showError(error.message);
+    if (!result.ok) {
+      showError(result.error);
       return;
     }
 
@@ -330,21 +262,12 @@ export default function CustomFieldsPage() {
   }
 
   async function toggleShowInApi(field: DatabaseCustomField) {
-    if (!companyId) {
-      showError("Компания текущего пользователя не найдена.");
-      return;
-    }
-
     setPageError(null);
 
-    const { error } = await supabase
-      .from("custom_fields")
-      .update({ is_visible_in_api: !field.is_visible_in_api })
-      .eq("id", field.id)
-      .eq("company_id", companyId);
+    const result = await setCustomFieldVisibleInApi(field.id, !field.is_visible_in_api);
 
-    if (error) {
-      showError(error.message);
+    if (!result.ok) {
+      showError(result.error);
       return;
     }
 
@@ -390,7 +313,7 @@ export default function CustomFieldsPage() {
               <CardTitle>Список полей</CardTitle>
               <CardDescription>Всего полей: {fields.length}</CardDescription>
             </div>
-            <Badge className="w-fit bg-blue-50 text-blue-700">Supabase</Badge>
+            <Badge className="w-fit bg-blue-50 text-blue-700">PostgreSQL</Badge>
           </div>
         </CardHeader>
         <CardContent>
