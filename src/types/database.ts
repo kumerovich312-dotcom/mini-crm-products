@@ -65,6 +65,24 @@ export interface Product {
   updated_at: string;
 }
 
+/** Characteristic id (custom_fields.id) → value, e.g. { "<size id>": "38" }. Empty for a simple product. */
+export type VariantOptions = Record<string, string>;
+
+export interface ProductVariant {
+  id: string;
+  company_id: string;
+  product_id: string;
+  sku: string;
+  options: VariantOptions;
+  /** null: the product's price. */
+  price: number | null;
+  stock: number;
+  is_active: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ProductMedia {
   id: string;
   company_id: string;

@@ -9,6 +9,7 @@ import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { getCompany, listCategories, listCustomFields } from "@/modules/catalog/queries";
 import { recordAudit } from "@/server/audit";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
+import { databaseRuleMessage } from "@/server/db-rules";
 import type { Category, CustomField, ProductStatus } from "@/types/database";
 
 // Import flow (all writes need the "catalog.import" permission):
@@ -320,6 +321,8 @@ const ROW_PG_MESSAGES: Record<string, string> = {
 
 function rowErrorMessage(error: unknown, stage: "product" | "custom_fields") {
   if (error instanceof ActionError) return error.message;
+  const ruleMessage = databaseRuleMessage(error);
+  if (ruleMessage) return ruleMessage;
   const code = (error as { code?: unknown } | null)?.code;
   if (typeof code === "string" && ROW_PG_MESSAGES[code]) return ROW_PG_MESSAGES[code];
   logAppError(stage === "product" ? "Import product save error" : "Import custom value save error", error);

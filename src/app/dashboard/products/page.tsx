@@ -31,6 +31,7 @@ import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { cn } from "@/lib/utils";
 import { categorySelectOptions, categoryWithDescendants } from "@/modules/catalog/category-tree";
+import { formatQuantity } from "@/modules/catalog/variant-helpers";
 import type { Category, CustomField, Product, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 
 import {
@@ -38,6 +39,7 @@ import {
   loadProductsPage,
   setProductApiVisibility,
   setProductHidden,
+  type ProductVariantSummary,
 } from "@/modules/catalog/products.actions";
 
 const statusMap: Record<ProductStatus, { label: string; className: string }> = {
@@ -146,6 +148,7 @@ export default function ProductsPage() {
   const [customFields, setCustomFields] = useState<CustomField[]>([]);
   const [customValues, setCustomValues] = useState<ProductCustomValue[]>([]);
   const [mediaByProductId, setMediaByProductId] = useState<Map<string, ProductMedia[]>>(new Map());
+  const [variantsByProductId, setVariantsByProductId] = useState<Map<string, ProductVariantSummary>>(new Map());
   const [isLoading, setIsLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -168,6 +171,7 @@ export default function ProductsPage() {
       setCustomFields([]);
       setCustomValues([]);
       setMediaByProductId(new Map());
+      setVariantsByProductId(new Map());
       setIsLoading(false);
       return;
     }
@@ -185,6 +189,7 @@ export default function ProductsPage() {
     setCustomFields(result.data.customFields);
     setMediaByProductId(nextMediaByProductId);
     setCustomValues(result.data.customValues);
+    setVariantsByProductId(new Map(result.data.variants.map((summary) => [summary.productId, summary])));
     setIsLoading(false);
   }, []);
 
@@ -223,7 +228,8 @@ export default function ProductsPage() {
         !normalizedQuery ||
         product.name.toLowerCase().includes(normalizedQuery) ||
         product.sku.toLowerCase().includes(normalizedQuery) ||
-        product.keywords.some((keyword) => keyword.toLowerCase().includes(normalizedQuery));
+        product.keywords.some((keyword) => keyword.toLowerCase().includes(normalizedQuery)) ||
+        (variantsByProductId.get(product.id)?.skus ?? []).some((sku) => sku.toLowerCase().includes(normalizedQuery));
 
       const matchesCategory = !categoryFilterIds || (product.category_id !== null && categoryFilterIds.has(product.category_id));
       const matchesStatus = !status || product.status === status;
@@ -235,7 +241,7 @@ export default function ProductsPage() {
 
       return matchesQuery && matchesCategory && matchesStatus && matchesStock;
     });
-  }, [categoryFilterIds, products, query, status, stockFilter]);
+  }, [categoryFilterIds, products, query, status, stockFilter, variantsByProductId]);
 
   function replaceProduct(updatedProduct: Product) {
     setProducts((current) => current.map((item) => (item.id === updatedProduct.id ? updatedProduct : item)));
@@ -550,9 +556,21 @@ export default function ProductsPage() {
                                 <p className="truncate whitespace-nowrap font-medium" title={product.name}>
                                   {product.name}
                                 </p>
-                                <p className="mt-1 truncate whitespace-nowrap text-xs text-muted-foreground">
-                                  {product.keywords.join(", ")}
-                                </p>
+                                {variantsByProductId.has(product.id) ? (
+                                  <p
+                                    className="mt-1 truncate whitespace-nowrap text-xs text-muted-foreground"
+                                    title={variantsByProductId.get(product.id)?.labels.join(", ")}
+                                  >
+                                    <span className="font-medium text-primary">
+                                      Вариантов: {variantsByProductId.get(product.id)?.count}
+                                    </span>{" "}
+                                    · {variantsByProductId.get(product.id)?.labels.join(", ")}
+                                  </p>
+                                ) : (
+                                  <p className="mt-1 truncate whitespace-nowrap text-xs text-muted-foreground">
+                                    {product.keywords.join(", ")}
+                                  </p>
+                                )}
                               </div>
                             </td>
                             <td className="px-4 py-3">
@@ -567,7 +585,7 @@ export default function ProductsPage() {
                                   product.stock > 0 && product.stock <= 3 && "text-amber-700",
                                 )}
                               >
-                                {product.stock}
+                                {formatQuantity(product.stock)}
                               </span>
                             </td>
                             <td className="px-4 py-3">

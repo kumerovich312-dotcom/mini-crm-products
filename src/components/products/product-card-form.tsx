@@ -20,6 +20,15 @@ import {
   XCircle,
 } from "lucide-react";
 
+import {
+  ProductVariantsCard,
+  emptyVariantsState,
+  variantsPayload,
+  variantsProblem,
+  variantsStateFromProduct,
+  variantsTotalStock,
+  type VariantsState,
+} from "@/components/products/product-variants-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -32,6 +41,7 @@ import { getErrorMessage, logAppError } from "@/lib/errors";
 import { uploadMediaFile as storeMediaFile } from "@/lib/media-client";
 import { cn } from "@/lib/utils";
 import { categorySelectOptions } from "@/modules/catalog/category-tree";
+import { formatQuantity } from "@/modules/catalog/variant-helpers";
 import { getCurrentAccount } from "@/modules/company/account.actions";
 import type { Category, CustomField, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 
@@ -320,6 +330,10 @@ export function ProductCardForm({
   const [customFieldValues, setCustomFieldValues] = useState<CustomFieldValuesState>({});
   const [customFieldErrors, setCustomFieldErrors] = useState<Record<string, string>>({});
   const [media, setMedia] = useState<MediaItem[]>([]);
+  const [variants, setVariants] = useState<VariantsState>(emptyVariantsState);
+  const [canAddOptionValues, setCanAddOptionValues] = useState(false);
+  // Characteristics the variants differ by have no value of their own on the product.
+  const axisIds = useMemo(() => new Set(variants.enabled ? variants.axes : []), [variants]);
   const [isEditableProduct, setIsEditableProduct] = useState(!isEdit);
   const [form, setForm] = useState<ProductFormState>({
     name: "",
@@ -351,6 +365,7 @@ export function ProductCardForm({
       companyId: currentCompanyId,
       categories: nextCategories,
       customFields: nextCustomFields,
+      canAddOptionValues: nextCanAddOptionValues,
     } = formDataResult.data;
     const defaultCustomValues = nextCustomFields.reduce<CustomFieldValuesState>((acc, field) => {
       if (field.field_type === "boolean") {
@@ -364,6 +379,8 @@ export function ProductCardForm({
     setCategories(nextCategories);
     setCustomFieldDefinitions(nextCustomFields);
     setCustomFieldValues(defaultCustomValues);
+    setCanAddOptionValues(nextCanAddOptionValues);
+    setVariants(emptyVariantsState());
 
     if (isEdit && productId) {
       const productResult = await getProductForEdit(productId);
@@ -408,6 +425,7 @@ export function ProductCardForm({
 
         setCustomFieldValues(nextValues);
         setMedia(productResult.data.media.map(mapProductMedia));
+        setVariants(variantsStateFromProduct(productResult.data.variants, nextCustomFields));
       }
     }
 
@@ -744,6 +762,7 @@ export function ProductCardForm({
     const nextErrors: Record<string, string> = {};
 
     customFieldDefinitions.forEach((field) => {
+      if (axisIds.has(field.id)) return;
       const value = customFieldValues[field.id];
       const isEmpty = isEmptyCustomFieldValue(field, value);
 
@@ -822,10 +841,16 @@ export function ProductCardForm({
       return;
     }
 
+    const variantsError = variantsProblem(variants, customFieldDefinitions);
+    if (variantsError) {
+      setPageError(variantsError);
+      return;
+    }
+
     setIsSaving(true);
 
     try {
-    // One transaction on the server: SKU uniqueness, the product row, keywords and custom field values.
+    // One transaction on the server: SKU uniqueness, the product row, keywords, custom field values, variants.
     const productResult = await saveProduct({
       productId: isEdit ? (productId ?? null) : null,
       name: form.name,
@@ -838,6 +863,7 @@ export function ProductCardForm({
       keywords,
       showInApi: visibility.showInApi,
       customValues: customFieldValues,
+      variants: variantsPayload(variants),
     });
 
     if (!productResult.ok) {
@@ -867,7 +893,8 @@ export function ProductCardForm({
 
   return (
     <div className="grid gap-6 xl:grid-cols-[1fr_360px]">
-      <div className="space-y-6">
+      {/* min-w-0: wide tables (variants) scroll inside their card instead of pushing the side column out. */}
+      <div className="min-w-0 space-y-6">
         {pageError ? (
           <Card className="border-red-100 bg-red-50">
             <CardContent className="p-5 text-sm text-red-700">{pageError}</CardContent>
@@ -973,7 +1000,7 @@ export function ProductCardForm({
         <Card>
           <CardHeader>
             <CardTitle>Основная информация</CardTitle>
-            <CardDescription>Название, артикул, категория, цена, остаток и описание.</CardDescription>
+            <CardDescription>Название, артикул, категория, цена и описание.</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 md:grid-cols-2">
             <div className="space-y-2 md:col-span-2">
@@ -986,13 +1013,23 @@ export function ProductCardForm({
               />
             </div>
             <div className="space-y-2">
-              <FieldLabel htmlFor="sku">SKU / Артикул</FieldLabel>
+              <FieldLabel htmlFor="sku">Артикул</FieldLabel>
               <div className="flex gap-2">
                 <Input id="sku" value={form.sku} onChange={(event) => updateForm("sku", event.target.value)} />
-                <Button type="button" variant="outline" size="icon" onClick={() => void regenerateSku()}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label="Сгенерировать артикул"
+                  title="Сгенерировать артикул"
+                  onClick={() => void regenerateSku()}
+                >
                   <RefreshCw />
                 </Button>
               </div>
+              {variants.enabled ? (
+                <p className="text-xs text-muted-foreground">Основа для артикулов вариантов.</p>
+              ) : null}
             </div>
             <div className="space-y-2">
               <FieldLabel htmlFor="category">Категория</FieldLabel>
@@ -1022,12 +1059,20 @@ export function ProductCardForm({
             </div>
             <div className="space-y-2">
               <FieldLabel htmlFor="stock">Остаток</FieldLabel>
-              <Input
-                id="stock"
-                value={form.stock}
-                placeholder="0"
-                onChange={(event) => updateForm("stock", event.target.value)}
-              />
+              {variants.enabled ? (
+                <>
+                  <Input id="stock" value={formatQuantity(variantsTotalStock(variants))} disabled />
+                  <p className="text-xs text-muted-foreground">Сумма остатков вариантов.</p>
+                </>
+              ) : (
+                <Input
+                  id="stock"
+                  inputMode="decimal"
+                  value={form.stock}
+                  placeholder="0"
+                  onChange={(event) => updateForm("stock", event.target.value)}
+                />
+              )}
             </div>
             <div className="space-y-2 md:col-span-2">
               <FieldLabel htmlFor="status">Статус</FieldLabel>
@@ -1056,6 +1101,18 @@ export function ProductCardForm({
           </CardContent>
         </Card>
 
+        <ProductVariantsCard
+          fields={customFieldDefinitions}
+          state={variants}
+          onChange={setVariants}
+          onTurnOff={(total) => setForm((current) => ({ ...current, stock: String(total) }))}
+          baseSku={form.sku}
+          basePrice={form.price}
+          simpleStock={form.stock}
+          canAddValues={canAddOptionValues}
+          disabled={isLoading || (isEdit && !isEditableProduct)}
+        />
+
         <Card>
           <CardHeader>
             <CardTitle>Дополнительные поля</CardTitle>
@@ -1076,7 +1133,7 @@ export function ProductCardForm({
               </p>
             ) : null}
             {!isLoading
-              ? customFieldDefinitions.map((field) => {
+              ? customFieldDefinitions.filter((field) => !axisIds.has(field.id)).map((field) => {
                   const inputId = getCustomFieldInputId(field);
                   const error = customFieldErrors[field.id];
                   const options = getFieldOptions(field);

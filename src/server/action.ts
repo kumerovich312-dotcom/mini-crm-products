@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import { getPool } from "@/lib/db/pool";
 import { logAppError } from "@/lib/errors";
 import { ActionError } from "@/server/context";
+import { databaseRuleMessage } from "@/server/db-rules";
 
 export type ActionResult<T> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -24,6 +25,9 @@ export async function runAction<T>(label: string, body: () => Promise<T>): Promi
     return { ok: true, data: await body() };
   } catch (error) {
     if (error instanceof ActionError) return { ok: false, error: error.message };
+
+    const ruleMessage = databaseRuleMessage(error);
+    if (ruleMessage) return { ok: false, error: ruleMessage };
 
     const code = (error as { code?: unknown }).code;
     if (typeof code === "string" && PG_MESSAGES[code]) return { ok: false, error: PG_MESSAGES[code] };

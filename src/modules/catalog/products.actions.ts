@@ -5,7 +5,24 @@ import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { recordAudit } from "@/server/audit";
 import { listCategories, listCustomFields } from "@/modules/catalog/queries";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
-import type { Category, CustomField, Product, ProductCustomValue, ProductMedia } from "@/types/database";
+import { variantLabel } from "@/modules/catalog/variant-helpers";
+import type {
+  Category,
+  CustomField,
+  Product,
+  ProductCustomValue,
+  ProductMedia,
+  VariantOptions,
+} from "@/types/database";
+
+/** Products with sizes, colours…: how many variants and which ones. */
+export type ProductVariantSummary = {
+  productId: string;
+  count: number;
+  /** "38, 39, 40" or "38 / чёрный, 39 / чёрный". */
+  labels: string[];
+  skus: string[];
+};
 
 export type ProductsPageData = {
   products: Product[];
@@ -13,6 +30,7 @@ export type ProductsPageData = {
   customFields: CustomField[];
   media: ProductMedia[];
   customValues: ProductCustomValue[];
+  variants: ProductVariantSummary[];
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -34,7 +52,7 @@ export async function loadProductsPage(): Promise<ActionResult<ProductsPageData>
     const { companyId } = await requireCompany();
     const pool = getPool();
 
-    const [products, categories, customFields, media, customValues] = await Promise.all([
+    const [products, categories, customFields, media, customValues, variantRows] = await Promise.all([
       pool.query<Product>("select * from products where company_id = $1 order by updated_at desc", [companyId]),
       listCategories(companyId),
       listCustomFields(companyId),
@@ -54,7 +72,24 @@ export async function loadProductsPage(): Promise<ActionResult<ProductsPageData>
          where v.company_id = $1`,
         [companyId],
       ),
+      pool.query<{ product_id: string; options: VariantOptions; sku: string }>(
+        `select product_id, options, sku
+         from product_variants
+         where company_id = $1 and options <> '{}'::jsonb
+         order by product_id, sort_order, sku`,
+        [companyId],
+      ),
     ]);
+
+    const axisOrder = customFields.map((field) => field.id);
+    const summaries = new Map<string, ProductVariantSummary>();
+    for (const row of variantRows.rows) {
+      const summary = summaries.get(row.product_id) ?? { productId: row.product_id, count: 0, labels: [], skus: [] };
+      summary.count += 1;
+      summary.labels.push(variantLabel(row.options, axisOrder));
+      summary.skus.push(row.sku);
+      summaries.set(row.product_id, summary);
+    }
 
     return {
       products: products.rows,
@@ -62,6 +97,7 @@ export async function loadProductsPage(): Promise<ActionResult<ProductsPageData>
       customFields,
       media: media.rows,
       customValues: customValues.rows,
+      variants: [...summaries.values()],
     };
   });
 }

@@ -49,6 +49,22 @@ const responseJson = `{
           "url": "...",
           "thumbnail_url": "..."
         }
+      ],
+      "variants": [
+        {
+          "sku": "JWL-001-4937-17",
+          "title": "17",
+          "options": { "size": "17" },
+          "price": 24500,
+          "stock": 1
+        },
+        {
+          "sku": "JWL-001-4937-18",
+          "title": "18",
+          "options": { "size": "18" },
+          "price": 25500,
+          "stock": 1
+        }
       ]
     }
   ]
@@ -233,7 +249,10 @@ export default function ApiPage() {
           <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
             <div>
               <CardTitle>Пример ответа JSON</CardTitle>
-              <CardDescription>Структура ответа с товаром, keywords, custom_fields и media.</CardDescription>
+              <CardDescription>
+                Товар с keywords, custom_fields, media и variants. У товара без размеров и цветов variants пустой;
+                поиск по sku находит товар и по артикулу варианта.
+              </CardDescription>
             </div>
             <Button variant="outline" size="sm" onClick={() => void copyText(responseJson, "JSON пример скопирован.")}>
               <Copy />

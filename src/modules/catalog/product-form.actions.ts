@@ -12,6 +12,17 @@ import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { getCompany, listCategories, listCustomFields } from "@/modules/catalog/queries";
 import { recordAudit, type AuditEntry } from "@/server/audit";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
+import { can } from "@/server/permissions";
+import { parseMoney, parseQuantity, type ProductVariantsInput } from "@/modules/catalog/variant-helpers";
+import {
+  addMissingOptionValues,
+  cleanVariantsInput,
+  listProductVariants,
+  missingOptionValues,
+  prepareVariantSkus,
+  replaceProductVariants,
+  type CleanVariantRow,
+} from "@/modules/catalog/variants";
 import type {
   Category,
   CustomField,
@@ -20,6 +31,7 @@ import type {
   ProductCustomValue,
   ProductMedia,
   ProductStatus,
+  ProductVariant,
 } from "@/types/database";
 
 // ---------------------------------------------------------------------------
@@ -31,6 +43,8 @@ export type ProductFormData = {
   companyId: string;
   categories: Category[];
   customFields: CustomField[];
+  /** May type new values for variant characteristics (they are added to the characteristic's list). */
+  canAddOptionValues: boolean;
 };
 
 export type ProductEditData = {
@@ -38,6 +52,8 @@ export type ProductEditData = {
   product: Product | null;
   customValues: ProductCustomValue[];
   media: ProductMedia[];
+  /** One variant without options for a simple product. */
+  variants: ProductVariant[];
 };
 
 export type ProductSaveInput = {
@@ -48,6 +64,7 @@ export type ProductSaveInput = {
   sku: string;
   categoryId: string;
   price: string | number;
+  /** Stock of a simple product; ignored when the product has variants. */
   stock: string | number;
   status: ProductStatus;
   description: string;
@@ -55,6 +72,8 @@ export type ProductSaveInput = {
   showInApi: boolean;
   /** Values keyed by custom field id. Fields of other companies are ignored. */
   customValues: Record<string, string | boolean>;
+  /** Sizes, colours…; null or no axes for a simple product. */
+  variants?: ProductVariantsInput | null;
 };
 
 export type ProductMediaInput = {
@@ -75,7 +94,7 @@ const MEDIA_LIMITS: Record<MediaType, { max: number; message: string }> = {
   photo: { max: 10, message: "Можно загрузить не больше 10 фото." },
   video: { max: 3, message: "Можно загрузить не больше 3 видео." },
 };
-// numeric(12, 2) holds values below 10^10.
+// numeric(12, 2) of custom number values holds values below 10^10.
 const MAX_NUMERIC = 1e10;
 const MAX_INTEGER = 2_147_483_647;
 const SKU_ATTEMPTS = 20;
@@ -105,15 +124,12 @@ function cleanProductInput(input: ProductSaveInput) {
   const status = input.status;
   if (!PRODUCT_STATUSES.includes(status)) throw new ActionError("Некорректный статус товара.");
 
-  // Same coercion as the form always used: an empty or non-numeric value means 0.
-  const price = Number(input.price) || 0;
-  if (!Number.isFinite(price) || price < 0) throw new ActionError("Цена должна быть неотрицательным числом.");
-  if (price >= MAX_NUMERIC) throw new ActionError("Цена слишком большая.");
+  // An empty value means 0.
+  const price = parseMoney(input.price);
+  if (price === null) throw new ActionError("Цена должна быть неотрицательным числом (не больше 2 знаков после запятой).");
 
-  const stock = Number(input.stock) || 0;
-  if (!Number.isInteger(stock) || stock < 0 || stock > MAX_INTEGER) {
-    throw new ActionError("Остаток должен быть целым неотрицательным числом.");
-  }
+  const stock = parseQuantity(input.stock);
+  if (stock === null) throw new ActionError("Остаток должен быть неотрицательным числом (не больше 3 знаков после запятой).");
 
   const keywords = Array.isArray(input.keywords)
     ? [...new Set(input.keywords.filter((item): item is string => typeof item === "string").map((item) => item.trim()))].filter(
@@ -208,10 +224,14 @@ async function findFreeSku(
   return null;
 }
 
+/** A SKU is taken by another product or by a variant of another product. */
 async function isSkuTaken(db: Pool | PoolClient, companyId: string, sku: string, excludeProductId: string | null) {
   const result = await db.query(
     `select 1 from products
      where company_id = $1 and sku = $2 and ($3::uuid is null or id <> $3::uuid)
+     union all
+     select 1 from product_variants
+     where company_id = $1 and sku = $2 and ($3::uuid is null or product_id <> $3::uuid)
      limit 1`,
     [companyId, sku, excludeProductId],
   );
@@ -237,11 +257,16 @@ type AuditedProductFields = {
   is_visible_in_api: boolean;
 };
 
-/** Log entry for a product save: what changed, with old and new values (the description only as "changed"). */
+/**
+ * Log entry for a product save: what changed, with old and new values (the description only as
+ * "changed"), and the variants before and after when they changed.
+ */
 function describeProductSave(
   productId: string,
   before: AuditedProductFields | null,
   after: AuditedProductFields,
+  variantCount: number,
+  variantChange: { from: string; to: string } | null,
 ): AuditEntry {
   const label = `«${after.name}» (${after.sku})`;
   if (!before) {
@@ -249,7 +274,10 @@ function describeProductSave(
       action: "product.create",
       entityType: "product",
       entityId: productId,
-      summary: `Создан товар ${label}, цена ${after.price}, остаток ${after.stock}`,
+      summary:
+        `Создан товар ${label}, цена ${after.price}, остаток ${after.stock}` +
+        (variantCount > 0 ? `, вариантов: ${variantCount}` : ""),
+      details: variantCount > 0 && variantChange ? { variants: variantChange.to } : undefined,
     };
   }
 
@@ -258,10 +286,12 @@ function describeProductSave(
     if (JSON.stringify(before[key]) === JSON.stringify(after[key])) continue;
     changes[key] = key === "description" ? "изменено" : { from: before[key], to: after[key] };
   }
+  if (variantChange) changes.variants = variantChange;
 
   const notes: string[] = [];
   if (changes.price) notes.push(`цена ${before.price} → ${after.price}`);
   if (changes.stock) notes.push(`остаток ${before.stock} → ${after.stock}`);
+  if (variantChange) notes.push("варианты");
   return {
     action: "product.update",
     entityType: "product",
@@ -278,9 +308,9 @@ function describeProductSave(
 /** Categories and custom field definitions for the product card form. */
 export async function getProductFormData(): Promise<ActionResult<ProductFormData>> {
   return runAction("Product form data error", async () => {
-    const { companyId } = await requireCompany();
+    const { companyId, role } = await requireCompany();
     const [categories, customFields] = await Promise.all([listCategories(companyId), listCustomFields(companyId)]);
-    return { companyId, categories, customFields };
+    return { companyId, categories, customFields, canAddOptionValues: can(role, "catalog.structure") };
   });
 }
 
@@ -288,7 +318,7 @@ export async function getProductFormData(): Promise<ActionResult<ProductFormData
 export async function getProductForEdit(productId: string): Promise<ActionResult<ProductEditData>> {
   return runAction("Product form product load error", async () => {
     const { companyId } = await requireCompany();
-    const empty: ProductEditData = { product: null, customValues: [], media: [] };
+    const empty: ProductEditData = { product: null, customValues: [], media: [], variants: [] };
     if (!isUuid(productId)) return empty;
 
     const pool = getPool();
@@ -299,7 +329,7 @@ export async function getProductForEdit(productId: string): Promise<ActionResult
     const product = productResult.rows[0];
     if (!product) return empty;
 
-    const [customValues, media] = await Promise.all([
+    const [customValues, media, variants] = await Promise.all([
       pool.query<ProductCustomValue>(
         "select * from product_custom_values where company_id = $1 and product_id = $2",
         [companyId, productId],
@@ -310,9 +340,10 @@ export async function getProductForEdit(productId: string): Promise<ActionResult
          order by sort_order asc, created_at asc`,
         [companyId, productId],
       ),
+      listProductVariants(pool, companyId, productId),
     ]);
 
-    return { product, customValues: customValues.rows, media: media.rows };
+    return { product, customValues: customValues.rows, media: media.rows, variants };
   });
 }
 
@@ -347,8 +378,9 @@ export async function generateProductSku(
 // ---------------------------------------------------------------------------
 
 /**
- * Creates or updates a product together with its keywords and custom field values in one
- * transaction. Checks (or generates) the SKU on the server. Returns the saved id and SKU.
+ * Creates or updates a product together with its keywords, custom field values and variants in
+ * one transaction. Checks (or generates) the SKU on the server. Returns the saved id and SKU.
+ * The product's stock is the total of its variants (kept by the database).
  */
 export async function saveProduct(input: ProductSaveInput): Promise<ActionResult<{ id: string; sku: string }>> {
   return runAction("Product save error", async () => {
@@ -384,15 +416,28 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
         throw new ActionError("SKU уже используется внутри компании.", 409);
       }
 
-      // Validate every custom value before writing anything.
+      // Validate every custom value and the variants before writing anything.
       const fields = await client.query<CustomField>("select * from custom_fields where company_id = $1", [companyId]);
+      const variants = cleanVariantsInput(input.variants, fields.rows);
+      const axisIds = new Set(variants?.axes.map((axis) => axis.id) ?? []);
+      // A characteristic the variants differ by has no value of its own on the product.
       const customValues = fields.rows.map((field) => ({
         field,
-        value: cleanCustomValue(
-          field,
-          Object.prototype.hasOwnProperty.call(rawCustomValues, field.id) ? rawCustomValues[field.id] : undefined,
-        ),
+        value: axisIds.has(field.id)
+          ? ({ empty: true } as const)
+          : cleanCustomValue(
+              field,
+              Object.prototype.hasOwnProperty.call(rawCustomValues, field.id) ? rawCustomValues[field.id] : undefined,
+            ),
       }));
+      const newOptionValues = variants ? missingOptionValues(variants) : [];
+      if (newOptionValues.length > 0 && !can(context.role, "catalog.structure")) {
+        const { field, values } = newOptionValues[0];
+        throw new ActionError(
+          `Значения ${values.map((item) => `«${item}»`).join(", ")} нет в списке «${field.name}». ` +
+            "Новые значения добавляет владелец или администратор.",
+        );
+      }
 
       let productId: string;
       try {
@@ -402,25 +447,25 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
           value.name,
           sku,
           value.price,
-          value.stock,
           value.status,
           value.description,
           value.keywords,
           value.isVisibleInApi,
         ];
+        // Stock is not written here: it lives in the variants (see replaceProductVariants below).
         const saved = value.productId
           ? await client.query<{ id: string }>(
               `update products
-               set category_id = $2, name = $3, sku = $4, price = $5, stock = $6, status = $7,
-                   description = $8, keywords = $9::text[], is_visible_in_api = $10
-               where id = $11 and company_id = $1
+               set category_id = $2, name = $3, sku = $4, price = $5, status = $6,
+                   description = $7, keywords = $8::text[], is_visible_in_api = $9
+               where id = $10 and company_id = $1
                returning id`,
               [...params, value.productId],
             )
           : await client.query<{ id: string }>(
               `insert into products
-                 (company_id, category_id, name, sku, price, stock, status, description, keywords, is_visible_in_api)
-               values ($1, $2, $3, $4, $5, $6, $7, $8, $9::text[], $10)
+                 (company_id, category_id, name, sku, price, status, description, keywords, is_visible_in_api)
+               values ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9)
                returning id`,
               params,
             );
@@ -456,18 +501,38 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
         );
       }
 
+      if (newOptionValues.length > 0) await addMissingOptionValues(client, context, newOptionValues);
+
+      let desired: CleanVariantRow[];
+      if (variants) {
+        await prepareVariantSkus(client, companyId, productId, sku, variants);
+        desired = variants.rows;
+      } else {
+        desired = [{ id: null, options: {}, sku, price: null, stock: value.stock, isActive: true }];
+      }
+      // Labels in the log follow the characteristics' order, also for axes the product no longer uses.
+      const fieldOrder = [...fields.rows]
+        .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "ru"))
+        .map((field) => field.id);
+      const variantChange = await replaceProductVariants(client, companyId, productId, desired, fieldOrder);
+      const totalStock = Math.round(desired.reduce((sum, row) => sum + row.stock, 0) * 1000) / 1000;
+
       const after: AuditedProductFields = {
         name: value.name,
         sku,
         price: value.price,
-        stock: value.stock,
+        stock: totalStock,
         status: value.status,
         category_id: value.categoryId,
         description: value.description,
         keywords: value.keywords,
         is_visible_in_api: value.isVisibleInApi,
       };
-      await recordAudit(context, describeProductSave(productId, before, after), client);
+      await recordAudit(
+        context,
+        describeProductSave(productId, before, after, variants ? desired.length : 0, variantChange),
+        client,
+      );
 
       return { id: productId, sku };
     });

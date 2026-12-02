@@ -2744,7 +2744,17 @@ async function handleEditText(db: ReturnType<typeof getDatabase>, chatId: string
     return;
   }
   const { error } = await db.from("products").update(update).eq("company_id", draft.company_id).eq("id", draft.product_id);
-  if (error) throw error;
+  if (error) {
+    // The database keeps stock per size/colour for such products (migration 0005).
+    if (error.message === "product_has_variants") {
+      await clearDrafts(db, draft.company_id, chatId);
+      return sendMessage(
+        chatId,
+        "У товара есть размеры или другие варианты: остаток меняется у каждого варианта в панели управления.",
+      );
+    }
+    throw error;
+  }
   await clearDrafts(db, draft.company_id, chatId);
   await openProductCard(db, chatId, draft.company_id, draft.product_id, { connection: connection ?? undefined, forceNew: true });
 }

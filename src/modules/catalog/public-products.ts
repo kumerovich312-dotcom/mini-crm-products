@@ -1,5 +1,6 @@
 import { getPool } from "@/lib/db/pool";
-import type { CustomFieldType, MediaType } from "@/types/database";
+import { variantLabel } from "@/modules/catalog/variant-helpers";
+import type { CustomFieldType, MediaType, VariantOptions } from "@/types/database";
 
 // Read-only product catalog for the external AI bot (/api/public/products).
 // Only active products that are visible in the API and in stock are exposed.
@@ -16,6 +17,18 @@ export type PublicProduct = {
   keywords: string[];
   custom_fields: Record<string, string | number | boolean | null>;
   media: Array<{ type: MediaType; url: string; thumbnail_url: string | null }>;
+  /** Sizes, colours…: on sale variants only; empty for a product without variants. */
+  variants: PublicVariant[];
+};
+
+export type PublicVariant = {
+  sku: string;
+  /** "38 / чёрный". */
+  title: string;
+  /** Characteristic key → value, e.g. { "size": "38" }. */
+  options: Record<string, string>;
+  price: number;
+  stock: number;
 };
 
 export type PublicProductFilters = {
@@ -63,7 +76,7 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.id);
 
-  const [media, values] = await Promise.all([
+  const [media, values, variants, fields] = await Promise.all([
     getPool().query<{ product_id: string; media_type: MediaType; url: string; thumbnail_url: string | null }>(
       `select product_id, media_type, coalesce(processed_url, original_url) as url, thumbnail_url
        from product_media
@@ -85,7 +98,20 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
        where v.company_id = $1 and v.product_id = any($2::uuid[]) and f.is_visible_in_api`,
       [companyId, ids],
     ),
+    getPool().query<{ product_id: string; sku: string; options: VariantOptions; price: number | null; stock: number }>(
+      `select product_id, sku, options, price, stock
+       from product_variants
+       where company_id = $1 and product_id = any($2::uuid[]) and is_active and options <> '{}'::jsonb
+       order by sort_order, sku`,
+      [companyId, ids],
+    ),
+    getPool().query<{ id: string; key: string }>(
+      "select id, key from custom_fields where company_id = $1 order by sort_order, name",
+      [companyId],
+    ),
   ]);
+  const fieldKeys = new Map(fields.rows.map((field) => [field.id, field.key]));
+  const axisOrder = fields.rows.map((field) => field.id);
 
   return rows.map((row) => {
     const customFields: PublicProduct["custom_fields"] = {};
@@ -117,6 +143,17 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
           url: absoluteUrl(item.url) ?? item.url,
           thumbnail_url: absoluteUrl(item.thumbnail_url),
         })),
+      variants: variants.rows
+        .filter((variant) => variant.product_id === row.id)
+        .map((variant) => ({
+          sku: variant.sku,
+          title: variantLabel(variant.options, axisOrder),
+          options: Object.fromEntries(
+            Object.entries(variant.options).map(([fieldId, value]) => [fieldKeys.get(fieldId) ?? fieldId, value]),
+          ),
+          price: variant.price ?? row.price,
+          stock: variant.stock,
+        })),
     };
   });
 }
@@ -129,7 +166,14 @@ export async function findPublicProducts(companyId: string, filters: PublicProdu
     return `$${params.length}`;
   };
 
-  if (filters.sku) where.push(`lower(p.sku) = ${add(filters.sku.toLowerCase())}`);
+  if (filters.sku) {
+    const sku = add(filters.sku.toLowerCase());
+    where.push(
+      `(lower(p.sku) = ${sku} or exists (
+         select 1 from product_variants v
+         where v.company_id = p.company_id and v.product_id = p.id and v.is_active and lower(v.sku) = ${sku}))`,
+    );
+  }
   if (filters.categoryId) {
     if (!isUuid(filters.categoryId)) return [];
     where.push(`p.category_id = ${add(filters.categoryId)}`);
