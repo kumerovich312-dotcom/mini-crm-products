@@ -26,6 +26,7 @@ import {
   branchHeight,
   categoryWithDescendants,
   flattenCategoryTree,
+  nextFreeCategoryCode,
   slugify,
 } from "@/modules/catalog/category-tree";
 
@@ -46,15 +47,6 @@ type FormState = {
 
 type FieldErrors = Partial<Record<"name" | "code" | "slug", string>>;
 
-/** First free three-digit code after the largest one in use, or the first gap. */
-function nextFreeCode(categories: CategoryItem[]) {
-  const used = new Set(categories.map((category) => Number(category.code)));
-  const max = Math.max(0, ...used);
-  for (let code = max + 1; code <= 999; code += 1) if (!used.has(code)) return String(code).padStart(3, "0");
-  for (let code = 1; code <= 999; code += 1) if (!used.has(code)) return String(code).padStart(3, "0");
-  return "";
-}
-
 function initialForm(editing: CategoryItem | null, parentId: string | null, categories: CategoryItem[]): FormState {
   if (editing) {
     return {
@@ -72,7 +64,7 @@ function initialForm(editing: CategoryItem | null, parentId: string | null, cate
   return {
     name: "",
     parentId: parentId ?? "",
-    code: nextFreeCode(categories),
+    code: nextFreeCategoryCode(categories.map((category) => category.code)),
     isActive: true,
     slug: "",
     description: "",

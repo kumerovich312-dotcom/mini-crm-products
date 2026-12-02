@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, ChevronLeft, ChevronRight, Copy, ImageIcon, Loader2, Play, Plus, Printer, Save, X } from "lucide-react";
 
+import { CategoryPicker } from "@/components/catalog/category-picker";
 import { productListNeighbours } from "@/components/products/list-navigation";
 import {
   CheckFlag,
@@ -51,7 +52,6 @@ import { currencyLabel, formatAmount, formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import {
   SLUG_PATTERN,
-  categorySelectOptions,
   fieldAppliesToCategory,
   flattenCategoryTree,
   slugify,
@@ -324,7 +324,6 @@ export function ProductCardForm({
 
   const categories = useMemo(() => meta?.categories ?? [], [meta]);
   const customFieldDefinitions = useMemo(() => meta?.customFields ?? [], [meta]);
-  const categoryOptions = useMemo(() => categorySelectOptions(categories), [categories]);
   const currency = meta?.currency ?? "KGS";
   const canViewHistory = isEdit && Boolean(meta?.canViewHistory);
   // Characteristics the variants differ by have no value of their own on the product.
@@ -1256,20 +1255,19 @@ export function ProductCardForm({
                   </div>
                   <div className="space-y-1.5">
                     <FieldLabel htmlFor="category">Категория</FieldLabel>
-                    <select
+                    <CategoryPicker
+                      mode="field"
                       id="category"
-                      className={selectClassName}
-                      disabled={categories.length === 0}
+                      categories={categories}
                       value={form.categoryId}
-                      onChange={(event) => updateForm("categoryId", event.target.value)}
-                    >
-                      <option value="">Выберите категорию</option>
-                      {categoryOptions.map((option) => (
-                        <option key={option.id} value={option.id}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(next) => updateForm("categoryId", next)}
+                      canManage={meta.canCreateCategories}
+                      disabled={categories.length === 0 && !meta.canCreateCategories}
+                      // Only the list changes: what is typed in the card stays as it is.
+                      onCreated={(category) =>
+                        setMeta((current) => (current ? { ...current, categories: [...current.categories, category] } : current))
+                      }
+                    />
                   </div>
                 </div>
 

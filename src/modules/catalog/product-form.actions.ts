@@ -56,6 +56,8 @@ export type ProductFormData = {
   customFields: CustomField[];
   /** May type new values for variant characteristics (they are added to the characteristic's list). */
   canAddOptionValues: boolean;
+  /** May create a category right from the card. */
+  canCreateCategories: boolean;
   /** The SKU a new product would get now, e.g. ABC-00125 (shown as a hint; not reserved). */
   nextSku: string;
   /** How empty variant SKUs are filled: ABC-00125-38 or ABC-00125-1 (settings). */
@@ -426,6 +428,7 @@ export async function getProductFormData(): Promise<ActionResult<ProductFormData
       categories,
       customFields,
       canAddOptionValues: can(role, "catalog.structure"),
+      canCreateCategories: can(role, "catalog.structure"),
       canViewHistory: can(role, "audit.view"),
       currency: company.rows[0]?.currency ?? "KGS",
       companyName: company.rows[0]?.name ?? "",

@@ -57,6 +57,15 @@ export function flattenCategoryTree<T extends TreeNode>(categories: T[]): Catego
   return rows;
 }
 
+/** First free three-digit code after the largest one in use, or the first gap; "" when all are taken. */
+export function nextFreeCategoryCode(codes: string[]) {
+  const used = new Set(codes.map(Number));
+  const max = Math.max(0, ...used);
+  for (let code = max + 1; code <= 999; code += 1) if (!used.has(code)) return String(code).padStart(3, "0");
+  for (let code = 1; code <= 999; code += 1) if (!used.has(code)) return String(code).padStart(3, "0");
+  return "";
+}
+
 /** "Обувь › Женская › Кроссовки". */
 export function categoryPathLabel(row: { path: string[] }) {
   return row.path.join(" › ");

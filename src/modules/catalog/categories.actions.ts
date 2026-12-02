@@ -12,11 +12,12 @@ import {
   categoryWithDescendants,
   flattenCategoryTree,
   categoryPathLabel,
+  nextFreeCategoryCode,
   slugify,
 } from "@/modules/catalog/category-tree";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { diffFields, recordAudit } from "@/server/audit";
-import { ActionError, requireCompany, requirePermission } from "@/server/context";
+import { ActionError, requireCompany, requirePermission, type CompanyContext } from "@/server/context";
 import { assertStoredImage } from "@/server/stored-image";
 import type { Category } from "@/types/database";
 
@@ -183,6 +184,49 @@ export async function listCategoriesWithCounts(): Promise<
   });
 }
 
+/** Saves a new category: the tree is already locked and `tree` read under that lock. */
+async function insertCategory(
+  client: PoolClient,
+  context: CompanyContext,
+  tree: TreeRow[],
+  value: CleanInput,
+  imagePath: string | null,
+): Promise<Category> {
+  const slug = checkPlacement(tree, null, value);
+  const result = await client.query<Category>(
+    `insert into categories
+       (company_id, parent_id, name, code, slug, sort_order, is_active,
+        description, image_path, seo_title, seo_description)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+     returning *`,
+    [
+      context.companyId,
+      value.parentId,
+      value.name,
+      value.code,
+      slug,
+      value.sortOrder,
+      value.isActive,
+      value.description,
+      imagePath,
+      value.seoTitle,
+      value.seoDescription,
+    ],
+  );
+  const category = result.rows[0];
+  await recordAudit(
+    context,
+    {
+      action: "category.create",
+      entityType: "category",
+      entityId: category.id,
+      summary: `Создана категория «${pathOf(tree, category.parent_id, category.name)}»`,
+    },
+    client,
+  );
+  return category;
+}
+
 export async function createCategory(input: CategoryInput): Promise<ActionResult<Category>> {
   return runAction("Category create error", async () => {
     const context = await requirePermission("catalog.structure");
@@ -190,39 +234,37 @@ export async function createCategory(input: CategoryInput): Promise<ActionResult
     const imagePath = await checkImage(context.companyId, value.imagePath, null);
     return withTransaction(async (client) => {
       const tree = await lockTree(client, context.companyId);
-      const slug = checkPlacement(tree, null, value);
-      const result = await client.query<Category>(
-        `insert into categories
-           (company_id, parent_id, name, code, slug, sort_order, is_active,
-            description, image_path, seo_title, seo_description)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-         returning *`,
-        [
-          context.companyId,
-          value.parentId,
-          value.name,
-          value.code,
-          slug,
-          value.sortOrder,
-          value.isActive,
-          value.description,
-          imagePath,
-          value.seoTitle,
-          value.seoDescription,
-        ],
-      );
-      const category = result.rows[0];
-      await recordAudit(
-        context,
-        {
-          action: "category.create",
-          entityType: "category",
-          entityId: category.id,
-          summary: `Создана категория «${pathOf(tree, category.parent_id, category.name)}»`,
-        },
-        client,
-      );
-      return category;
+      return insertCategory(client, context, tree, value, imagePath);
+    });
+  });
+}
+
+/**
+ * A category made on the spot (products list, product card): only a name and a place.
+ * The code, page address and position (last among its neighbours) are chosen here, under the tree lock.
+ */
+export async function createCategoryQuick(input: { name: string; parentId: string | null }): Promise<ActionResult<Category>> {
+  return runAction("Category quick create error", async () => {
+    const context = await requirePermission("catalog.structure");
+    return withTransaction(async (client) => {
+      const tree = await lockTree(client, context.companyId);
+      const code = nextFreeCategoryCode(tree.map((category) => category.code));
+      if (!code) throw new ActionError("Свободных кодов категорий не осталось (001–999).");
+      const parentId = input?.parentId ? String(input.parentId) : null;
+      const siblings = tree.filter((category) => (category.parent_id ?? null) === parentId);
+      const value = cleanInput({
+        name: String(input?.name ?? ""),
+        code,
+        sortOrder: Math.max(0, ...siblings.map((category) => category.sort_order)) + 1,
+        isActive: true,
+        parentId,
+        slug: "",
+        description: "",
+        imagePath: null,
+        seoTitle: "",
+        seoDescription: "",
+      });
+      return insertCategory(client, context, tree, value, null);
     });
   });
 }
