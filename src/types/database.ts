@@ -1,3 +1,5 @@
+import type { Role } from "@/server/permissions";
+
 export type ProductStatus = "active" | "hidden" | "out_of_stock" | "draft";
 export type MediaType = "photo" | "video";
 export type MediaStatus = "uploaded" | "processing" | "ready" | "failed";
@@ -11,6 +13,8 @@ export interface Company {
   sku_random_digits: number;
   company_code: string | null;
   currency: string;
+  /** Relative media path of the company logo (<company_id>/branding/<file>), or null. */
+  logo_path: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -21,7 +25,7 @@ export interface Profile {
   company_id: string;
   email: string;
   full_name: string | null;
-  role: "owner" | "admin" | "member";
+  role: Role;
   created_at: string;
   updated_at: string;
 }

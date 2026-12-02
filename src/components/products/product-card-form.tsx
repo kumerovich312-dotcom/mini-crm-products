@@ -31,7 +31,7 @@ import { createId } from "@/lib/create-id";
 import { getErrorMessage, logAppError } from "@/lib/errors";
 import { uploadMediaFile as storeMediaFile } from "@/lib/media-client";
 import { cn } from "@/lib/utils";
-import { getCurrentAccount } from "@/server/account-actions";
+import { getCurrentAccount } from "@/modules/company/account.actions";
 import type { Category, CustomField, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 
 import {
@@ -41,7 +41,7 @@ import {
   getProductFormData,
   removeProductMedia,
   saveProduct,
-} from "./actions";
+} from "@/modules/catalog/product-form.actions";
 
 const MEDIA_BUCKET = "product-media";
 const MAX_PHOTO_SIZE = 20 * 1024 * 1024;
@@ -292,7 +292,16 @@ function mapProductMedia(row: ProductMedia): MediaItem {
   };
 }
 
-export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; productId?: string }) {
+export function ProductCardForm({
+  mode,
+  productId,
+  initialCategoryId,
+}: {
+  mode: ProductFormMode;
+  productId?: string;
+  /** New products only: category to pre-select (an unknown id falls back to the first category). */
+  initialCategoryId?: string;
+}) {
   const router = useRouter();
   const isEdit = mode === "edit";
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -401,7 +410,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
     }
 
     if (!isEdit && nextCategories[0]) {
-      const category = nextCategories[0];
+      const category = nextCategories.find((item) => item.id === initialCategoryId) ?? nextCategories[0];
       const skuResult = await generateProductSku(category.id);
       const candidate = skuResult.ok ? skuResult.data : null;
 
@@ -417,7 +426,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
     }
 
     setIsLoading(false);
-  }, [isEdit, productId]);
+  }, [isEdit, productId, initialCategoryId]);
 
   useEffect(() => {
     void loadData();

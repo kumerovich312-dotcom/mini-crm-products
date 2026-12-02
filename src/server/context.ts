@@ -1,6 +1,7 @@
 import { getSession } from "@/lib/auth/session";
+import { can, isRole, type Permission, type Role } from "@/server/permissions";
 
-export type Role = "owner" | "admin" | "member";
+export type { Permission, Role } from "@/server/permissions";
 
 export type CompanyContext = {
   userId: string;
@@ -9,15 +10,6 @@ export type CompanyContext = {
   role: Role;
   fullName: string | null;
 };
-
-/**
- * Who may do what. Reading is open to every member of the company.
- * - CATALOG_EDITORS: create and edit products, their photos/videos and field values.
- * - MANAGERS: delete products, manage categories and custom fields, run imports,
- *   change company settings and connect Telegram.
- */
-export const CATALOG_EDITORS: readonly Role[] = ["owner", "admin", "member"];
-export const MANAGERS: readonly Role[] = ["owner", "admin"];
 
 /** An error whose message is safe to show to the user. */
 export class ActionError extends Error {
@@ -30,27 +22,25 @@ export class ActionError extends Error {
   }
 }
 
-function toRole(value: string | null): Role {
-  return value === "owner" || value === "admin" ? value : "member";
-}
-
 /** The signed-in user's company. Every query must be scoped by `companyId` from here, never from the client. */
 export async function requireCompany(): Promise<CompanyContext> {
   const session = await getSession();
   if (!session) throw new ActionError("Сессия истекла. Войдите заново.", 401);
   if (!session.companyId) throw new ActionError("Компания текущего пользователя не найдена.", 403);
+  if (!isRole(session.role)) throw new ActionError("Роль пользователя не распознана. Обратитесь к владельцу.", 403);
 
   return {
     userId: session.userId,
     email: session.email,
     companyId: session.companyId,
-    role: toRole(session.role),
+    role: session.role,
     fullName: session.fullName,
   };
 }
 
-export async function requireRole(roles: readonly Role[]): Promise<CompanyContext> {
+/** requireCompany() plus a check that the user's role has `permission` (see server/permissions.ts). */
+export async function requirePermission(permission: Permission): Promise<CompanyContext> {
   const context = await requireCompany();
-  if (!roles.includes(context.role)) throw new ActionError("Недостаточно прав для этого действия.", 403);
+  if (!can(context.role, permission)) throw new ActionError("Недостаточно прав для этого действия.", 403);
   return context;
 }

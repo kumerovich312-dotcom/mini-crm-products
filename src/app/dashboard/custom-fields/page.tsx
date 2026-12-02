@@ -19,7 +19,7 @@ import {
   setCustomFieldRequired,
   setCustomFieldVisibleInApi,
   updateCustomField,
-} from "./actions";
+} from "@/modules/catalog/custom-fields.actions";
 
 type CustomFieldForm = {
   name: string;
@@ -278,7 +278,7 @@ export default function CustomFieldsPage() {
     <>
       <PageHeader
         badge="Custom fields"
-        title="Поля товаров"
+        title="Характеристики товаров"
         description="Настройка дополнительных характеристик товаров для разных ниш."
         action={
           <Button onClick={openCreateDialog}>

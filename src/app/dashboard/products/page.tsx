@@ -37,7 +37,7 @@ import {
   loadProductsPage,
   setProductApiVisibility,
   setProductHidden,
-} from "./actions";
+} from "@/modules/catalog/products.actions";
 
 const statusMap: Record<ProductStatus, { label: string; className: string }> = {
   active: {

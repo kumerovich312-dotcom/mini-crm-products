@@ -29,7 +29,7 @@ import {
   type DashboardImport,
   type DashboardProduct,
   type DashboardStats,
-} from "./home-actions";
+} from "@/modules/dashboard/summary.actions";
 
 const emptyStats: DashboardStats = {
   totalProducts: 0,

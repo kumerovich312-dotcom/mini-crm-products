@@ -1,16 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Bot, Building2, Loader2, Save, Settings2, UploadCloud } from "lucide-react";
 
 import { PageHeader } from "@/components/page-header";
+import { CompanyLogoCard } from "@/components/settings/company-logo-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { getErrorMessage, logAppError } from "@/lib/errors";
 
-import { getCompanySettings, updateCompanySettings } from "./actions";
+import { getCompanySettings, updateCompanySettings } from "@/modules/company/settings.actions";
 
 type SettingsState = {
   companyName: string;
@@ -58,7 +60,9 @@ function buildExampleSku(prefix: string, digits: string) {
 }
 
 export default function SettingsPage() {
+  const router = useRouter();
   const [settings, setSettings] = useState(initialSettings);
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [errors, setErrors] = useState<Partial<Record<keyof SettingsState, string>>>({});
   const [pageError, setPageError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -89,7 +93,8 @@ export default function SettingsPage() {
         return;
       }
 
-      const { company, isTelegramConnected } = result.data;
+      const { company, isTelegramConnected, logoUrl: currentLogoUrl } = result.data;
+      setLogoUrl(currentLogoUrl);
 
       setSettings({
         companyName: company.name,
@@ -176,6 +181,8 @@ export default function SettingsPage() {
         currency: company.currency,
       });
       setSuccessMessage("Настройки сохранены");
+      // The side menu shows the company name: re-render the server layout.
+      router.refresh();
     } catch (error) {
       logAppError("Settings company save exception", error);
       setPageError(getErrorMessage(error));
@@ -308,6 +315,12 @@ export default function SettingsPage() {
               </div>
             </CardContent>
           </Card>
+
+          <CompanyLogoCard
+            companyId={settings.technicalCompanyId}
+            companyName={settings.companyName}
+            initialLogoUrl={logoUrl}
+          />
 
           <Card>
             <CardHeader>

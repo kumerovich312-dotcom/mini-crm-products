@@ -3,7 +3,7 @@
 import { getPool } from "@/lib/db/pool";
 import { getSession } from "@/lib/auth/session";
 import { runAction, type ActionResult } from "@/server/action";
-import type { Role } from "@/server/context";
+import { isRole, type Role } from "@/server/permissions";
 import type { Company } from "@/types/database";
 
 export type CurrentAccount = {
@@ -26,9 +26,7 @@ export async function getCurrentAccount(): Promise<ActionResult<CurrentAccount>>
 
     return {
       user: { id: session.userId, email: session.email },
-      profile: session.companyId
-        ? { fullName: session.fullName, role: (session.role as Role | null) ?? "member" }
-        : null,
+      profile: session.companyId && isRole(session.role) ? { fullName: session.fullName, role: session.role } : null,
       company,
     };
   });

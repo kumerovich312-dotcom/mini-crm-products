@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowDown,
@@ -9,6 +10,7 @@ import {
   Info,
   Layers3,
   Loader2,
+  PackagePlus,
   Plus,
   Power,
   Trash2,
@@ -30,7 +32,7 @@ import {
   swapCategoryOrder,
   updateCategory,
   type CategoryItem,
-} from "./actions";
+} from "@/modules/catalog/categories.actions";
 
 type CategoryStatus = "active" | "inactive";
 
@@ -353,6 +355,15 @@ export default function CategoriesPage() {
                                   onClick={() => void moveCategory(category, "down")}
                                 >
                                   <ArrowDown />
+                                </Button>
+                                <Button variant="ghost" size="icon" asChild>
+                                  <Link
+                                    href={`/dashboard/products/new?category=${category.id}`}
+                                    aria-label={`Добавить товар в категорию «${category.name}»`}
+                                    title="Добавить товар в эту категорию"
+                                  >
+                                    <PackagePlus />
+                                  </Link>
                                 </Button>
                                 <Button
                                   variant="ghost"

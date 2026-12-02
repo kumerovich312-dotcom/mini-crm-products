@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { logAppError } from "@/lib/errors";
 import { getPublicCompanyId } from "@/lib/public-company";
 import { checkRateLimit, getRequestIp, rateLimitHeaders } from "@/lib/rate-limit";
-import { findPublicProducts } from "@/server/public-products";
+import { findPublicProducts } from "@/modules/catalog/public-products";
 
 const PUBLIC_PRODUCTS_RATE_LIMIT = 120;
 const PUBLIC_PRODUCTS_RATE_LIMIT_WINDOW_MS = 60_000;

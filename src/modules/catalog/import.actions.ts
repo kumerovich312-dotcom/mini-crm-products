@@ -6,11 +6,12 @@ import type { PoolClient } from "pg";
 import { getPool } from "@/lib/db/pool";
 import { logAppError } from "@/lib/errors";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
-import { getCompany, listCategories, listCustomFields } from "@/server/catalog";
-import { ActionError, MANAGERS, requireCompany, requireRole } from "@/server/context";
+import { getCompany, listCategories, listCustomFields } from "@/modules/catalog/queries";
+import { recordAudit } from "@/server/audit";
+import { ActionError, requireCompany, requirePermission } from "@/server/context";
 import type { Category, CustomField, ProductStatus } from "@/types/database";
 
-// Import flow (all writes are MANAGERS-only):
+// Import flow (all writes need the "catalog.import" permission):
 //   1. startImport           — creates the `imports` record (status "validating").
 //   2. recordImportErrors    — stores the errors found by the browser-side check, in batches.
 //   3. importProductsChunk   — creates/updates products and their custom values, one batch per call.
@@ -415,7 +416,7 @@ export async function loadImportReferenceData(): Promise<ActionResult<ImportRefe
 /** Creates the import record. Rows are written afterwards with importProductsChunk. */
 export async function startImport(input: { fileName: string; totalRows: number }): Promise<ActionResult<{ importId: string }>> {
   return runAction("Import create error", async () => {
-    const { companyId } = await requireRole(MANAGERS);
+    const { companyId } = await requirePermission("catalog.import");
     const fileName = text(input?.fileName).slice(0, MAX_FILE_NAME_LENGTH) || "import";
     const totalRows = Number(input?.totalRows);
     if (!Number.isInteger(totalRows) || totalRows < 1) {
@@ -438,7 +439,7 @@ export async function startImport(input: { fileName: string; totalRows: number }
 /** Stores errors found by the page's pre-import check. At most MAX_ERRORS_PER_CALL (1000) per call. */
 export async function recordImportErrors(importId: string, errors: ImportErrorItem[]): Promise<ActionResult<null>> {
   return runAction("Import errors save error", async () => {
-    const { companyId } = await requireRole(MANAGERS);
+    const { companyId } = await requirePermission("catalog.import");
     const id = cleanImportId(importId);
     if (!Array.isArray(errors)) throw new ActionError("Некорректные данные импорта.");
     if (errors.length > MAX_ERRORS_PER_CALL) {
@@ -478,7 +479,7 @@ export async function importProductsChunk(
   rows: ImportProductRow[],
 ): Promise<ActionResult<ImportChunkResult>> {
   return runAction("Import chunk error", async () => {
-    const { companyId } = await requireRole(MANAGERS);
+    const { companyId } = await requirePermission("catalog.import");
     const id = cleanImportId(importId);
     if (!Array.isArray(rows)) throw new ActionError("Некорректные данные импорта.");
     if (rows.length > MAX_PRODUCTS_PER_CHUNK) {
@@ -570,22 +571,53 @@ export async function importProductsChunk(
  */
 export async function finishImport(importId: string, aborted: boolean): Promise<ActionResult<null>> {
   return runAction("Import finish error", async () => {
-    const { companyId } = await requireRole(MANAGERS);
+    const context = await requirePermission("catalog.import");
+    const { companyId } = context;
     const id = cleanImportId(importId);
-    const result = await getPool().query(
-      `update imports i
-       set error_rows = s.error_count,
-           success_rows = i.created_products + i.updated_products,
-           status = case when $3::boolean or s.error_count > 0 then 'failed' else 'completed' end
-       from (
-         select count(*)::int as error_count
-         from import_errors
-         where import_id = $1 and company_id = $2
-       ) s
-       where i.id = $1 and i.company_id = $2 and i.status = 'validating'`,
-      [id, companyId, aborted === true],
-    );
-    if (result.rowCount !== 1) throw new ActionError("Импорт не найден или уже завершён.", 404);
+    await withTransaction(async (client) => {
+      const result = await client.query<{
+        file_name: string;
+        status: string;
+        total_rows: number;
+        created_products: number;
+        updated_products: number;
+        error_rows: number;
+      }>(
+        `update imports i
+         set error_rows = s.error_count,
+             success_rows = i.created_products + i.updated_products,
+             status = case when $3::boolean or s.error_count > 0 then 'failed' else 'completed' end
+         from (
+           select count(*)::int as error_count
+           from import_errors
+           where import_id = $1 and company_id = $2
+         ) s
+         where i.id = $1 and i.company_id = $2 and i.status = 'validating'
+         returning i.file_name, i.status, i.total_rows, i.created_products, i.updated_products, i.error_rows`,
+        [id, companyId, aborted === true],
+      );
+      if (result.rowCount !== 1) throw new ActionError("Импорт не найден или уже завершён.", 404);
+      const done = result.rows[0];
+      await recordAudit(
+        context,
+        {
+          action: "import.finish",
+          entityType: "import",
+          entityId: id,
+          summary:
+            `Импорт «${done.file_name}»${aborted === true ? " прерван" : ""}: ` +
+            `создано ${done.created_products}, обновлено ${done.updated_products}, ошибок ${done.error_rows}`,
+          details: {
+            status: done.status,
+            total_rows: done.total_rows,
+            created: done.created_products,
+            updated: done.updated_products,
+            errors: done.error_rows,
+          },
+        },
+        client,
+      );
+    });
     return null;
   });
 }
