@@ -322,7 +322,7 @@ export default function SettingsPage() {
         <div className="space-y-6">
           <div className="grid gap-3 md:grid-cols-2">
             <SettingsLink
-              href="/dashboard/warehouses"
+              href="/dashboard/warehouses?from=settings"
               icon={Store}
               title="Склады и точки"
               text="Магазины, склады и пункты выдачи: где лежит товар и где продают."
