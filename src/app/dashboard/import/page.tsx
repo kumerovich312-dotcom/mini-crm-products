@@ -22,7 +22,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { selectClassName } from "@/components/ui/select-style";
 import { getCurrentCompanyId } from "@/lib/auth/get-current-company";
 import { getErrorMessage, logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
+import { db } from "@/lib/db/client";
 import type { Category, CustomField, Product, ProductStatus } from "@/types/database";
 
 type ImportRow = Record<string, string>;
@@ -249,10 +249,10 @@ export default function ImportPage() {
     setCompanyId(currentCompanyId);
 
     const [companyResult, categoriesResult, customFieldsResult, productsResult] = await Promise.all([
-      supabase.from("companies").select("sku_prefix, sku_random_digits").eq("id", currentCompanyId).maybeSingle(),
-      supabase.from("categories").select("*").eq("company_id", currentCompanyId).order("sort_order", { ascending: true }),
-      supabase.from("custom_fields").select("*").eq("company_id", currentCompanyId).order("sort_order", { ascending: true }),
-      supabase.from("products").select("*").eq("company_id", currentCompanyId),
+      db.from("companies").select("sku_prefix, sku_random_digits").eq("id", currentCompanyId).maybeSingle(),
+      db.from("categories").select("*").eq("company_id", currentCompanyId).order("sort_order", { ascending: true }),
+      db.from("custom_fields").select("*").eq("company_id", currentCompanyId).order("sort_order", { ascending: true }),
+      db.from("products").select("*").eq("company_id", currentCompanyId),
     ]);
 
     const error = companyResult.error ?? categoriesResult.error ?? customFieldsResult.error ?? productsResult.error;
@@ -341,7 +341,7 @@ export default function ImportPage() {
       return existingProducts;
     }
 
-    const { data, error } = await supabase.from("products").select("*").eq("company_id", companyId);
+    const { data, error } = await db.from("products").select("*").eq("company_id", companyId);
 
     if (error) {
       logAppError("Import products refresh error", error);
@@ -468,7 +468,7 @@ export default function ImportPage() {
         value_boolean: field.field_type === "boolean" ? ["true", "1", "yes", "да"].includes(normalize(rawValue)) : null,
         value_date: null,
       };
-      const { data: existingValue, error: existingError } = await supabase
+      const { data: existingValue, error: existingError } = await db
         .from("product_custom_values")
         .select("id")
         .eq("company_id", companyId)
@@ -482,12 +482,12 @@ export default function ImportPage() {
       }
 
       const result = existingValue
-        ? await supabase
+        ? await db
             .from("product_custom_values")
             .update(payload)
             .eq("id", existingValue.id)
             .eq("company_id", companyId)
-        : await supabase.from("product_custom_values").insert(payload);
+        : await db.from("product_custom_values").insert(payload);
 
       if (result.error) {
         logAppError("Import custom value save error", result.error);
@@ -524,7 +524,7 @@ export default function ImportPage() {
     const usedSkus = new Set(products.map((product) => product.sku.toUpperCase()));
     let createdRows = 0;
     let updatedRows = 0;
-    const importResult = await supabase
+    const importResult = await db
       .from("imports")
       .insert({
         company_id: companyId,
@@ -594,14 +594,14 @@ export default function ImportPage() {
         is_visible_in_api: status === "active" || status === "out_of_stock",
       };
       const saveResult = existingProduct
-        ? await supabase
+        ? await db
             .from("products")
             .update(payload)
             .eq("id", existingProduct.id)
             .eq("company_id", companyId)
             .select("id, sku")
             .single()
-        : await supabase.from("products").insert(payload).select("id, sku").single();
+        : await db.from("products").insert(payload).select("id, sku").single();
 
       if (saveResult.error) {
         errors.push({ row: rowNumber, field: "product", value: sku, error: saveResult.error.message });
@@ -626,7 +626,7 @@ export default function ImportPage() {
     }
 
     if (errors.length > 0) {
-      await supabase.from("import_errors").insert(
+      await db.from("import_errors").insert(
         errors.map((error) => ({
           company_id: companyId,
           import_id: importId,
@@ -640,7 +640,7 @@ export default function ImportPage() {
 
     const successRows = rows.length - invalidRows.size;
 
-    await supabase
+    await db
       .from("imports")
       .update({
         status: errors.length > 0 ? "failed" : "completed",

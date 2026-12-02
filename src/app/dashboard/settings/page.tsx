@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { getCurrentCompanyId } from "@/lib/auth/get-current-company";
 import { getErrorMessage, logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
+import { db } from "@/lib/db/client";
 import type { Company } from "@/types/database";
 
 type SettingsState = {
@@ -95,12 +95,12 @@ export default function SettingsPage() {
       setCompanyId(currentCompanyId);
 
       const [{ data, error }, connectionsResult] = await Promise.all([
-        supabase
+        db
           .from("companies")
           .select("id, name, slug, sku_prefix, sku_random_digits, company_code, currency")
           .eq("id", currentCompanyId)
           .maybeSingle(),
-        supabase
+        db
           .from("telegram_connections")
           .select("id")
           .eq("company_id", currentCompanyId)
@@ -187,7 +187,7 @@ export default function SettingsPage() {
     setSuccessMessage(null);
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await db
         .from("companies")
         .update({
           name: settings.companyName.trim(),
@@ -237,7 +237,7 @@ export default function SettingsPage() {
     setTelegramCodeExpiresAt(null);
 
     try {
-      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      const { data: sessionData, error: sessionError } = await db.auth.getSession();
 
       if (sessionError) {
         throw sessionError;

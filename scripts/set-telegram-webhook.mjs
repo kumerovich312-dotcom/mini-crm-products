@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 
 dns.setDefaultResultOrder("ipv4first");
 
-const WEBHOOK_URL = "https://serenebot.ru/telegram/webhook";
 const ENV_PATH = resolve(process.cwd(), ".env.local");
 const RETRY_DELAYS_MS = [1000, 3000, 5000, 10000, 15000];
 
@@ -85,12 +84,17 @@ async function withRetry(label, fn) {
 const env = await loadEnv();
 const token = env.TELEGRAM_BOT_TOKEN;
 const secret = env.TELEGRAM_WEBHOOK_SECRET;
+const webhookUrl = env.TELEGRAM_WEBHOOK_URL;
 
 if (!token) throw new Error("TELEGRAM_BOT_TOKEN is missing in .env.local or process env.");
 if (!secret) throw new Error("TELEGRAM_WEBHOOK_SECRET is missing in .env.local or process env.");
+if (!webhookUrl) throw new Error("TELEGRAM_WEBHOOK_URL is missing in .env.local or process env.");
+if (new URL(webhookUrl).protocol !== "https:") {
+  throw new Error("TELEGRAM_WEBHOOK_URL must use HTTPS.");
+}
 
 await withRetry("setWebhook", () => telegramFetch(token, "setWebhook", {
-  url: WEBHOOK_URL,
+  url: webhookUrl,
   secret_token: secret,
   drop_pending_updates: true,
 }));

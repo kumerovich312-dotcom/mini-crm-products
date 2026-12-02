@@ -7,7 +7,7 @@ import { Loader2 } from "lucide-react";
 import { Sidebar } from "@/components/layout/sidebar";
 import { TopHeader } from "@/components/layout/top-header";
 import { logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
+import { db } from "@/lib/db/client";
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -18,7 +18,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       const {
         data: { user },
         error,
-      } = await supabase.auth.getUser();
+      } = await db.auth.getUser();
 
       if (error || !user) {
         if (error) {

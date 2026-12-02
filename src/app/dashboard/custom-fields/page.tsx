@@ -12,7 +12,7 @@ import { selectClassName } from "@/components/ui/select-style";
 import { Switch } from "@/components/ui/switch";
 import { getCurrentCompanyId } from "@/lib/auth/get-current-company";
 import { getErrorMessage, logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
+import { db } from "@/lib/db/client";
 import type { CustomField as DatabaseCustomField, CustomFieldType } from "@/types/database";
 
 type CustomFieldForm = {
@@ -132,7 +132,7 @@ export default function CustomFieldsPage() {
 
     setCompanyId(currentCompanyId);
 
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from("custom_fields")
       .select("*")
       .eq("company_id", currentCompanyId)
@@ -264,12 +264,12 @@ export default function CustomFieldsPage() {
     };
 
     const result = editingId
-      ? await supabase
+      ? await db
           .from("custom_fields")
           .update(payload)
           .eq("id", editingId)
           .eq("company_id", companyId)
-      : await supabase.from("custom_fields").insert({
+      : await db.from("custom_fields").insert({
           company_id: companyId,
           ...payload,
         });
@@ -297,7 +297,7 @@ export default function CustomFieldsPage() {
 
     setPageError(null);
 
-    const { error } = await supabase.from("custom_fields").delete().eq("id", id).eq("company_id", companyId);
+    const { error } = await db.from("custom_fields").delete().eq("id", id).eq("company_id", companyId);
 
     if (error) {
       showError(error.message);
@@ -315,7 +315,7 @@ export default function CustomFieldsPage() {
 
     setPageError(null);
 
-    const { error } = await supabase
+    const { error } = await db
       .from("custom_fields")
       .update({ is_required: !field.is_required })
       .eq("id", field.id)
@@ -337,7 +337,7 @@ export default function CustomFieldsPage() {
 
     setPageError(null);
 
-    const { error } = await supabase
+    const { error } = await db
       .from("custom_fields")
       .update({ is_visible_in_api: !field.is_visible_in_api })
       .eq("id", field.id)
@@ -390,7 +390,7 @@ export default function CustomFieldsPage() {
               <CardTitle>Список полей</CardTitle>
               <CardDescription>Всего полей: {fields.length}</CardDescription>
             </div>
-            <Badge className="w-fit bg-blue-50 text-blue-700">Supabase</Badge>
+            <Badge className="w-fit bg-blue-50 text-blue-700">PostgreSQL</Badge>
           </div>
         </CardHeader>
         <CardContent>

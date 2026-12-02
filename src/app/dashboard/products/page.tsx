@@ -31,7 +31,7 @@ import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { getCurrentCompanyId } from "@/lib/auth/get-current-company";
 import { getErrorMessage, logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
+import { db } from "@/lib/db/client";
 import { cn } from "@/lib/utils";
 import type { Category, CustomField, Product, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 
@@ -184,17 +184,17 @@ export default function ProductsPage() {
     setCompanyId(currentCompanyId);
 
     const [productsResult, categoriesResult, customFieldsResult] = await Promise.all([
-      supabase
+      db
         .from("products")
         .select("*")
         .eq("company_id", currentCompanyId)
         .order("updated_at", { ascending: false }),
-      supabase
+      db
         .from("categories")
         .select("*")
         .eq("company_id", currentCompanyId)
         .order("sort_order", { ascending: true }),
-      supabase
+      db
         .from("custom_fields")
         .select("*")
         .eq("company_id", currentCompanyId)
@@ -220,7 +220,7 @@ export default function ProductsPage() {
 
     if (nextProducts.length > 0) {
       const [mediaResult, customValuesResult] = await Promise.all([
-        supabase
+        db
           .from("product_media")
           .select("*")
           .eq("company_id", currentCompanyId)
@@ -229,7 +229,7 @@ export default function ProductsPage() {
             nextProducts.map((product) => product.id),
           )
           .order("sort_order", { ascending: true }),
-        supabase
+        db
           .from("product_custom_values")
           .select("*")
           .eq("company_id", currentCompanyId)
@@ -325,7 +325,7 @@ export default function ProductsPage() {
         ? { status: "active" as ProductStatus }
         : { status: "hidden" as ProductStatus, is_visible_in_api: false };
 
-    const { error } = await supabase
+    const { error } = await db
       .from("products")
       .update(nextValues)
       .eq("id", product.id)
@@ -354,7 +354,7 @@ export default function ProductsPage() {
 
     setPageError(null);
     const nextIsVisibleInApi = !product.is_visible_in_api;
-    const { error } = await supabase
+    const { error } = await db
       .from("products")
       .update({ is_visible_in_api: nextIsVisibleInApi })
       .eq("id", product.id)
@@ -383,7 +383,7 @@ export default function ProductsPage() {
     setIsDeletingProduct(true);
     setPageError(null);
 
-    const { error } = await supabase
+    const { error } = await db
       .from("products")
       .delete()
       .eq("id", product.id)
@@ -520,7 +520,7 @@ export default function ProductsPage() {
               <CardTitle>Рабочая таблица каталога</CardTitle>
               <CardDescription>Найдено товаров: {filteredProducts.length}</CardDescription>
             </div>
-            <Badge className="w-fit bg-blue-50 text-blue-700">Supabase</Badge>
+            <Badge className="w-fit bg-blue-50 text-blue-700">PostgreSQL</Badge>
           </div>
         </CardHeader>
         <CardContent>

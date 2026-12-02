@@ -1,9 +1,9 @@
-﻿import { NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
-import { DEFAULT_COMPANY_ID } from "@/lib/constants";
 import { logAppError } from "@/lib/errors";
+import { getPublicCompanyId } from "@/lib/public-company";
 import { checkRateLimit, getRequestIp, rateLimitHeaders } from "@/lib/rate-limit";
-import { supabasePublic } from "@/lib/supabase/public";
+import { serverDb } from "@/lib/db/server-client";
 import type { Category, CustomField, Product, ProductCustomValue, ProductMedia } from "@/types/database";
 
 const PUBLIC_PRODUCTS_RATE_LIMIT = 120;
@@ -44,26 +44,28 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   }
 
   const { id } = await context.params;
+  const companyId = await getPublicCompanyId();
+  if (!companyId) return NextResponse.json({ error: "Product not found" }, { status: 404 });
 
   const [productResult, categoriesResult, mediaResult, customFieldsResult, customValuesResult] = await Promise.all([
-    supabasePublic
+    serverDb
       .from("products")
       .select("*")
-      .eq("company_id", DEFAULT_COMPANY_ID)
+      .eq("company_id", companyId)
       .eq("id", id)
       .eq("status", "active")
       .eq("is_visible_in_api", true)
       .gt("stock", 0)
       .maybeSingle(),
-    supabasePublic.from("categories").select("*").eq("company_id", DEFAULT_COMPANY_ID),
-    supabasePublic
+    serverDb.from("categories").select("*").eq("company_id", companyId),
+    serverDb
       .from("product_media")
       .select("*")
-      .eq("company_id", DEFAULT_COMPANY_ID)
+      .eq("company_id", companyId)
       .eq("product_id", id)
       .order("sort_order", { ascending: true }),
-    supabasePublic.from("custom_fields").select("*").eq("company_id", DEFAULT_COMPANY_ID).eq("is_visible_in_api", true),
-    supabasePublic.from("product_custom_values").select("*").eq("company_id", DEFAULT_COMPANY_ID).eq("product_id", id),
+    serverDb.from("custom_fields").select("*").eq("company_id", companyId).eq("is_visible_in_api", true),
+    serverDb.from("product_custom_values").select("*").eq("company_id", companyId).eq("product_id", id),
   ]);
 
   const error =

@@ -1,5 +1,5 @@
 import { getErrorMessage, logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
+import { db } from "@/lib/db/client";
 
 function isMissingSessionError(error: Error) {
   return error.name === "AuthSessionMissingError" || error.message.toLowerCase().includes("auth session missing");
@@ -9,7 +9,7 @@ export async function getCurrentCompanyId() {
   const {
     data: { user },
     error: userError,
-  } = await supabase.auth.getUser();
+  } = await db.auth.getUser();
 
   if (userError) {
     if (isMissingSessionError(userError)) {
@@ -24,7 +24,7 @@ export async function getCurrentCompanyId() {
     return null;
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("profiles")
     .select("company_id")
     .eq("user_id", user.id)
@@ -41,7 +41,7 @@ export async function getCurrentCompanyId() {
     return null;
   }
 
-  const { data: company, error: companyError } = await supabase
+  const { data: company, error: companyError } = await db
     .from("companies")
     .select("id")
     .eq("id", companyId)

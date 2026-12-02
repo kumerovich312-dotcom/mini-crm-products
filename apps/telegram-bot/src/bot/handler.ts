@@ -1,4 +1,5 @@
-import { getSupabaseAdmin } from "../supabase/admin.js";
+import { getDatabase } from "../database/client.js";
+import { mediaUrl, saveMedia } from "../storage/local.js";
 import { AiUnavailableError, generateProductAi, transcribeAudio, type ProductAiResult } from "../ai/client.js";
 import type { ProductAiAction, ProductAiInput } from "../ai/productPrompts.js";
 import { parseProductVoiceTranscript, type ProductVoiceParseResult, type VoiceDraftContext } from "../ai/productVoiceParser.js";
@@ -17,7 +18,6 @@ import type { TelegramCallbackQuery, TelegramMessage, TelegramUpdate, TelegramUs
 import type { Category, Company, CustomField, Product, ProductCustomValue, ProductMedia, ProductStatus } from "./database.js";
 import { createId, getErrorMessage } from "./utils.js";
 
-const MEDIA_BUCKET = "product-media";
 const NOT_CONNECTED = "Сначала подключите бота. Откройте CRM → Настройки → Telegram-бот и отправьте сюда код подключения.";
 const TELEGRAM_FILE_SIZE_LIMIT_BYTES = 300 * 1024 * 1024;
 const AI_VOICE_FILE_SIZE_LIMIT_BYTES = 25 * 1024 * 1024;
@@ -259,7 +259,7 @@ function mainMenuRows(): InlineButton[][] {
 }
 
 async function updateConnectionMessageIds(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   values: { last_menu_message_id?: number | null; last_bot_message_id?: number | null; active_screen_message_id?: number | null },
@@ -268,7 +268,7 @@ async function updateConnectionMessageIds(
   const cached = connectionCache.get(chatId);
   if (cached?.value) Object.assign(cached.value, values);
 
-  const { error } = await supabase
+  const { error } = await db
     .from("telegram_connections")
     .update(values)
     .eq("company_id", connection.company_id)
@@ -366,7 +366,7 @@ async function flushScreenCleanupQueue(chatId: string, action: string, protected
 }
 
 async function renderTelegramScreen({
-  supabase,
+  db,
   chatId,
   companyId,
   connection,
@@ -378,7 +378,7 @@ async function renderTelegramScreen({
   cancel = true,
   forceNew = false,
 }: {
-  supabase: ReturnType<typeof getSupabaseAdmin>;
+  db: ReturnType<typeof getDatabase>;
   chatId: string;
   companyId: string;
   connection?: TelegramConnection | null;
@@ -390,7 +390,7 @@ async function renderTelegramScreen({
   cancel?: boolean;
   forceNew?: boolean;
 }) {
-  const screenConnection = connection ?? (await getConnection(supabase, chatId));
+  const screenConnection = connection ?? (await getConnection(db, chatId));
   if (companyId && screenConnection && screenConnection.company_id !== companyId) {
     throw new Error("Telegram connection company mismatch.");
   }
@@ -444,7 +444,7 @@ async function renderTelegramScreen({
   }
 
   if (screenConnection) {
-    await updateConnectionMessageIds(supabase, chatId, screenConnection, {
+    await updateConnectionMessageIds(db, chatId, screenConnection, {
       active_screen_message_id: result.messageId,
       last_bot_message_id: result.messageId,
       ...(screen === "main_menu" ? { last_menu_message_id: result.messageId } : {}),
@@ -467,13 +467,13 @@ async function renderTelegramScreen({
 }
 
 async function showMainMenu(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   options: { messageId?: number | null; forceNew?: boolean } = {},
 ) {
   const result = await renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId: connection.company_id,
     connection,
@@ -489,13 +489,13 @@ async function showMainMenu(
 }
 
 async function showCancelledMenu(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   options: { messageId?: number | null; forceNew?: boolean } = {},
 ) {
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId: connection.company_id,
     connection,
@@ -718,7 +718,7 @@ function optionalRowsForDraftStep(draft: TelegramDraft, field?: CustomField): In
 }
 
 async function renderAddWizardScreen({
-  supabase,
+  db,
   chatId,
   draft,
   connection,
@@ -728,7 +728,7 @@ async function renderAddWizardScreen({
   error,
   prompt,
 }: {
-  supabase: ReturnType<typeof getSupabaseAdmin>;
+  db: ReturnType<typeof getDatabase>;
   chatId: string;
   draft: TelegramDraft;
   connection?: TelegramConnection | null;
@@ -739,8 +739,8 @@ async function renderAddWizardScreen({
   prompt?: string;
 }) {
   const [category, fields] = await Promise.all([
-    draft.category_id ? getCategory(supabase, draft.company_id, draft.category_id) : Promise.resolve(null),
-    getCustomFields(supabase, draft.company_id),
+    draft.category_id ? getCategory(db, draft.company_id, draft.category_id) : Promise.resolve(null),
+    getCustomFields(db, draft.company_id),
   ]);
   const currentField = draft.step === "custom_fields" && draft.edit_field ? fields.find((field) => field.id === draft.edit_field) : undefined;
   const meta = wizardStepMeta(draft, fields);
@@ -755,7 +755,7 @@ async function renderAddWizardScreen({
   const finalRows = [...rows, ...optionalRowsForDraftStep(draft, currentField)];
   console.log("telegram wizard", { action: "render", step: draft.step, chatId, draftId: draft.id, mode: draft.mode });
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId: draft.company_id,
     connection,
@@ -768,7 +768,7 @@ async function renderAddWizardScreen({
 }
 
 async function renderMediaRetryScreen(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   text: string,
@@ -777,10 +777,10 @@ async function renderMediaRetryScreen(
   draft?: TelegramDraft,
 ) {
   if (draft) {
-    return renderAddWizardScreen({ supabase, chatId, draft, connection, forceNew, error: text });
+    return renderAddWizardScreen({ db, chatId, draft, connection, forceNew, error: text });
   }
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId,
     connection,
@@ -805,7 +805,7 @@ async function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number, messag
   }
 }
 
-async function getConnection(supabase: ReturnType<typeof getSupabaseAdmin>, chatId: string) {
+async function getConnection(db: ReturnType<typeof getDatabase>, chatId: string) {
   const cacheStartedAt = Date.now();
   const cached = connectionCache.get(chatId);
   const now = Date.now();
@@ -817,7 +817,7 @@ async function getConnection(supabase: ReturnType<typeof getSupabaseAdmin>, chat
   if (cached) connectionCache.delete(chatId);
   console.log("telegram cache", { type: "connection", hit: false, chatId });
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("telegram_connections")
     .select("id, company_id, telegram_chat_id, is_active, last_menu_message_id, last_bot_message_id, active_screen_message_id")
     .eq("telegram_chat_id", chatId)
@@ -840,8 +840,8 @@ async function getConnection(supabase: ReturnType<typeof getSupabaseAdmin>, chat
   return connection;
 }
 
-async function getActiveDraft(supabase: ReturnType<typeof getSupabaseAdmin>, companyId: string, chatId: string) {
-  const { data, error } = await supabase
+async function getActiveDraft(db: ReturnType<typeof getDatabase>, companyId: string, chatId: string) {
+  const { data, error } = await db
     .from("telegram_product_drafts")
     .select("*")
     .eq("company_id", companyId)
@@ -853,8 +853,8 @@ async function getActiveDraft(supabase: ReturnType<typeof getSupabaseAdmin>, com
   return ((data?.[0] ?? null) as TelegramDraft | null) ?? null;
 }
 
-async function clearDrafts(supabase: ReturnType<typeof getSupabaseAdmin>, companyId: string, chatId: string) {
-  const { error } = await supabase
+async function clearDrafts(db: ReturnType<typeof getDatabase>, companyId: string, chatId: string) {
+  const { error } = await db
     .from("telegram_product_drafts")
     .delete()
     .eq("company_id", companyId)
@@ -864,15 +864,15 @@ async function clearDrafts(supabase: ReturnType<typeof getSupabaseAdmin>, compan
 }
 
 async function createDraft(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   companyId: string,
   chatId: string,
   mode: string,
   step: string,
   extra: Record<string, unknown> = {},
 ) {
-  await clearDrafts(supabase, companyId, chatId);
-  const { data, error } = await supabase
+  await clearDrafts(db, companyId, chatId);
+  const { data, error } = await db
     .from("telegram_product_drafts")
     .insert({ company_id: companyId, telegram_chat_id: chatId, mode, step, step_history: [], status: "draft", ...extra })
     .select("*")
@@ -902,8 +902,8 @@ function draftValuesWithHistory(draft: TelegramDraft, values: Record<string, unk
   return { ...values, step_history: [...history, currentKey] };
 }
 
-async function updateDraft(supabase: ReturnType<typeof getSupabaseAdmin>, draft: TelegramDraft, values: Record<string, unknown>) {
-  const { data, error } = await supabase
+async function updateDraft(db: ReturnType<typeof getDatabase>, draft: TelegramDraft, values: Record<string, unknown>) {
+  const { data, error } = await db
     .from("telegram_product_drafts")
     .update(draftValuesWithHistory(draft, values))
     .eq("id", draft.id)
@@ -914,8 +914,8 @@ async function updateDraft(supabase: ReturnType<typeof getSupabaseAdmin>, draft:
   return data as TelegramDraft;
 }
 
-async function connectByCode(supabase: ReturnType<typeof getSupabaseAdmin>, chatId: string, user: TelegramUser | undefined, code: string) {
-  const { data: codeData, error: codeError } = await supabase
+async function connectByCode(db: ReturnType<typeof getDatabase>, chatId: string, user: TelegramUser | undefined, code: string) {
+  const { data: codeData, error: codeError } = await db
     .from("telegram_connection_codes")
     .select("id, company_id")
     .eq("code", code)
@@ -925,7 +925,7 @@ async function connectByCode(supabase: ReturnType<typeof getSupabaseAdmin>, chat
   if (codeError) throw codeError;
   if (!codeData) return false;
 
-  const { error } = await supabase.from("telegram_connections").upsert(
+  const { error } = await db.from("telegram_connections").upsert(
     {
       company_id: codeData.company_id,
       telegram_chat_id: chatId,
@@ -937,7 +937,7 @@ async function connectByCode(supabase: ReturnType<typeof getSupabaseAdmin>, chat
   );
   if (error) throw error;
 
-  const { error: codeUpdateError } = await supabase
+  const { error: codeUpdateError } = await db
     .from("telegram_connection_codes")
     .update({ used_at: new Date().toISOString() })
     .eq("id", codeData.id);
@@ -946,7 +946,7 @@ async function connectByCode(supabase: ReturnType<typeof getSupabaseAdmin>, chat
   return true;
 }
 
-async function getCategories(supabase: ReturnType<typeof getSupabaseAdmin>, companyId: string) {
+async function getCategories(db: ReturnType<typeof getDatabase>, companyId: string) {
   const cached = getCachedCompanyItems(categoryCache, companyId);
   if (cached) {
     console.log("telegram cache", { type: "categories", hit: true, companyId });
@@ -954,7 +954,7 @@ async function getCategories(supabase: ReturnType<typeof getSupabaseAdmin>, comp
   }
   console.log("telegram cache", { type: "categories", hit: false, companyId });
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("categories")
     .select("*")
     .eq("company_id", companyId)
@@ -966,12 +966,12 @@ async function getCategories(supabase: ReturnType<typeof getSupabaseAdmin>, comp
   return categories;
 }
 
-async function getCategory(supabase: ReturnType<typeof getSupabaseAdmin>, companyId: string, categoryId: string) {
+async function getCategory(db: ReturnType<typeof getDatabase>, companyId: string, categoryId: string) {
   const cached = getCachedCompanyItems(categoryCache, companyId);
   const cachedCategory = cached?.find((category) => category.id === categoryId);
   if (cachedCategory) return cachedCategory;
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("categories")
     .select("*")
     .eq("company_id", companyId)
@@ -982,13 +982,13 @@ async function getCategory(supabase: ReturnType<typeof getSupabaseAdmin>, compan
 }
 
 async function sendCategoryKeyboard(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   companyId: string,
   chatId: string,
   text = "Выберите категорию",
   options: { connection?: TelegramConnection | null; messageId?: number | null; screen?: string; forceNew?: boolean; draft?: TelegramDraft | null } = {},
 ) {
-  const categories = await getCategories(supabase, companyId);
+  const categories = await getCategories(db, companyId);
   if (categories.length === 0) {
     await sendMessage(chatId, "Сначала создайте категорию в CRM.");
     return false;
@@ -996,7 +996,7 @@ async function sendCategoryKeyboard(
   const rows = categories.map((category) => [{ text: `${category.code} · ${category.name}`, callback_data: `cat:${category.id}` }]);
   if (options.draft?.mode === "add") {
     await renderAddWizardScreen({
-      supabase,
+      db,
       chatId,
       draft: options.draft,
       connection: options.connection,
@@ -1008,7 +1008,7 @@ async function sendCategoryKeyboard(
     return true;
   }
   await renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId,
     connection: options.connection,
@@ -1022,7 +1022,7 @@ async function sendCategoryKeyboard(
 }
 
 async function uploadTelegramMedia(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   companyId: string,
   targetId: string,
   fileId: string,
@@ -1034,54 +1034,44 @@ async function uploadTelegramMedia(
   const finalFileName = fileName ?? `draft-${shortId()}${extension}`;
   const storagePath = `${companyId}/telegram/${targetId}/${finalFileName}`;
   console.log("telegram file", { stage: "storage_upload", path: storagePath });
-  const uploadResult = await withTimeout(
-    supabase.storage.from(MEDIA_BUCKET).upload(storagePath, downloaded.buffer, {
-      contentType: downloaded.contentType,
-      upsert: false,
-    }),
-    30000,
-    "Supabase storage upload timed out.",
-  ) as { error?: unknown };
-  const { error: uploadError } = uploadResult;
-  if (uploadError) throw uploadError;
-  const { data } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(storagePath);
+  await withTimeout(saveMedia(storagePath, downloaded.buffer), 30000, "Local storage upload timed out.");
   return {
     media_type: mediaType,
     file_name: finalFileName,
     file_path: storagePath,
-    public_url: data.publicUrl,
+    public_url: mediaUrl(storagePath),
     file_size_bytes: downloaded.fileSize,
   } satisfies DraftMedia;
 }
 
 async function uploadDraftMediaFromMessage(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   draft: TelegramDraft,
   message: TelegramMessage,
   nextStep: string,
 ) {
   const media = getMessageMedia(message);
   if (!media) return null;
-  const item = await uploadTelegramMedia(supabase, draft.company_id, draft.id, media.fileId, media.mediaType);
-  return updateDraft(supabase, draft, { media: [...(draft.media ?? []), item], step: nextStep });
+  const item = await uploadTelegramMedia(db, draft.company_id, draft.id, media.fileId, media.mediaType);
+  return updateDraft(db, draft, { media: [...(draft.media ?? []), item], step: nextStep });
 }
 
-async function buildUniqueSku(supabase: ReturnType<typeof getSupabaseAdmin>, company: Company, category: Category) {
+async function buildUniqueSku(db: ReturnType<typeof getDatabase>, company: Company, category: Category) {
   const randomDigits = company.sku_random_digits ?? 4;
   for (let attempt = 0; attempt < 20; attempt += 1) {
     const sku = `${company.sku_prefix}-${category.code}-${generateSkuDigits(randomDigits)}`.toUpperCase();
-    const { data, error } = await supabase.from("products").select("id").eq("company_id", company.id).eq("sku", sku);
+    const { data, error } = await db.from("products").select("id").eq("company_id", company.id).eq("sku", sku);
     if (error) throw error;
     if (!data || data.length === 0) return sku;
   }
   return null;
 }
 
-async function getCompanyAndCategory(supabase: ReturnType<typeof getSupabaseAdmin>, draft: TelegramDraft) {
+async function getCompanyAndCategory(db: ReturnType<typeof getDatabase>, draft: TelegramDraft) {
   if (!draft.category_id) throw new Error("Категория не выбрана.");
   const [{ data: companyData, error: companyError }, { data: categoryData, error: categoryError }] = await Promise.all([
-    supabase.from("companies").select("*").eq("id", draft.company_id).maybeSingle(),
-    supabase.from("categories").select("*").eq("company_id", draft.company_id).eq("id", draft.category_id).maybeSingle(),
+    db.from("companies").select("*").eq("id", draft.company_id).maybeSingle(),
+    db.from("categories").select("*").eq("company_id", draft.company_id).eq("id", draft.category_id).maybeSingle(),
   ]);
   if (companyError) throw companyError;
   if (categoryError) throw categoryError;
@@ -1091,7 +1081,7 @@ async function getCompanyAndCategory(supabase: ReturnType<typeof getSupabaseAdmi
   return { company, category };
 }
 
-async function getCustomFields(supabase: ReturnType<typeof getSupabaseAdmin>, companyId: string) {
+async function getCustomFields(db: ReturnType<typeof getDatabase>, companyId: string) {
   const cached = getCachedCompanyItems(customFieldCache, companyId);
   if (cached) {
     console.log("telegram cache", { type: "custom_fields", hit: true, companyId });
@@ -1099,7 +1089,7 @@ async function getCustomFields(supabase: ReturnType<typeof getSupabaseAdmin>, co
   }
   console.log("telegram cache", { type: "custom_fields", hit: false, companyId });
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("custom_fields")
     .select("*")
     .eq("company_id", companyId)
@@ -1141,17 +1131,17 @@ function parseCustomValue(field: CustomField, value: string) {
 }
 
 async function renderCustomFieldScreen(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   draft: TelegramDraft,
   field: CustomField,
   options: { connection?: TelegramConnection | null; messageId?: number | null; forceNew?: boolean } = {},
 ) {
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
+  const connection = options.connection ?? (await getConnection(db, chatId));
   const type = fieldType(field);
   if (type === "boolean") {
     await renderAddWizardScreen({
-      supabase,
+      db,
       chatId,
       draft,
       connection,
@@ -1168,7 +1158,7 @@ async function renderCustomFieldScreen(
   }
   if (type === "select") {
     await renderAddWizardScreen({
-      supabase,
+      db,
       chatId,
       draft,
       connection,
@@ -1179,7 +1169,7 @@ async function renderCustomFieldScreen(
     return;
   }
   await renderAddWizardScreen({
-    supabase,
+    db,
     chatId,
     draft,
     connection,
@@ -1190,35 +1180,35 @@ async function renderCustomFieldScreen(
 }
 
 async function askNextCustomField(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   draft: TelegramDraft,
   options: { connection?: TelegramConnection | null; messageId?: number | null; forceNew?: boolean } = {},
 ) {
-  const fields = await getCustomFields(supabase, draft.company_id);
+  const fields = await getCustomFields(db, draft.company_id);
   const nextField = fields.find((field) => draft.custom_values?.[field.id] === undefined);
   if (!nextField) {
-    await showAddPreview(supabase, chatId, await updateDraft(supabase, draft, { step: "preview", edit_field: null }), options);
+    await showAddPreview(db, chatId, await updateDraft(db, draft, { step: "preview", edit_field: null }), options);
     return;
   }
 
-  const nextDraft = await updateDraft(supabase, draft, { step: "custom_fields", edit_field: nextField.id });
-  await renderCustomFieldScreen(supabase, chatId, nextDraft, nextField, options);
+  const nextDraft = await updateDraft(db, draft, { step: "custom_fields", edit_field: nextField.id });
+  await renderCustomFieldScreen(db, chatId, nextDraft, nextField, options);
 }
 
 async function showAddPreview(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   draft: TelegramDraft,
   options: { connection?: TelegramConnection | null; messageId?: number | null; forceNew?: boolean } = {},
 ) {
-  const { company, category } = await getCompanyAndCategory(supabase, draft);
-  const sku = await buildUniqueSku(supabase, company, category);
+  const { company, category } = await getCompanyAndCategory(db, draft);
+  const sku = await buildUniqueSku(db, company, category);
   if (!sku) {
     await sendMessage(chatId, "Не удалось сгенерировать SKU. Попробуйте ещё раз.");
     return;
   }
-  const fields = await getCustomFields(supabase, draft.company_id);
+  const fields = await getCustomFields(db, draft.company_id);
   const customLines = fields
     .filter((field) => draft.custom_values?.[field.id] !== undefined)
     .map((field) => `▫️ ${field.name}: ${customFieldDisplayValue(field, draft.custom_values[field.id])}`);
@@ -1236,7 +1226,7 @@ async function showAddPreview(
   ].join("\n");
   console.log("telegram wizard", { action: "preview", step: draft.step, chatId, draftId: draft.id, mode: draft.mode });
   await renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId: draft.company_id,
     connection: options.connection,
@@ -1253,8 +1243,8 @@ async function showAddPreview(
   });
 }
 
-async function saveCustomValues(supabase: ReturnType<typeof getSupabaseAdmin>, draft: TelegramDraft, productId: string) {
-  const fields = await getCustomFields(supabase, draft.company_id);
+async function saveCustomValues(db: ReturnType<typeof getDatabase>, draft: TelegramDraft, productId: string) {
+  const fields = await getCustomFields(db, draft.company_id);
   const rows = fields.flatMap((field) => {
     const value = draft.custom_values?.[field.id];
     if (value === undefined || value === null || value === "") return [];
@@ -1270,16 +1260,16 @@ async function saveCustomValues(supabase: ReturnType<typeof getSupabaseAdmin>, d
     }];
   });
   if (rows.length === 0) return;
-  const { error } = await supabase.from("product_custom_values").insert(rows);
+  const { error } = await db.from("product_custom_values").insert(rows);
   if (error) throw error;
 }
 
-async function saveDraftAsProduct(supabase: ReturnType<typeof getSupabaseAdmin>, draft: TelegramDraft, preferredSku?: string) {
+async function saveDraftAsProduct(db: ReturnType<typeof getDatabase>, draft: TelegramDraft, preferredSku?: string) {
   if (!draft.name?.trim()) throw new Error("Название товара не заполнено.");
-  const { company, category } = await getCompanyAndCategory(supabase, draft);
-  const sku = preferredSku ?? (await buildUniqueSku(supabase, company, category));
+  const { company, category } = await getCompanyAndCategory(db, draft);
+  const sku = preferredSku ?? (await buildUniqueSku(db, company, category));
   if (!sku) throw new Error("Не удалось сгенерировать уникальный SKU.");
-  const { data: productData, error: productError } = await supabase
+  const { data: productData, error: productError } = await db
     .from("products")
     .insert({
       company_id: draft.company_id,
@@ -1313,11 +1303,11 @@ async function saveDraftAsProduct(supabase: ReturnType<typeof getSupabaseAdmin>,
     };
   });
   if (mediaRows.length > 0) {
-    const { error } = await supabase.from("product_media").insert(mediaRows);
+    const { error } = await db.from("product_media").insert(mediaRows);
     if (error) throw error;
   }
-  await saveCustomValues(supabase, draft, productId);
-  await updateDraft(supabase, draft, { created_product_id: productId, step: "done" });
+  await saveCustomValues(db, draft, productId);
+  await updateDraft(db, draft, { created_product_id: productId, step: "done" });
   return { sku, productId };
 }
 
@@ -1336,15 +1326,15 @@ function productApiSummary(product: Product) {
   ];
 }
 
-async function getProduct(supabase: ReturnType<typeof getSupabaseAdmin>, companyId: string, productId: string) {
-  const { data, error } = await supabase.from("products").select("*").eq("company_id", companyId).eq("id", productId).maybeSingle();
+async function getProduct(db: ReturnType<typeof getDatabase>, companyId: string, productId: string) {
+  const { data, error } = await db.from("products").select("*").eq("company_id", companyId).eq("id", productId).maybeSingle();
   if (error) throw error;
   return (data as Product | null) ?? null;
 }
 
-async function findProducts(supabase: ReturnType<typeof getSupabaseAdmin>, companyId: string, query: string) {
+async function findProducts(db: ReturnType<typeof getDatabase>, companyId: string, query: string) {
   const normalized = normalize(query);
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("products")
     .select("id, company_id, sku, name, price, stock, status, is_visible_in_api, description, keywords, updated_at")
     .eq("company_id", companyId)
@@ -1359,18 +1349,18 @@ async function findProducts(supabase: ReturnType<typeof getSupabaseAdmin>, compa
 }
 
 async function sendProductList(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   products: Product[],
   options: { connection?: TelegramConnection | null; messageId?: number | null; forceNew?: boolean; source?: ProductListSource; expired?: boolean } = {},
 ) {
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
+  const connection = options.connection ?? (await getConnection(db, chatId));
   const companyId = connection?.company_id ?? products[0]?.company_id;
   const source = options.source ?? "search";
   if (products.length === 0) {
     if (!companyId) return sendMessage(chatId, "Товары не найдены.");
     await renderTelegramScreen({
-      supabase,
+      db,
       chatId,
       companyId,
       connection,
@@ -1394,7 +1384,7 @@ async function sendProductList(
     ]
     : [{ text: "🏠 Главное меню", callback_data: "nav:menu" }]);
   await renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId: products[0].company_id,
     connection,
@@ -1408,23 +1398,23 @@ async function sendProductList(
 }
 
 async function openProductCard(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   productId: string,
   options: { connection?: TelegramConnection | null; messageId?: number | null; forceNew?: boolean; source?: ProductListSource } = {},
 ) {
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
-  const product = await getProduct(supabase, companyId, productId);
+  const connection = options.connection ?? (await getConnection(db, chatId));
+  const product = await getProduct(db, companyId, productId);
   if (!product) {
     await sendMessage(chatId, "Товар не найден.");
     return;
   }
   const [categoryResult, mediaResult, fieldsResult, valuesResult] = await Promise.all([
-    product.category_id ? getCategory(supabase, companyId, product.category_id) : Promise.resolve(null),
-    supabase.from("product_media").select("*").eq("company_id", companyId).eq("product_id", productId),
-    getCustomFields(supabase, companyId),
-    supabase.from("product_custom_values").select("*").eq("company_id", companyId).eq("product_id", productId),
+    product.category_id ? getCategory(db, companyId, product.category_id) : Promise.resolve(null),
+    db.from("product_media").select("*").eq("company_id", companyId).eq("product_id", productId),
+    getCustomFields(db, companyId),
+    db.from("product_custom_values").select("*").eq("company_id", companyId).eq("product_id", productId),
   ]);
   const media = (((mediaResult.data ?? []) as ProductMedia[]) ?? []);
   const fields = fieldsResult;
@@ -1470,7 +1460,7 @@ async function openProductCard(
     ],
   ];
   await renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId,
     connection,
@@ -1484,14 +1474,14 @@ async function openProductCard(
 }
 
 async function sendEditProductMenu(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   productId: string,
   options: { connection?: TelegramConnection | null; messageId?: number | null; forceNew?: boolean } = {},
 ) {
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
-  const product = await getProduct(supabase, companyId, productId);
+  const connection = options.connection ?? (await getConnection(db, chatId));
+  const product = await getProduct(db, companyId, productId);
   if (!product) {
     await sendMessage(chatId, "Товар не найден.");
     return;
@@ -1519,7 +1509,7 @@ async function sendEditProductMenu(
     ],
   ];
   await renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId,
     connection,
@@ -1533,48 +1523,48 @@ async function sendEditProductMenu(
 }
 
 async function startEditProduct(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   productId: string,
   options: { connection?: TelegramConnection | null; messageId?: number | null; forceNew?: boolean } = {},
 ) {
-  await createDraft(supabase, companyId, chatId, "edit", "edit_menu", { product_id: productId });
-  await sendEditProductMenu(supabase, chatId, companyId, productId, options);
+  await createDraft(db, companyId, chatId, "edit", "edit_menu", { product_id: productId });
+  await sendEditProductMenu(db, chatId, companyId, productId, options);
 }
 
 type CallbackRenderOptions = { connection?: TelegramConnection; messageId?: number | null; callbackId?: string; source?: ProductListSource };
 
 async function toggleVisibility(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   productId: string,
   options: CallbackRenderOptions = {},
 ) {
-  const product = await getProduct(supabase, companyId, productId);
+  const product = await getProduct(db, companyId, productId);
   if (!product) return sendMessage(chatId, "Товар не найден.");
   if (product.status === "draft") return sendMessage(chatId, "Товар в черновике. Сначала откройте редактирование.");
   const nextStatus = product.status === "hidden" ? "active" : "hidden";
-  const { error } = await supabase
+  const { error } = await db
     .from("products")
     .update(nextStatus === "hidden" ? { status: nextStatus, is_visible_in_api: false } : { status: nextStatus })
     .eq("company_id", companyId)
     .eq("id", productId);
   if (error) throw error;
   if (options.callbackId) await answerCallbackQuery(options.callbackId, nextStatus === "hidden" ? "Товар скрыт" : "Товар активирован", chatId);
-  await openProductCard(supabase, chatId, companyId, productId, options);
+  await openProductCard(db, chatId, companyId, productId, options);
 }
 
 async function showProductApiScreen(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   productId: string,
   options: CallbackRenderOptions & { error?: boolean; retryAction?: "activate" | "activate_enable" | "enable" | "disable" } = {},
 ) {
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
-  const product = await getProduct(supabase, companyId, productId);
+  const connection = options.connection ?? (await getConnection(db, chatId));
+  const product = await getProduct(db, companyId, productId);
   if (!product) return sendMessage(chatId, "Товар не найден.");
 
   const active = product.status === "active";
@@ -1590,7 +1580,7 @@ async function showProductApiScreen(
 
   if (options.error) {
     return renderTelegramScreen({
-      supabase,
+      db,
       chatId,
       companyId,
       connection,
@@ -1614,7 +1604,7 @@ async function showProductApiScreen(
 
   if (!active) {
     return renderTelegramScreen({
-      supabase,
+      db,
       chatId,
       companyId,
       connection,
@@ -1640,7 +1630,7 @@ async function showProductApiScreen(
   }
 
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId,
     connection,
@@ -1667,7 +1657,7 @@ async function showProductApiScreen(
 }
 
 async function updateProductApiAccess(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   productId: string,
@@ -1686,7 +1676,7 @@ async function updateProductApiAccess(
   console.log("telegram product api", { action, productId, chatId, enabled, active });
 
   try {
-    const { error } = await supabase
+    const { error } = await db
       .from("products")
       .update(payload)
       .eq("company_id", companyId)
@@ -1699,20 +1689,20 @@ async function updateProductApiAccess(
       chatId,
       message: error instanceof Error ? error.message : String(error),
     });
-    return showProductApiScreen(supabase, chatId, companyId, productId, { ...options, error: true, retryAction: action });
+    return showProductApiScreen(db, chatId, companyId, productId, { ...options, error: true, retryAction: action });
   }
 
-  return openProductCard(supabase, chatId, companyId, productId, options);
+  return openProductCard(db, chatId, companyId, productId, options);
 }
 
 async function toggleApi(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   productId: string,
   options: CallbackRenderOptions = {},
 ) {
-  return showProductApiScreen(supabase, chatId, companyId, productId, options);
+  return showProductApiScreen(db, chatId, companyId, productId, options);
 }
 
 function codeToAiAction(code: string | undefined): ProductAiAction | null {
@@ -1756,12 +1746,12 @@ function productAiResultText(action: ProductAiAction, result: ProductAiResult) {
 }
 
 async function buildProductAiInput(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   companyId: string,
   product: Product,
   category: Category | null,
 ): Promise<ProductAiInput> {
-  const categories = await getCategories(supabase, companyId);
+  const categories = await getCategories(db, companyId);
   return {
     name: product.name || "",
     sku: product.sku || "",
@@ -1775,19 +1765,19 @@ async function buildProductAiInput(
 }
 
 async function showProductAiScreen(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   productId: string,
   options: CallbackRenderOptions = {},
 ) {
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
-  const product = await getProduct(supabase, companyId, productId);
+  const connection = options.connection ?? (await getConnection(db, chatId));
+  const product = await getProduct(db, companyId, productId);
   if (!product) return sendMessage(chatId, "Товар не найден.");
-  const category = product.category_id ? await getCategory(supabase, companyId, product.category_id) : null;
+  const category = product.category_id ? await getCategory(db, companyId, product.category_id) : null;
   const sourceCode = sourceToCode(options.source ?? "unknown");
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId,
     connection,
@@ -1819,15 +1809,15 @@ async function showProductAiScreen(
 }
 
 async function showProductAiGenerating(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   productId: string,
   options: CallbackRenderOptions = {},
 ) {
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
+  const connection = options.connection ?? (await getConnection(db, chatId));
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId,
     connection,
@@ -1845,17 +1835,17 @@ async function showProductAiGenerating(
 }
 
 async function showProductAiPreview(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   token: string,
   item: ProductAiCacheItem,
   options: CallbackRenderOptions = {},
 ) {
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
+  const connection = options.connection ?? (await getConnection(db, chatId));
   const text = productAiResultText(item.action, item.result);
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId,
     connection,
@@ -1882,7 +1872,7 @@ async function showProductAiPreview(
 }
 
 async function runProductAiAction(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   productId: string,
@@ -1890,21 +1880,21 @@ async function runProductAiAction(
   options: CallbackRenderOptions = {},
 ) {
   const startedAt = Date.now();
-  await showProductAiGenerating(supabase, chatId, companyId, productId, options);
+  await showProductAiGenerating(db, chatId, companyId, productId, options);
   try {
-    const product = await getProduct(supabase, companyId, productId);
+    const product = await getProduct(db, companyId, productId);
     if (!product) return sendMessage(chatId, "Товар не найден.");
-    const category = product.category_id ? await getCategory(supabase, companyId, product.category_id) : null;
-    const input = await buildProductAiInput(supabase, companyId, product, category);
+    const category = product.category_id ? await getCategory(db, companyId, product.category_id) : null;
+    const input = await buildProductAiInput(db, companyId, product, category);
     const result = await generateProductAi(action, input);
     const token = setProductAiCache({ chatId, companyId, productId, action, result, source: options.source ?? "unknown" });
     console.log("telegram ai", { action, productId, chatId, ms: Date.now() - startedAt });
-    return showProductAiPreview(supabase, chatId, companyId, token, productAiCache.get(token) as ProductAiCacheItem, options);
+    return showProductAiPreview(db, chatId, companyId, token, productAiCache.get(token) as ProductAiCacheItem, options);
   } catch (error) {
     const message = error instanceof AiUnavailableError ? error.message : "Не удалось выполнить AI-действие. Попробуйте ещё раз.";
     console.warn("telegram ai failed", { action, productId, chatId, message: error instanceof Error ? error.message : String(error) });
     return renderTelegramScreen({
-      supabase,
+      db,
       chatId,
       companyId,
       connection: options.connection,
@@ -1923,7 +1913,7 @@ async function runProductAiAction(
 }
 
 async function applyProductAiResult(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   token: string,
   options: CallbackRenderOptions = {},
@@ -1931,7 +1921,7 @@ async function applyProductAiResult(
   const item = getProductAiCache(token, chatId);
   if (!item) {
     console.warn("telegram ai failed", { action: "apply_expired", productId: undefined, chatId, message: "AI preview expired" });
-    return showMainMenu(supabase, chatId, options.connection as TelegramConnection, { messageId: options.messageId });
+    return showMainMenu(db, chatId, options.connection as TelegramConnection, { messageId: options.messageId });
   }
 
   const payload: Record<string, unknown> = {};
@@ -1939,16 +1929,16 @@ async function applyProductAiResult(
   if (item.action === "improve_name") payload.name = item.result.text || undefined;
   if (item.action === "generate_keywords") payload.keywords = item.result.keywords;
   if (item.action === "suggest_category" && item.result.categoryId) {
-    const category = await getCategory(supabase, item.companyId, item.result.categoryId);
+    const category = await getCategory(db, item.companyId, item.result.categoryId);
     if (category) payload.category_id = category.id;
   }
 
   if (Object.keys(payload).length > 0) {
-    const { error } = await supabase.from("products").update(payload).eq("company_id", item.companyId).eq("id", item.productId);
+    const { error } = await db.from("products").update(payload).eq("company_id", item.companyId).eq("id", item.productId);
     if (error) {
       console.warn("telegram ai failed", { action: `apply_${item.action}`, productId: item.productId, chatId, message: error.message });
       return renderTelegramScreen({
-        supabase,
+        db,
         chatId,
         companyId: item.companyId,
         connection: options.connection,
@@ -1968,7 +1958,7 @@ async function applyProductAiResult(
   }
   productAiCache.delete(token);
   console.log("telegram ai", { action: `apply_${item.action}`, productId: item.productId, chatId, ms: 0 });
-  return openProductCard(supabase, chatId, item.companyId, item.productId, { connection: options.connection, messageId: options.messageId, source: item.source });
+  return openProductCard(db, chatId, item.companyId, item.productId, { connection: options.connection, messageId: options.messageId, source: item.source });
 }
 
 function voiceValueObject(value: unknown) {
@@ -2079,12 +2069,12 @@ function voiceAttributesLines(attributes: Record<string, string>) {
 }
 
 async function applyVoiceCustomValues(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   companyId: string,
   draft: TelegramDraft,
   parsed: ProductVoiceParseResult,
 ) {
-  const fields = await getCustomFields(supabase, companyId);
+  const fields = await getCustomFields(db, companyId);
   const nextValues: Record<string, unknown> = { ...(draft.custom_values ?? {}) };
   const attributes = { ...getVoiceAttributes(draft), ...parsed.attributes };
   if (parsed.weight) {
@@ -2109,14 +2099,14 @@ async function applyVoiceCustomValues(
 }
 
 async function showVoicePrompt(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   draft: TelegramDraft,
   options: { messageId?: number | null; forceNew?: boolean } = {},
 ) {
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId: connection.company_id,
     connection,
@@ -2149,25 +2139,25 @@ async function showVoicePrompt(
 }
 
 async function startVoiceWizard(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   options: { messageId?: number | null; forceNew?: boolean } = {},
 ) {
-  const draft = await createDraft(supabase, connection.company_id, chatId, "add_voice", "wait_voice");
+  const draft = await createDraft(db, connection.company_id, chatId, "add_voice", "wait_voice");
   console.log("telegram wizard", { action: "voice_start", step: draft.step, chatId, draftId: draft.id, mode: draft.mode });
-  return showVoicePrompt(supabase, chatId, connection, draft, options);
+  return showVoicePrompt(db, chatId, connection, draft, options);
 }
 
 async function renderVoiceStatus(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   text: string,
   options: { messageId?: number | null; forceNew?: boolean } = {},
 ) {
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId: connection.company_id,
     connection,
@@ -2187,18 +2177,18 @@ async function renderVoiceStatus(
 }
 
 async function showVoicePreview(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   draft: TelegramDraft,
   options: { connection?: TelegramConnection | null; messageId?: number | null; forceNew?: boolean } = {},
 ) {
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
-  const category = draft.category_id ? await getCategory(supabase, draft.company_id, draft.category_id) : null;
+  const connection = options.connection ?? (await getConnection(db, chatId));
+  const category = draft.category_id ? await getCategory(db, draft.company_id, draft.category_id) : null;
   const missing = getVoiceMissingRequired(draft);
   const attributes = getVoiceAttributes(draft);
   const transcript = getVoiceTranscript(draft);
   const weight = getVoiceWeight(draft);
-  const sku = missing.length === 0 ? await buildUniqueSku(supabase, (await getCompanyAndCategory(supabase, draft)).company, category as Category) : null;
+  const sku = missing.length === 0 ? await buildUniqueSku(db, (await getCompanyAndCategory(db, draft)).company, category as Category) : null;
   const rows: InlineButton[][] = [
     ...(missing.length === 0 && sku ? [[{ text: "✅ Сохранить", callback_data: `d:save:${sku}` }]] : []),
     [
@@ -2212,7 +2202,7 @@ async function showVoicePreview(
     ],
   ];
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId: draft.company_id,
     connection,
@@ -2240,7 +2230,7 @@ async function showVoicePreview(
 }
 
 async function handleVoiceMessage(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   draft: TelegramDraft | null,
@@ -2250,7 +2240,7 @@ async function handleVoiceMessage(
   if (!voice) return sendMessage(chatId, "Отправьте голосовое или аудио.");
   let workingDraft = draft;
   if (!workingDraft || (workingDraft.mode !== "add_voice" && workingDraft.step !== "wait_voice" && workingDraft.step !== "voice_preview")) {
-    workingDraft = await createDraft(supabase, connection.company_id, chatId, "add_voice", "wait_voice");
+    workingDraft = await createDraft(db, connection.company_id, chatId, "add_voice", "wait_voice");
   }
 
   const totalStartedAt = Date.now();
@@ -2269,21 +2259,21 @@ async function handleVoiceMessage(
     const transcript = await transcribeAudio({ buffer: downloaded.buffer, fileName, contentType: downloaded.contentType ?? voice.contentType });
     console.log("telegram ai voice", { stage: "transcribe", chatId, ms: Date.now() - transcribeStartedAt, bytes: downloaded.fileSize });
 
-    await renderVoiceStatus(supabase, chatId, connection, "🤖 Распознал речь. Разбираю товар...", { forceNew: true });
+    await renderVoiceStatus(db, chatId, connection, "🤖 Распознал речь. Разбираю товар...", { forceNew: true });
 
-    const categories = await getCategories(supabase, connection.company_id);
-    const currentCategory = workingDraft.category_id ? await getCategory(supabase, connection.company_id, workingDraft.category_id) : null;
+    const categories = await getCategories(db, connection.company_id);
+    const currentCategory = workingDraft.category_id ? await getCategory(db, connection.company_id, workingDraft.category_id) : null;
     stage = "parse";
     const parseStartedAt = Date.now();
     const parsed = await parseProductVoiceTranscript(transcript, categories, buildVoiceDraftContext(workingDraft, currentCategory));
     const matchedCategory = matchVoiceCategory(categories, parsed);
     console.log("telegram ai parse", { chatId, ms: Date.now() - parseStartedAt, missingRequiredFields: parsed.missingRequiredFields });
 
-    const customValues = await applyVoiceCustomValues(supabase, connection.company_id, workingDraft, parsed);
+    const customValues = await applyVoiceCustomValues(db, connection.company_id, workingDraft, parsed);
     customValues[VOICE_TRANSCRIPT_KEY] = transcript;
     if (parsed.categoryName && !matchedCategory) customValues[VOICE_CATEGORY_SUGGESTION_KEY] = parsed.categoryName;
 
-    const nextDraft = await updateDraft(supabase, workingDraft, {
+    const nextDraft = await updateDraft(db, workingDraft, {
       step: "voice_preview",
       mode: "add_voice",
       name: parsed.title ?? workingDraft.name,
@@ -2296,9 +2286,9 @@ async function handleVoiceMessage(
       step_history: mergeStepHistory(workingDraft.step_history ?? [], voiceCompletedSteps(parsed, matchedCategory)),
     });
     const missing = getVoiceMissingRequired(nextDraft);
-    await updateDraft(supabase, nextDraft, { custom_values: { ...(nextDraft.custom_values ?? {}), [VOICE_MISSING_KEY]: missing } });
+    await updateDraft(db, nextDraft, { custom_values: { ...(nextDraft.custom_values ?? {}), [VOICE_MISSING_KEY]: missing } });
     console.log("telegram ai voice", { stage: "total", chatId, ms: Date.now() - totalStartedAt, bytes: downloaded.fileSize });
-    return showVoicePreview(supabase, chatId, { ...nextDraft, custom_values: { ...(nextDraft.custom_values ?? {}), [VOICE_MISSING_KEY]: missing } }, { connection, forceNew: true });
+    return showVoicePreview(db, chatId, { ...nextDraft, custom_values: { ...(nextDraft.custom_values ?? {}), [VOICE_MISSING_KEY]: missing } }, { connection, forceNew: true });
   } catch (error) {
     const message = error instanceof AiUnavailableError
       ? error.message
@@ -2308,19 +2298,19 @@ async function handleVoiceMessage(
           ? "Я распознал текст, но не смог разобрать товар. Можно заполнить вручную."
           : "Не удалось распознать голос. Попробуйте ещё раз или заполните вручную.";
     console.warn("telegram ai voice failed", { stage, chatId, message: getErrorMessage(error) });
-    return renderVoiceStatus(supabase, chatId, connection, message, { forceNew: true });
+    return renderVoiceStatus(db, chatId, connection, message, { forceNew: true });
   }
 }
 
 async function showVoiceEditMenu(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   draft: TelegramDraft | null,
   options: { connection?: TelegramConnection | null; messageId?: number | null } = {},
 ) {
   if (!draft) return sendMessage(chatId, "Черновик не найден.");
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId: draft.company_id,
     connection: options.connection,
@@ -2348,7 +2338,7 @@ async function showVoiceEditMenu(
 }
 
 async function handleVoiceFieldChoice(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   draft: TelegramDraft | null,
@@ -2357,16 +2347,16 @@ async function handleVoiceFieldChoice(
 ) {
   if (!draft) return sendMessage(chatId, "Черновик не найден.");
   if (field === "category") {
-    const nextDraft = await updateDraft(supabase, draft, { step: "choose_category", edit_field: "category" });
-    return sendCategoryKeyboard(supabase, connection.company_id, chatId, "Выберите категорию товара.", { connection, messageId, draft: nextDraft });
+    const nextDraft = await updateDraft(db, draft, { step: "choose_category", edit_field: "category" });
+    return sendCategoryKeyboard(db, connection.company_id, chatId, "Выберите категорию товара.", { connection, messageId, draft: nextDraft });
   }
   if (field === "weight") {
-    const nextDraft = await updateDraft(supabase, draft, { step: "wait_voice_weight", edit_field: "voice_weight" });
-    return renderTelegramScreen({ supabase, chatId, companyId: connection.company_id, connection, screen: "voice_weight", text: "Введите вес товара.", rows: [], preferMessageId: messageId });
+    const nextDraft = await updateDraft(db, draft, { step: "wait_voice_weight", edit_field: "voice_weight" });
+    return renderTelegramScreen({ db, chatId, companyId: connection.company_id, connection, screen: "voice_weight", text: "Введите вес товара.", rows: [], preferMessageId: messageId });
   }
   if (field === "attributes") {
-    const nextDraft = await updateDraft(supabase, draft, { step: "wait_voice_attributes", edit_field: "voice_attributes" });
-    return renderTelegramScreen({ supabase, chatId, companyId: connection.company_id, connection, screen: "voice_attributes", text: "Введите характеристики в формате:\nцвет: черный\nразмер: 42", rows: [], preferMessageId: messageId });
+    const nextDraft = await updateDraft(db, draft, { step: "wait_voice_attributes", edit_field: "voice_attributes" });
+    return renderTelegramScreen({ db, chatId, companyId: connection.company_id, connection, screen: "voice_attributes", text: "Введите характеристики в формате:\nцвет: черный\nразмер: 42", rows: [], preferMessageId: messageId });
   }
   const stepByField: Record<string, string> = {
     name: "wait_name",
@@ -2376,12 +2366,12 @@ async function handleVoiceFieldChoice(
   };
   const step = stepByField[field];
   if (!step) return sendMessage(chatId, "Поле не найдено.");
-  const nextDraft = await updateDraft(supabase, draft, { step, edit_field: field });
-  return renderAddWizardScreen({ supabase, chatId, draft: nextDraft, connection, messageId });
+  const nextDraft = await updateDraft(db, draft, { step, edit_field: field });
+  return renderAddWizardScreen({ db, chatId, draft: nextDraft, connection, messageId });
 }
 
 async function fillVoiceMissingManually(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   draft: TelegramDraft | null,
@@ -2390,23 +2380,23 @@ async function fillVoiceMissingManually(
   if (!draft) return sendMessage(chatId, "Черновик не найден.");
   const missing = getVoiceMissingRequired(draft);
   const first = missing[0];
-  if (!first) return showVoicePreview(supabase, chatId, draft, { connection, messageId });
+  if (!first) return showVoicePreview(db, chatId, draft, { connection, messageId });
   const fieldByLabel: Record<string, string> = {
     название: "name",
     категория: "category",
     цена: "price",
     остаток: "stock",
   };
-  return handleVoiceFieldChoice(supabase, chatId, connection, draft, fieldByLabel[first] ?? "name", messageId);
+  return handleVoiceFieldChoice(db, chatId, connection, draft, fieldByLabel[first] ?? "name", messageId);
 }
 
 async function showStats(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   options: { connection?: TelegramConnection | null; messageId?: number | null; forceNew?: boolean } = {},
 ) {
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
+  const connection = options.connection ?? (await getConnection(db, chatId));
   const startedAt = Date.now();
   const [
     totalResult,
@@ -2418,14 +2408,14 @@ async function showStats(
     categoriesResult,
     telegramDraftsResult,
   ] = await Promise.all([
-    supabase.from("products").select("id", { count: "exact", head: true }).eq("company_id", companyId),
-    supabase.from("products").select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("status", "active"),
-    supabase.from("products").select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("status", "draft"),
-    supabase.from("products").select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("status", "hidden"),
-    supabase.from("products").select("id", { count: "exact", head: true }).eq("company_id", companyId).lte("stock", 0),
-    supabase.from("products").select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("is_visible_in_api", true),
-    supabase.from("categories").select("id", { count: "exact", head: true }).eq("company_id", companyId),
-    supabase
+    db.from("products").select("id", { count: "exact", head: true }).eq("company_id", companyId),
+    db.from("products").select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("status", "active"),
+    db.from("products").select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("status", "draft"),
+    db.from("products").select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("status", "hidden"),
+    db.from("products").select("id", { count: "exact", head: true }).eq("company_id", companyId).lte("stock", 0),
+    db.from("products").select("id", { count: "exact", head: true }).eq("company_id", companyId).eq("is_visible_in_api", true),
+    db.from("categories").select("id", { count: "exact", head: true }).eq("company_id", companyId),
+    db
       .from("telegram_product_drafts")
       .select("created_product_id", { count: "exact", head: true })
       .eq("company_id", companyId)
@@ -2451,7 +2441,7 @@ async function showStats(
     `Через Telegram: ${telegramDraftsResult.count ?? 0}`,
   ].join("\n");
   await renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId,
     connection,
@@ -2465,15 +2455,15 @@ async function showStats(
 }
 
 async function showHelp(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   options: { connection?: TelegramConnection | null; messageId?: number | null; forceNew?: boolean } = {},
 ) {
-  const companyId = options.connection?.company_id ?? (await getConnection(supabase, chatId))?.company_id;
+  const companyId = options.connection?.company_id ?? (await getConnection(db, chatId))?.company_id;
   const text = "Отправьте фото, чтобы быстро добавить товар.\nИли используйте меню:\n➕ Добавить товар\n🔎 Найти товар\n📦 Последние товары\n✏️ Изменить товар\n\nКоманды:\n/menu\n/cancel\n/status";
   if (!companyId) return sendMessage(chatId, text);
   await renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId,
     connection: options.connection,
@@ -2504,16 +2494,16 @@ function draftHasImportantData(draft: TelegramDraft | null) {
 }
 
 async function showCancelConfirm(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   draft: TelegramDraft,
   options: { messageId?: number | null; forceNew?: boolean } = {},
 ) {
-  const category = draft.category_id ? await getCategory(supabase, draft.company_id, draft.category_id) : null;
-  const fields = await getCustomFields(supabase, draft.company_id);
+  const category = draft.category_id ? await getCategory(db, draft.company_id, draft.category_id) : null;
+  const fields = await getCustomFields(db, draft.company_id);
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId: connection.company_id,
     connection,
@@ -2539,15 +2529,15 @@ async function showCancelConfirm(
 }
 
 async function showBusyMessage(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   draft?: TelegramDraft | null,
   options: { messageId?: number | null; forceNew?: boolean } = {},
 ) {
   const fullDraft = draft ?? null;
-  const category = fullDraft?.category_id ? await getCategory(supabase, fullDraft.company_id, fullDraft.category_id) : null;
-  const fields = fullDraft ? await getCustomFields(supabase, fullDraft.company_id) : [];
+  const category = fullDraft?.category_id ? await getCategory(db, fullDraft.company_id, fullDraft.category_id) : null;
+  const fields = fullDraft ? await getCustomFields(db, fullDraft.company_id) : [];
   const rows = [
     [
       { text: "▶️ Продолжить", callback_data: "draft:resume" },
@@ -2557,7 +2547,7 @@ async function showBusyMessage(
     [{ text: "🏠 Главное меню", callback_data: "nav:menu" }],
   ];
   await renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId: connection.company_id,
     connection,
@@ -2575,13 +2565,13 @@ async function showBusyMessage(
 }
 
 async function showAddProductChoice(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   options: { messageId?: number | null; forceNew?: boolean } = {},
 ) {
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId: connection.company_id,
     connection,
@@ -2599,30 +2589,30 @@ async function showAddProductChoice(
 }
 
 async function startAddWizard(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   message?: TelegramMessage,
   options: { messageId?: number | null; forceNew?: boolean } = {},
 ) {
   const media = message ? getMessageMedia(message) : null;
-  const draft = await createDraft(supabase, connection.company_id, chatId, "add", media ? "choose_category" : "wait_media");
+  const draft = await createDraft(db, connection.company_id, chatId, "add", media ? "choose_category" : "wait_media");
   console.log("telegram wizard", { action: "start", step: draft.step, chatId, draftId: draft.id, mode: draft.mode });
   if (media) {
     try {
-      const nextDraft = await uploadDraftMediaFromMessage(supabase, draft, message as TelegramMessage, "choose_category");
+      const nextDraft = await uploadDraftMediaFromMessage(db, draft, message as TelegramMessage, "choose_category");
       if (!nextDraft) throw new Error("Медиа не найдено.");
-      await sendCategoryKeyboard(supabase, connection.company_id, chatId, "Фото получил. Выберите категорию товара.", { connection, screen: "choose_category", forceNew: options.forceNew, draft: nextDraft });
+      await sendCategoryKeyboard(db, connection.company_id, chatId, "Фото получил. Выберите категорию товара.", { connection, screen: "choose_category", forceNew: options.forceNew, draft: nextDraft });
     } catch (error) {
       logTelegramError("media_upload", error, { companyId: connection.company_id, chatId });
-      const retryDraft = await updateDraft(supabase, draft, { step: "wait_media" });
-      await renderMediaRetryScreen(supabase, chatId, connection.company_id, mediaUploadErrorMessage(error), connection, options.forceNew, retryDraft);
+      const retryDraft = await updateDraft(db, draft, { step: "wait_media" });
+      await renderMediaRetryScreen(db, chatId, connection.company_id, mediaUploadErrorMessage(error), connection, options.forceNew, retryDraft);
       return;
     }
     return;
   }
   await renderAddWizardScreen({
-    supabase,
+    db,
     chatId,
     draft,
     connection,
@@ -2633,18 +2623,18 @@ async function startAddWizard(
 }
 
 async function showEditFieldPrompt(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   productId: string,
   field: string,
   options: { connection?: TelegramConnection | null; messageId?: number | null; forceNew?: boolean } = {},
 ) {
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
-  if (field === "category") return sendCategoryKeyboard(supabase, companyId, chatId, "Выберите категорию", { connection, messageId: options.messageId, screen: "edit_category", forceNew: options.forceNew });
+  const connection = options.connection ?? (await getConnection(db, chatId));
+  if (field === "category") return sendCategoryKeyboard(db, companyId, chatId, "Выберите категорию", { connection, messageId: options.messageId, screen: "edit_category", forceNew: options.forceNew });
   if (field === "status") {
     return renderTelegramScreen({
-      supabase,
+      db,
       chatId,
       companyId,
       connection,
@@ -2663,7 +2653,7 @@ async function showEditFieldPrompt(
   }
   if (field === "media") {
     return renderTelegramScreen({
-      supabase,
+      db,
       chatId,
       companyId,
       connection,
@@ -2681,10 +2671,10 @@ async function showEditFieldPrompt(
     });
   }
   if (field === "custom") {
-    const fields = await getCustomFields(supabase, companyId);
+    const fields = await getCustomFields(db, companyId);
     if (fields.length === 0) return sendMessage(chatId, "Пользовательских полей нет.");
     return renderTelegramScreen({
-      supabase,
+      db,
       chatId,
       companyId,
       connection,
@@ -2702,7 +2692,7 @@ async function showEditFieldPrompt(
     description: "Введите описание",
   };
   await renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId,
     connection,
@@ -2715,52 +2705,52 @@ async function showEditFieldPrompt(
 }
 
 async function askFieldValue(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   productId: string,
   field: string,
   options: { connection?: TelegramConnection | null; messageId?: number | null } = {},
 ) {
-  await createDraft(supabase, companyId, chatId, "edit", `edit_${field}`, { product_id: productId, edit_field: field, step_history: [`edit_menu:${productId}`] });
-  return showEditFieldPrompt(supabase, chatId, companyId, productId, field, options);
+  await createDraft(db, companyId, chatId, "edit", `edit_${field}`, { product_id: productId, edit_field: field, step_history: [`edit_menu:${productId}`] });
+  return showEditFieldPrompt(db, chatId, companyId, productId, field, options);
 }
 
-async function handleEditText(supabase: ReturnType<typeof getSupabaseAdmin>, chatId: string, draft: TelegramDraft, text: string) {
-  const connection = await getConnection(supabase, chatId);
+async function handleEditText(db: ReturnType<typeof getDatabase>, chatId: string, draft: TelegramDraft, text: string) {
+  const connection = await getConnection(db, chatId);
   if (!draft.product_id || !draft.edit_field) return sendMessage(chatId, "Товар не найден.");
   const update: Record<string, unknown> = {};
   if (draft.edit_field === "name") update.name = text;
   if (draft.edit_field === "description") update.description = text;
   if (draft.edit_field === "price") {
     const price = parsePrice(text);
-    if (price === null) return renderTelegramScreen({ supabase, chatId, companyId: draft.company_id, connection, screen: "edit_price", text: "Введите цену числом.", rows: [], forceNew: true });
+    if (price === null) return renderTelegramScreen({ db, chatId, companyId: draft.company_id, connection, screen: "edit_price", text: "Введите цену числом.", rows: [], forceNew: true });
     update.price = price;
   }
   if (draft.edit_field === "stock") {
     const stock = parseStock(text);
-    if (stock === null) return renderTelegramScreen({ supabase, chatId, companyId: draft.company_id, connection, screen: "edit_stock", text: "Введите остаток целым числом.", rows: [], forceNew: true });
+    if (stock === null) return renderTelegramScreen({ db, chatId, companyId: draft.company_id, connection, screen: "edit_stock", text: "Введите остаток целым числом.", rows: [], forceNew: true });
     update.stock = stock;
   }
   if (draft.edit_field.startsWith("custom:")) {
     const fieldId = draft.edit_field.slice(7);
-    const field = (await getCustomFields(supabase, draft.company_id)).find((item) => item.id === fieldId);
+    const field = (await getCustomFields(db, draft.company_id)).find((item) => item.id === fieldId);
     if (!field) return sendMessage(chatId, "Поле не найдено.");
     const parsed = parseCustomValue(field, text);
-    if ("error" in parsed) return renderTelegramScreen({ supabase, chatId, companyId: draft.company_id, connection, screen: "edit_custom", text: parsed.error ?? "Введите корректное значение.", rows: [], forceNew: true });
-    await saveOneCustomValue(supabase, draft.company_id, draft.product_id, field, parsed.value);
-    await clearDrafts(supabase, draft.company_id, chatId);
-    await openProductCard(supabase, chatId, draft.company_id, draft.product_id, { connection: connection ?? undefined, forceNew: true });
+    if ("error" in parsed) return renderTelegramScreen({ db, chatId, companyId: draft.company_id, connection, screen: "edit_custom", text: parsed.error ?? "Введите корректное значение.", rows: [], forceNew: true });
+    await saveOneCustomValue(db, draft.company_id, draft.product_id, field, parsed.value);
+    await clearDrafts(db, draft.company_id, chatId);
+    await openProductCard(db, chatId, draft.company_id, draft.product_id, { connection: connection ?? undefined, forceNew: true });
     return;
   }
-  const { error } = await supabase.from("products").update(update).eq("company_id", draft.company_id).eq("id", draft.product_id);
+  const { error } = await db.from("products").update(update).eq("company_id", draft.company_id).eq("id", draft.product_id);
   if (error) throw error;
-  await clearDrafts(supabase, draft.company_id, chatId);
-  await openProductCard(supabase, chatId, draft.company_id, draft.product_id, { connection: connection ?? undefined, forceNew: true });
+  await clearDrafts(db, draft.company_id, chatId);
+  await openProductCard(db, chatId, draft.company_id, draft.product_id, { connection: connection ?? undefined, forceNew: true });
 }
 
 async function saveOneCustomValue(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   companyId: string,
   productId: string,
   field: CustomField,
@@ -2776,7 +2766,7 @@ async function saveOneCustomValue(
     value_boolean: type === "boolean" ? Boolean(value) : null,
     value_date: type === "date" ? String(value) : null,
   };
-  const { data: existing, error: existingError } = await supabase
+  const { data: existing, error: existingError } = await db
     .from("product_custom_values")
     .select("id")
     .eq("company_id", companyId)
@@ -2785,44 +2775,44 @@ async function saveOneCustomValue(
     .maybeSingle();
   if (existingError) throw existingError;
   const result = existing
-    ? await supabase.from("product_custom_values").update(payload).eq("id", existing.id).eq("company_id", companyId)
-    : await supabase.from("product_custom_values").insert(payload);
+    ? await db.from("product_custom_values").update(payload).eq("id", existing.id).eq("company_id", companyId)
+    : await db.from("product_custom_values").insert(payload);
   if (result.error) throw result.error;
 }
 
-async function handleAddDraftText(supabase: ReturnType<typeof getSupabaseAdmin>, chatId: string, draft: TelegramDraft, text: string) {
-  const connection = await getConnection(supabase, chatId);
+async function handleAddDraftText(db: ReturnType<typeof getDatabase>, chatId: string, draft: TelegramDraft, text: string) {
+  const connection = await getConnection(db, chatId);
   console.log("telegram wizard", { action: "text", step: draft.step, chatId, draftId: draft.id, mode: draft.mode });
   const showEditedPreview = (nextDraft: TelegramDraft) => draft.mode === "add_voice"
-    ? showVoicePreview(supabase, chatId, nextDraft, { connection, forceNew: true })
-    : showAddPreview(supabase, chatId, nextDraft, { connection, forceNew: true });
+    ? showVoicePreview(db, chatId, nextDraft, { connection, forceNew: true })
+    : showAddPreview(db, chatId, nextDraft, { connection, forceNew: true });
 
   if ((draft.mode === "add" || draft.mode === "add_voice") && draft.edit_field && ["name", "price", "stock", "description"].includes(draft.edit_field)) {
     if (draft.edit_field === "name") {
-      if (!text.trim()) return renderAddWizardScreen({ supabase, chatId, draft, connection, forceNew: true, error: "Название не может быть пустым. Введите название ещё раз." });
-      const nextDraft = await updateDraft(supabase, draft, { name: text.trim(), step: draft.mode === "add_voice" ? "voice_preview" : "preview", edit_field: null });
+      if (!text.trim()) return renderAddWizardScreen({ db, chatId, draft, connection, forceNew: true, error: "Название не может быть пустым. Введите название ещё раз." });
+      const nextDraft = await updateDraft(db, draft, { name: text.trim(), step: draft.mode === "add_voice" ? "voice_preview" : "preview", edit_field: null });
       return showEditedPreview(nextDraft);
     }
     if (draft.edit_field === "price") {
       const price = parsePrice(text);
-      if (price === null) return renderAddWizardScreen({ supabase, chatId, draft, connection, forceNew: true, error: "Цена должна быть числом. Введите цену ещё раз." });
-      const nextDraft = await updateDraft(supabase, draft, { price, step: draft.mode === "add_voice" ? "voice_preview" : "preview", edit_field: null });
+      if (price === null) return renderAddWizardScreen({ db, chatId, draft, connection, forceNew: true, error: "Цена должна быть числом. Введите цену ещё раз." });
+      const nextDraft = await updateDraft(db, draft, { price, step: draft.mode === "add_voice" ? "voice_preview" : "preview", edit_field: null });
       return showEditedPreview(nextDraft);
     }
     if (draft.edit_field === "stock") {
       const stock = parseStock(text);
-      if (stock === null) return renderAddWizardScreen({ supabase, chatId, draft, connection, forceNew: true, error: "Остаток должен быть целым числом. Введите остаток ещё раз." });
-      const nextDraft = await updateDraft(supabase, draft, { stock, step: draft.mode === "add_voice" ? "voice_preview" : "preview", edit_field: null });
+      if (stock === null) return renderAddWizardScreen({ db, chatId, draft, connection, forceNew: true, error: "Остаток должен быть целым числом. Введите остаток ещё раз." });
+      const nextDraft = await updateDraft(db, draft, { stock, step: draft.mode === "add_voice" ? "voice_preview" : "preview", edit_field: null });
       return showEditedPreview(nextDraft);
     }
     if (draft.edit_field === "description") {
-      const nextDraft = await updateDraft(supabase, draft, { description: text.trim() || null, step: draft.mode === "add_voice" ? "voice_preview" : "preview", edit_field: null });
+      const nextDraft = await updateDraft(db, draft, { description: text.trim() || null, step: draft.mode === "add_voice" ? "voice_preview" : "preview", edit_field: null });
       return showEditedPreview(nextDraft);
     }
   }
 
   if (draft.step === "wait_voice_weight") {
-    const nextDraft = await updateDraft(supabase, draft, {
+    const nextDraft = await updateDraft(db, draft, {
       step: "voice_preview",
       edit_field: null,
       custom_values: {
@@ -2831,12 +2821,12 @@ async function handleAddDraftText(supabase: ReturnType<typeof getSupabaseAdmin>,
         [VOICE_ATTRIBUTES_KEY]: { ...getVoiceAttributes(draft), вес: text.trim() },
       },
     });
-    return showVoicePreview(supabase, chatId, nextDraft, { connection, forceNew: true });
+    return showVoicePreview(db, chatId, nextDraft, { connection, forceNew: true });
   }
 
   if (draft.step === "wait_voice_attributes") {
     const attributes = parseAttributesText(text);
-    const nextDraft = await updateDraft(supabase, draft, {
+    const nextDraft = await updateDraft(db, draft, {
       step: "voice_preview",
       edit_field: null,
       custom_values: {
@@ -2844,65 +2834,65 @@ async function handleAddDraftText(supabase: ReturnType<typeof getSupabaseAdmin>,
         [VOICE_ATTRIBUTES_KEY]: { ...getVoiceAttributes(draft), ...attributes },
       },
     });
-    return showVoicePreview(supabase, chatId, nextDraft, { connection, forceNew: true });
+    return showVoicePreview(db, chatId, nextDraft, { connection, forceNew: true });
   }
 
   if (draft.step === "wait_name") {
-    if (!text.trim()) return renderAddWizardScreen({ supabase, chatId, draft, connection, forceNew: true, error: "Название не может быть пустым. Введите название ещё раз." });
-    const nextDraft = await updateDraft(supabase, draft, { name: text.trim(), step: "wait_price" });
-    return renderAddWizardScreen({ supabase, chatId, draft: nextDraft, connection, forceNew: true });
+    if (!text.trim()) return renderAddWizardScreen({ db, chatId, draft, connection, forceNew: true, error: "Название не может быть пустым. Введите название ещё раз." });
+    const nextDraft = await updateDraft(db, draft, { name: text.trim(), step: "wait_price" });
+    return renderAddWizardScreen({ db, chatId, draft: nextDraft, connection, forceNew: true });
   }
   if (draft.step === "wait_price") {
     const price = parsePrice(text);
-    if (price === null) return renderAddWizardScreen({ supabase, chatId, draft, connection, forceNew: true, error: "Цена должна быть числом. Введите цену ещё раз." });
-    const nextDraft = await updateDraft(supabase, draft, { price, step: "wait_stock" });
-    return renderAddWizardScreen({ supabase, chatId, draft: nextDraft, connection, forceNew: true });
+    if (price === null) return renderAddWizardScreen({ db, chatId, draft, connection, forceNew: true, error: "Цена должна быть числом. Введите цену ещё раз." });
+    const nextDraft = await updateDraft(db, draft, { price, step: "wait_stock" });
+    return renderAddWizardScreen({ db, chatId, draft: nextDraft, connection, forceNew: true });
   }
   if (draft.step === "wait_stock") {
     const stock = parseStock(text);
-    if (stock === null) return renderAddWizardScreen({ supabase, chatId, draft, connection, forceNew: true, error: "Остаток должен быть целым числом. Введите остаток ещё раз." });
-    const nextDraft = await updateDraft(supabase, draft, { stock, step: "wait_description" });
-    return renderAddWizardScreen({ supabase, chatId, draft: nextDraft, connection, forceNew: true });
+    if (stock === null) return renderAddWizardScreen({ db, chatId, draft, connection, forceNew: true, error: "Остаток должен быть целым числом. Введите остаток ещё раз." });
+    const nextDraft = await updateDraft(db, draft, { stock, step: "wait_description" });
+    return renderAddWizardScreen({ db, chatId, draft: nextDraft, connection, forceNew: true });
   }
   if (draft.step === "wait_description") {
-    const nextDraft = await updateDraft(supabase, draft, { description: text.trim() || null });
-    return askNextCustomField(supabase, chatId, nextDraft, { connection, forceNew: true });
+    const nextDraft = await updateDraft(db, draft, { description: text.trim() || null });
+    return askNextCustomField(db, chatId, nextDraft, { connection, forceNew: true });
   }
   if (draft.step === "custom_fields" && draft.edit_field) {
-    const field = (await getCustomFields(supabase, draft.company_id)).find((item) => item.id === draft.edit_field);
+    const field = (await getCustomFields(db, draft.company_id)).find((item) => item.id === draft.edit_field);
     if (!field) return sendMessage(chatId, "Поле не найдено.");
     const parsed = parseCustomValue(field, text);
-    if ("error" in parsed) return renderAddWizardScreen({ supabase, chatId, draft, connection, forceNew: true, error: parsed.error ?? "Введите корректное значение." });
-    const nextDraft = await updateDraft(supabase, draft, {
+    if ("error" in parsed) return renderAddWizardScreen({ db, chatId, draft, connection, forceNew: true, error: parsed.error ?? "Введите корректное значение." });
+    const nextDraft = await updateDraft(db, draft, {
       custom_values: { ...(draft.custom_values ?? {}), [field.id]: parsed.value },
     });
-    return askNextCustomField(supabase, chatId, nextDraft, { connection, forceNew: true });
+    return askNextCustomField(db, chatId, nextDraft, { connection, forceNew: true });
   }
   if (draft.step === "wait_find" || draft.step === "wait_edit_search") {
-    const products = await findProducts(supabase, draft.company_id, text);
-    await clearDrafts(supabase, draft.company_id, chatId);
-    if (draft.step === "wait_edit_search" && products.length === 1) return startEditProduct(supabase, chatId, draft.company_id, products[0].id, { forceNew: true });
-    return sendProductList(supabase, chatId, products, { connection, forceNew: true, source: "search" });
+    const products = await findProducts(db, draft.company_id, text);
+    await clearDrafts(db, draft.company_id, chatId);
+    if (draft.step === "wait_edit_search" && products.length === 1) return startEditProduct(db, chatId, draft.company_id, products[0].id, { forceNew: true });
+    return sendProductList(db, chatId, products, { connection, forceNew: true, source: "search" });
   }
-  await renderTelegramScreen({ supabase, chatId, companyId: draft.company_id, connection, screen: draft.step, text: "Нажмите кнопку под сообщением.", rows: [], forceNew: true });
+  await renderTelegramScreen({ db, chatId, companyId: draft.company_id, connection, screen: draft.step, text: "Нажмите кнопку под сообщением.", rows: [], forceNew: true });
 }
 
-async function handleDraftMedia(supabase: ReturnType<typeof getSupabaseAdmin>, chatId: string, draft: TelegramDraft, message: TelegramMessage) {
+async function handleDraftMedia(db: ReturnType<typeof getDatabase>, chatId: string, draft: TelegramDraft, message: TelegramMessage) {
   if (draft.mode === "edit" && draft.product_id && (draft.step === "edit_media_add" || draft.step === "edit_media_replace")) {
-    const product = await getProduct(supabase, draft.company_id, draft.product_id);
+    const product = await getProduct(db, draft.company_id, draft.product_id);
     if (!product) return sendMessage(chatId, "Товар не найден.");
     const media = getMessageMedia(message);
     if (!media) return sendMessage(chatId, "Отправьте фото или видео.");
-    const connection = await getConnection(supabase, chatId);
+    const connection = await getConnection(db, chatId);
     try {
       if (draft.step === "edit_media_replace") {
-        await supabase.from("product_media").delete().eq("company_id", draft.company_id).eq("product_id", draft.product_id);
+        await db.from("product_media").delete().eq("company_id", draft.company_id).eq("product_id", draft.product_id);
       }
-      const countResult = await supabase.from("product_media").select("id").eq("company_id", draft.company_id).eq("product_id", draft.product_id);
+      const countResult = await db.from("product_media").select("id").eq("company_id", draft.company_id).eq("product_id", draft.product_id);
       const index = (countResult.data?.length ?? 0) + 1;
       const ext = media.mediaType === "photo" ? ".jpg" : ".mp4";
-      const item = await uploadTelegramMedia(supabase, draft.company_id, product.id, media.fileId, media.mediaType, `${product.sku}-${index}${ext}`);
-      const { error } = await supabase.from("product_media").insert({
+      const item = await uploadTelegramMedia(db, draft.company_id, product.id, media.fileId, media.mediaType, `${product.sku}-${index}${ext}`);
+      const { error } = await db.from("product_media").insert({
         company_id: draft.company_id,
         product_id: product.id,
         media_type: item.media_type,
@@ -2915,99 +2905,99 @@ async function handleDraftMedia(supabase: ReturnType<typeof getSupabaseAdmin>, c
         sort_order: index - 1,
       });
       if (error) throw error;
-      await clearDrafts(supabase, draft.company_id, chatId);
-      return openProductCard(supabase, chatId, draft.company_id, product.id, { connection: connection ?? undefined, forceNew: true });
+      await clearDrafts(db, draft.company_id, chatId);
+      return openProductCard(db, chatId, draft.company_id, product.id, { connection: connection ?? undefined, forceNew: true });
     } catch (error) {
-      return renderMediaRetryScreen(supabase, chatId, draft.company_id, mediaUploadErrorMessage(error), connection, true);
+      return renderMediaRetryScreen(db, chatId, draft.company_id, mediaUploadErrorMessage(error), connection, true);
     }
   }
   if (draft.mode === "add" && (draft.step === "wait_media" || draft.step === "choose_category")) {
     const nextStep = draft.step === "wait_media" ? "choose_category" : "choose_category";
-    const connection = await getConnection(supabase, chatId);
+    const connection = await getConnection(db, chatId);
     try {
-      const nextDraft = await uploadDraftMediaFromMessage(supabase, draft, message, nextStep);
+      const nextDraft = await uploadDraftMediaFromMessage(db, draft, message, nextStep);
       if (!nextDraft) return sendMessage(chatId, "Отправьте фото или видео.");
       if (draft.edit_field === "media") {
-        const previewDraft = await updateDraft(supabase, nextDraft, { step: "preview", edit_field: null });
-        return showAddPreview(supabase, chatId, previewDraft, { connection, forceNew: true });
+        const previewDraft = await updateDraft(db, nextDraft, { step: "preview", edit_field: null });
+        return showAddPreview(db, chatId, previewDraft, { connection, forceNew: true });
       }
-      return sendCategoryKeyboard(supabase, draft.company_id, chatId, "Фото получил. Выберите категорию товара.", { connection, forceNew: true, draft: nextDraft });
+      return sendCategoryKeyboard(db, draft.company_id, chatId, "Фото получил. Выберите категорию товара.", { connection, forceNew: true, draft: nextDraft });
     } catch (error) {
-      const retryDraft = await updateDraft(supabase, draft, { step: "wait_media" });
-      return renderMediaRetryScreen(supabase, chatId, draft.company_id, mediaUploadErrorMessage(error), connection, true, retryDraft);
+      const retryDraft = await updateDraft(db, draft, { step: "wait_media" });
+      return renderMediaRetryScreen(db, chatId, draft.company_id, mediaUploadErrorMessage(error), connection, true, retryDraft);
     }
   }
   await sendMessage(chatId, "Сейчас ожидаю текст или кнопку.");
 }
 
 async function handleMenuAction(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   action: string,
   messageId?: number,
   forceNew?: boolean,
 ) {
-  if (action === "menu") return showMainMenu(supabase, chatId, connection, { messageId, forceNew });
-  if (action === "help") return showHelp(supabase, chatId, { connection, messageId, forceNew });
+  if (action === "menu") return showMainMenu(db, chatId, connection, { messageId, forceNew });
+  if (action === "help") return showHelp(db, chatId, { connection, messageId, forceNew });
 
-  const activeDraft = await getActiveDraft(supabase, connection.company_id, chatId);
-  if (isBusyDraft(activeDraft)) return showBusyMessage(supabase, chatId, connection, activeDraft, { messageId, forceNew });
-  if (action === "add_product" || action === "add") return showAddProductChoice(supabase, chatId, connection, { messageId, forceNew });
+  const activeDraft = await getActiveDraft(db, connection.company_id, chatId);
+  if (isBusyDraft(activeDraft)) return showBusyMessage(db, chatId, connection, activeDraft, { messageId, forceNew });
+  if (action === "add_product" || action === "add") return showAddProductChoice(db, chatId, connection, { messageId, forceNew });
   if (action === "find_product" || action === "find") {
-    await createDraft(supabase, connection.company_id, chatId, "find", "wait_find");
-    return renderTelegramScreen({ supabase, chatId, companyId: connection.company_id, connection, screen: "search_prompt", text: "Введите название, SKU или ключевое слово.", rows: [], preferMessageId: messageId, forceNew });
+    await createDraft(db, connection.company_id, chatId, "find", "wait_find");
+    return renderTelegramScreen({ db, chatId, companyId: connection.company_id, connection, screen: "search_prompt", text: "Введите название, SKU или ключевое слово.", rows: [], preferMessageId: messageId, forceNew });
   }
   if (action === "edit_product" || action === "edit") {
-    await createDraft(supabase, connection.company_id, chatId, "edit_search", "wait_edit_search");
-    return renderTelegramScreen({ supabase, chatId, companyId: connection.company_id, connection, screen: "edit_search_prompt", text: "Введите SKU или название товара.", rows: [], preferMessageId: messageId, forceNew });
+    await createDraft(db, connection.company_id, chatId, "edit_search", "wait_edit_search");
+    return renderTelegramScreen({ db, chatId, companyId: connection.company_id, connection, screen: "edit_search_prompt", text: "Введите SKU или название товара.", rows: [], preferMessageId: messageId, forceNew });
   }
   if (action === "latest_products") {
-    return showLatestProductsScreen(supabase, chatId, connection, { messageId, forceNew });
+    return showLatestProductsScreen(db, chatId, connection, { messageId, forceNew });
   }
-  if (action === "stats") return showStats(supabase, chatId, connection.company_id, { connection, messageId, forceNew });
+  if (action === "stats") return showStats(db, chatId, connection.company_id, { connection, messageId, forceNew });
 }
 
 async function showDraftNavigationMenu(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   messageId?: number,
 ) {
-  return showMainMenu(supabase, chatId, connection, { messageId });
+  return showMainMenu(db, chatId, connection, { messageId });
 }
 
-async function restartDraft(supabase: ReturnType<typeof getSupabaseAdmin>, chatId: string, connection: TelegramConnection, draft: TelegramDraft | null) {
+async function restartDraft(db: ReturnType<typeof getDatabase>, chatId: string, connection: TelegramConnection, draft: TelegramDraft | null) {
   const mode = draft?.mode;
   const productId = draft?.product_id;
-  await clearDrafts(supabase, connection.company_id, chatId);
+  await clearDrafts(db, connection.company_id, chatId);
   if (mode === "find") {
-    await createDraft(supabase, connection.company_id, chatId, "find", "wait_find");
-    return renderTelegramScreen({ supabase, chatId, companyId: connection.company_id, connection, screen: "search_prompt", text: "Введите название, SKU или ключевое слово.", rows: [] });
+    await createDraft(db, connection.company_id, chatId, "find", "wait_find");
+    return renderTelegramScreen({ db, chatId, companyId: connection.company_id, connection, screen: "search_prompt", text: "Введите название, SKU или ключевое слово.", rows: [] });
   }
   if (mode === "edit_search") {
-    await createDraft(supabase, connection.company_id, chatId, "edit_search", "wait_edit_search");
-    return renderTelegramScreen({ supabase, chatId, companyId: connection.company_id, connection, screen: "edit_search_prompt", text: "Введите SKU или название товара.", rows: [] });
+    await createDraft(db, connection.company_id, chatId, "edit_search", "wait_edit_search");
+    return renderTelegramScreen({ db, chatId, companyId: connection.company_id, connection, screen: "edit_search_prompt", text: "Введите SKU или название товара.", rows: [] });
   }
-  if (mode === "add_voice") return startVoiceWizard(supabase, chatId, connection);
-  if (mode === "edit" && productId) return startEditProduct(supabase, chatId, connection.company_id, productId);
-  return startAddWizard(supabase, chatId, connection);
+  if (mode === "add_voice") return startVoiceWizard(db, chatId, connection);
+  if (mode === "edit" && productId) return startEditProduct(db, chatId, connection.company_id, productId);
+  return startAddWizard(db, chatId, connection);
 }
 
 async function showLatestProductsScreen(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   options: { messageId?: number | null; forceNew?: boolean } = {},
 ) {
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("products")
     .select("id, company_id, sku, name, price, stock, status, is_visible_in_api, updated_at")
     .eq("company_id", connection.company_id)
     .order("updated_at", { ascending: false })
     .limit(5);
   if (error) throw error;
-  return sendProductList(supabase, chatId, ((data ?? []) as Product[]) ?? [], {
+  return sendProductList(db, chatId, ((data ?? []) as Product[]) ?? [], {
     connection,
     messageId: options.messageId,
     forceNew: options.forceNew,
@@ -3016,13 +3006,13 @@ async function showLatestProductsScreen(
 }
 
 async function showExpiredSearchFallback(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   messageId?: number | null,
 ) {
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId: connection.company_id,
     connection,
@@ -3035,7 +3025,7 @@ async function showExpiredSearchFallback(
 }
 
 async function handleProductBack(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   productId: string,
@@ -3046,23 +3036,23 @@ async function handleProductBack(
   if (source === "search") {
     const cached = getSearchResultsCache(chatId, connection.company_id);
     console.log("telegram nav back", { chatId, context: "product", fromScreen, toScreen: cached ? "search_results" : "main_menu", productId });
-    if (cached) return sendProductList(supabase, chatId, cached, { connection, messageId, source: "search" });
+    if (cached) return sendProductList(db, chatId, cached, { connection, messageId, source: "search" });
     console.warn("telegram nav back fallback", { chatId, reason: "search_results_expired", action: "p:b" });
-    return showExpiredSearchFallback(supabase, chatId, connection, messageId);
+    return showExpiredSearchFallback(db, chatId, connection, messageId);
   }
 
   if (source === "latest") {
     console.log("telegram nav back", { chatId, context: "product", fromScreen, toScreen: "latest_products", productId });
-    return showLatestProductsScreen(supabase, chatId, connection, { messageId });
+    return showLatestProductsScreen(db, chatId, connection, { messageId });
   }
 
   console.warn("telegram nav back fallback", { chatId, reason: "unknown_product_source", action: "p:b" });
   console.log("telegram nav back", { chatId, context: "product", fromScreen, toScreen: "main_menu", productId });
-  return showMainMenu(supabase, chatId, connection, { messageId });
+  return showMainMenu(db, chatId, connection, { messageId });
 }
 
 async function handleProductApiBack(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   connection: TelegramConnection,
   productId: string,
@@ -3070,7 +3060,7 @@ async function handleProductApiBack(
   messageId?: number | null,
 ) {
   console.log("telegram nav back", { chatId, context: "product_api", fromScreen: "product_api", toScreen: "product_card", productId });
-  return openProductCard(supabase, chatId, connection.company_id, productId, { connection, messageId, source });
+  return openProductCard(db, chatId, connection.company_id, productId, { connection, messageId, source });
 }
 
 function parseStepHistoryEntry(entry: string) {
@@ -3107,36 +3097,36 @@ function fallbackWizardBackTarget(draft: TelegramDraft) {
 }
 
 async function renderBackTarget(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   draft: TelegramDraft,
   options: { connection?: TelegramConnection | null; messageId?: number | null } = {},
 ) {
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
+  const connection = options.connection ?? (await getConnection(db, chatId));
   if (draft.mode === "add") {
     if (draft.step === "choose_category") {
-      return sendCategoryKeyboard(supabase, draft.company_id, chatId, "Выберите категорию товара.", { connection, messageId: options.messageId, draft });
+      return sendCategoryKeyboard(db, draft.company_id, chatId, "Выберите категорию товара.", { connection, messageId: options.messageId, draft });
     }
     if (["wait_media", "wait_name", "wait_price", "wait_stock", "wait_description"].includes(draft.step)) {
-      return renderAddWizardScreen({ supabase, chatId, draft, connection, messageId: options.messageId });
+      return renderAddWizardScreen({ db, chatId, draft, connection, messageId: options.messageId });
     }
     if (draft.step === "custom_fields" && draft.edit_field) {
-      const field = (await getCustomFields(supabase, draft.company_id)).find((item) => item.id === draft.edit_field);
-      if (field) return renderCustomFieldScreen(supabase, chatId, draft, field, { connection, messageId: options.messageId });
+      const field = (await getCustomFields(db, draft.company_id)).find((item) => item.id === draft.edit_field);
+      if (field) return renderCustomFieldScreen(db, chatId, draft, field, { connection, messageId: options.messageId });
     }
-    if (draft.step === "preview") return showAddPreview(supabase, chatId, draft, { connection, messageId: options.messageId });
+    if (draft.step === "preview") return showAddPreview(db, chatId, draft, { connection, messageId: options.messageId });
   }
 
-  return resumeDraft(supabase, chatId, draft, { connection, messageId: options.messageId });
+  return resumeDraft(db, chatId, draft, { connection, messageId: options.messageId });
 }
 
 async function handleWizardBack(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   draft: TelegramDraft | null,
   options: { connection?: TelegramConnection | null; messageId?: number | null } = {},
 ) {
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
+  const connection = options.connection ?? (await getConnection(db, chatId));
   if (!draft) {
     console.warn("telegram wizard back ignored", { chatId, currentStep: null, reason: "no_draft" });
     return;
@@ -3151,7 +3141,7 @@ async function handleWizardBack(
   }
   if (!previous) {
     console.warn("telegram wizard back ignored", { chatId, draftId: draft.id, currentStep: draft.step, reason: "first_step" });
-    return connection ? showMainMenu(supabase, chatId, connection, { messageId: options.messageId }) : resumeDraft(supabase, chatId, draft, options);
+    return connection ? showMainMenu(db, chatId, connection, { messageId: options.messageId }) : resumeDraft(db, chatId, draft, options);
   }
 
   const stepHistory = historyPrevious ? history.slice(0, -1) : history;
@@ -3166,30 +3156,30 @@ async function handleWizardBack(
 
   if (step.startsWith("product:")) {
     const productId = step.slice("product:".length);
-    await updateDraft(supabase, { ...draft, step_history: stepHistory } as TelegramDraft, {
+    await updateDraft(db, { ...draft, step_history: stepHistory } as TelegramDraft, {
       step: "edit_menu",
       edit_field: null,
       step_history: stepHistory,
     });
-    return openProductCard(supabase, chatId, draft.company_id, productId, { connection: connection ?? undefined, messageId: options.messageId });
+    return openProductCard(db, chatId, draft.company_id, productId, { connection: connection ?? undefined, messageId: options.messageId });
   }
   if (step === "edit_menu" && draft.product_id) {
-    await updateDraft(supabase, { ...draft, step_history: stepHistory } as TelegramDraft, {
+    await updateDraft(db, { ...draft, step_history: stepHistory } as TelegramDraft, {
       step: "edit_menu",
       edit_field: null,
       step_history: stepHistory,
     });
-    return sendEditProductMenu(supabase, chatId, draft.company_id, draft.product_id, options);
+    return sendEditProductMenu(db, chatId, draft.company_id, draft.product_id, options);
   }
-  const nextDraft = await updateDraft(supabase, { ...draft, step_history: stepHistory } as TelegramDraft, {
+  const nextDraft = await updateDraft(db, { ...draft, step_history: stepHistory } as TelegramDraft, {
     step,
     edit_field: editField,
     step_history: stepHistory,
   });
-  return renderBackTarget(supabase, chatId, nextDraft, { connection, messageId: options.messageId });
+  return renderBackTarget(db, chatId, nextDraft, { connection, messageId: options.messageId });
 }
 
-async function handleCallback(supabase: ReturnType<typeof getSupabaseAdmin>, callback: TelegramCallbackQuery, callbackAnswered = false) {
+async function handleCallback(db: ReturnType<typeof getDatabase>, callback: TelegramCallbackQuery, callbackAnswered = false) {
   const startedAt = Date.now();
   const chatId = callback.message?.chat.id ? String(callback.message.chat.id) : "";
   const data = callback.data ?? "";
@@ -3201,11 +3191,11 @@ async function handleCallback(supabase: ReturnType<typeof getSupabaseAdmin>, cal
   }
   const callbackIdForAction = callbackAnswered ? undefined : callback.id;
   const getConnectionStartedAt = Date.now();
-  const connection = await getConnection(supabase, chatId);
+  const connection = await getConnection(db, chatId);
   logTiming("get connection", getConnectionStartedAt, chatId);
   if (!connection) return sendMessage(chatId, NOT_CONNECTED);
 
-  if (data === "nav:menu") return showDraftNavigationMenu(supabase, chatId, connection, callback.message?.message_id);
+  if (data === "nav:menu") return showDraftNavigationMenu(db, chatId, connection, callback.message?.message_id);
 
   if (data.startsWith("menu:") || data.startsWith("m:")) {
     const actionMap: Record<string, string> = {
@@ -3219,29 +3209,29 @@ async function handleCallback(supabase: ReturnType<typeof getSupabaseAdmin>, cal
 
     if (action === "menu") {
       const responseStartedAt = Date.now();
-      await showMainMenu(supabase, chatId, connection, { messageId: callback.message?.message_id });
+      await showMainMenu(db, chatId, connection, { messageId: callback.message?.message_id });
       logTiming("telegram response", responseStartedAt, chatId);
       logTiming("handle action menu", startedAt, chatId);
       return;
     }
 
     const actionStartedAt = Date.now();
-    await handleMenuAction(supabase, chatId, connection, action, callback.message?.message_id);
+    await handleMenuAction(db, chatId, connection, action, callback.message?.message_id);
     logTiming(`handle action ${action}`, actionStartedAt, chatId);
     return;
   }
 
   if (data === "add:manual") {
-    return startAddWizard(supabase, chatId, connection, undefined, { messageId: callback.message?.message_id });
+    return startAddWizard(db, chatId, connection, undefined, { messageId: callback.message?.message_id });
   }
   if (data === "add:voice") {
-    return startVoiceWizard(supabase, chatId, connection, { messageId: callback.message?.message_id });
+    return startVoiceWizard(db, chatId, connection, { messageId: callback.message?.message_id });
   }
 
   if (data.startsWith("p:o:")) {
     const [, , productId, sourceCode] = data.split(":");
-    await clearDrafts(supabase, connection.company_id, chatId);
-    return openProductCard(supabase, chatId, connection.company_id, productId, {
+    await clearDrafts(db, connection.company_id, chatId);
+    return openProductCard(db, chatId, connection.company_id, productId, {
       connection,
       messageId: callback.message?.message_id,
       source: codeToSource(sourceCode),
@@ -3249,17 +3239,17 @@ async function handleCallback(supabase: ReturnType<typeof getSupabaseAdmin>, cal
   }
   if (data.startsWith("p:b:")) {
     const [, , productId, sourceCode] = data.split(":");
-    return handleProductBack(supabase, chatId, connection, productId, codeToSource(sourceCode), callback.message?.message_id);
+    return handleProductBack(db, chatId, connection, productId, codeToSource(sourceCode), callback.message?.message_id);
   }
   if (data.startsWith("p:api:back:")) {
     const [, , , productId, sourceCode] = data.split(":");
-    return handleProductApiBack(supabase, chatId, connection, productId, codeToSource(sourceCode), callback.message?.message_id);
+    return handleProductApiBack(db, chatId, connection, productId, codeToSource(sourceCode), callback.message?.message_id);
   }
   if (data.startsWith("p:api:")) {
     const [, , apiAction, productId, sourceCode] = data.split(":");
     if (!productId) return sendMessage(chatId, "Товар не найден.");
     if (apiAction === "activate" || apiAction === "activate_enable" || apiAction === "enable" || apiAction === "disable") {
-      return updateProductApiAccess(supabase, chatId, connection.company_id, productId, apiAction, {
+      return updateProductApiAccess(db, chatId, connection.company_id, productId, apiAction, {
         connection,
         messageId: callback.message?.message_id,
         source: codeToSource(sourceCode),
@@ -3270,14 +3260,14 @@ async function handleCallback(supabase: ReturnType<typeof getSupabaseAdmin>, cal
   if (data.startsWith("p:ai:")) {
     const [, , aiAction, a, b, c] = data.split(":");
     if (aiAction === "screen" || aiAction === "s") {
-      return showProductAiScreen(supabase, chatId, connection.company_id, a, {
+      return showProductAiScreen(db, chatId, connection.company_id, a, {
         connection,
         messageId: callback.message?.message_id,
         source: codeToSource(b),
       });
     }
     if (aiAction === "back") {
-      return openProductCard(supabase, chatId, connection.company_id, a, {
+      return openProductCard(db, chatId, connection.company_id, a, {
         connection,
         messageId: callback.message?.message_id,
         source: codeToSource(b),
@@ -3286,19 +3276,19 @@ async function handleCallback(supabase: ReturnType<typeof getSupabaseAdmin>, cal
     if (aiAction === "r") {
       const action = codeToAiAction(a);
       if (!action) return sendMessage(chatId, "AI-действие не найдено.");
-      return runProductAiAction(supabase, chatId, connection.company_id, b, action, {
+      return runProductAiAction(db, chatId, connection.company_id, b, action, {
         connection,
         messageId: callback.message?.message_id,
         source: codeToSource(c),
       });
     }
     if (aiAction === "ap") {
-      return applyProductAiResult(supabase, chatId, a, { connection, messageId: callback.message?.message_id });
+      return applyProductAiResult(db, chatId, a, { connection, messageId: callback.message?.message_id });
     }
     if (aiAction === "rg") {
       const item = getProductAiCache(a, chatId);
-      if (!item) return showMainMenu(supabase, chatId, connection, { messageId: callback.message?.message_id });
-      return runProductAiAction(supabase, chatId, item.companyId, item.productId, item.action, {
+      if (!item) return showMainMenu(db, chatId, connection, { messageId: callback.message?.message_id });
+      return runProductAiAction(db, chatId, item.companyId, item.productId, item.action, {
         connection,
         messageId: callback.message?.message_id,
         source: item.source,
@@ -3308,7 +3298,7 @@ async function handleCallback(supabase: ReturnType<typeof getSupabaseAdmin>, cal
   }
   if (data.startsWith("p:a:")) {
     const [, , productId, sourceCode] = data.split(":");
-    return toggleApi(supabase, chatId, connection.company_id, productId, {
+    return toggleApi(db, chatId, connection.company_id, productId, {
       connection,
       messageId: callback.message?.message_id,
       callbackId: callbackIdForAction,
@@ -3317,9 +3307,9 @@ async function handleCallback(supabase: ReturnType<typeof getSupabaseAdmin>, cal
   }
   if (data === "search:back") {
     console.log("telegram nav back", { chatId, context: "search", fromScreen: "search_results", toScreen: "search_prompt" });
-    await createDraft(supabase, connection.company_id, chatId, "find", "wait_find");
+    await createDraft(db, connection.company_id, chatId, "find", "wait_find");
     return renderTelegramScreen({
-      supabase,
+      db,
       chatId,
       companyId: connection.company_id,
       connection,
@@ -3330,134 +3320,134 @@ async function handleCallback(supabase: ReturnType<typeof getSupabaseAdmin>, cal
     });
   }
 
-  const draft = await getActiveDraft(supabase, connection.company_id, chatId);
-  if (data === "voice:back") return showAddProductChoice(supabase, chatId, connection, { messageId: callback.message?.message_id });
+  const draft = await getActiveDraft(db, connection.company_id, chatId);
+  if (data === "voice:back") return showAddProductChoice(db, chatId, connection, { messageId: callback.message?.message_id });
   if (data === "voice:again") {
-    if (!draft) return startVoiceWizard(supabase, chatId, connection, { messageId: callback.message?.message_id });
-    const nextDraft = await updateDraft(supabase, draft, { step: "wait_voice", edit_field: null });
-    return showVoicePrompt(supabase, chatId, connection, nextDraft, { messageId: callback.message?.message_id });
+    if (!draft) return startVoiceWizard(db, chatId, connection, { messageId: callback.message?.message_id });
+    const nextDraft = await updateDraft(db, draft, { step: "wait_voice", edit_field: null });
+    return showVoicePrompt(db, chatId, connection, nextDraft, { messageId: callback.message?.message_id });
   }
   if (data === "voice:preview") {
-    return draft ? showVoicePreview(supabase, chatId, draft, { connection, messageId: callback.message?.message_id }) : showAddProductChoice(supabase, chatId, connection, { messageId: callback.message?.message_id });
+    return draft ? showVoicePreview(db, chatId, draft, { connection, messageId: callback.message?.message_id }) : showAddProductChoice(db, chatId, connection, { messageId: callback.message?.message_id });
   }
-  if (data === "voice:edit") return showVoiceEditMenu(supabase, chatId, draft, { connection, messageId: callback.message?.message_id });
-  if (data === "voice:missing") return fillVoiceMissingManually(supabase, chatId, connection, draft, callback.message?.message_id);
+  if (data === "voice:edit") return showVoiceEditMenu(db, chatId, draft, { connection, messageId: callback.message?.message_id });
+  if (data === "voice:missing") return fillVoiceMissingManually(db, chatId, connection, draft, callback.message?.message_id);
   if (data.startsWith("voice:field:")) {
-    return handleVoiceFieldChoice(supabase, chatId, connection, draft, data.slice("voice:field:".length), callback.message?.message_id);
+    return handleVoiceFieldChoice(db, chatId, connection, draft, data.slice("voice:field:".length), callback.message?.message_id);
   }
-  if (data === "wizard:back") return handleWizardBack(supabase, chatId, draft, { connection, messageId: callback.message?.message_id });
+  if (data === "wizard:back") return handleWizardBack(db, chatId, draft, { connection, messageId: callback.message?.message_id });
   if (data === "nav:back") {
-    if (draft) return handleWizardBack(supabase, chatId, draft, { connection, messageId: callback.message?.message_id });
+    if (draft) return handleWizardBack(db, chatId, draft, { connection, messageId: callback.message?.message_id });
     console.warn("telegram nav back fallback", { chatId, reason: "legacy_nav_back_without_draft", action: "nav:back" });
     return;
   }
-  if (data === "draft:resume") return draft ? resumeDraft(supabase, chatId, draft, { connection, messageId: callback.message?.message_id }) : showMainMenu(supabase, chatId, connection, { messageId: callback.message?.message_id });
-  if (data === "draft:restart") return restartDraft(supabase, chatId, connection, draft);
+  if (data === "draft:resume") return draft ? resumeDraft(db, chatId, draft, { connection, messageId: callback.message?.message_id }) : showMainMenu(db, chatId, connection, { messageId: callback.message?.message_id });
+  if (data === "draft:restart") return restartDraft(db, chatId, connection, draft);
   if (data === "draft:cancel") {
-    if (draftHasImportantData(draft)) return showCancelConfirm(supabase, chatId, connection, draft as TelegramDraft, { messageId: callback.message?.message_id });
-    await clearDrafts(supabase, connection.company_id, chatId);
+    if (draftHasImportantData(draft)) return showCancelConfirm(db, chatId, connection, draft as TelegramDraft, { messageId: callback.message?.message_id });
+    await clearDrafts(db, connection.company_id, chatId);
     if (callbackIdForAction) await answerCallbackQuery(callbackIdForAction, "Действие отменено", chatId);
-    return showCancelledMenu(supabase, chatId, connection, { messageId: callback.message?.message_id });
+    return showCancelledMenu(db, chatId, connection, { messageId: callback.message?.message_id });
   }
   if (data === "draft:cancel_confirm") {
-    await clearDrafts(supabase, connection.company_id, chatId);
+    await clearDrafts(db, connection.company_id, chatId);
     if (callbackIdForAction) await answerCallbackQuery(callbackIdForAction, "Действие отменено", chatId);
-    return showCancelledMenu(supabase, chatId, connection, { messageId: callback.message?.message_id });
+    return showCancelledMenu(db, chatId, connection, { messageId: callback.message?.message_id });
   }
-  if (data === "busy:cont") return draft ? resumeDraft(supabase, chatId, draft, { connection, messageId: callback.message?.message_id }) : showMainMenu(supabase, chatId, connection, { messageId: callback.message?.message_id });
+  if (data === "busy:cont") return draft ? resumeDraft(db, chatId, draft, { connection, messageId: callback.message?.message_id }) : showMainMenu(db, chatId, connection, { messageId: callback.message?.message_id });
   if (data === "busy:new") {
-    await clearDrafts(supabase, connection.company_id, chatId);
+    await clearDrafts(db, connection.company_id, chatId);
     if (callbackIdForAction) await answerCallbackQuery(callbackIdForAction, "Начните заново", chatId);
-    return showMainMenu(supabase, chatId, connection, { messageId: callback.message?.message_id });
+    return showMainMenu(db, chatId, connection, { messageId: callback.message?.message_id });
   }
-  if (data === "busy:menu") return showMainMenu(supabase, chatId, connection, { messageId: callback.message?.message_id });
+  if (data === "busy:menu") return showMainMenu(db, chatId, connection, { messageId: callback.message?.message_id });
   if (data === "media:skip") {
     if (!draft) return sendMessage(chatId, "Черновик не найден.");
     if (draft.edit_field === "media") {
-      const previewDraft = await updateDraft(supabase, draft, { step: "preview", edit_field: null });
-      return showAddPreview(supabase, chatId, previewDraft, { connection, messageId: callback.message?.message_id });
+      const previewDraft = await updateDraft(db, draft, { step: "preview", edit_field: null });
+      return showAddPreview(db, chatId, previewDraft, { connection, messageId: callback.message?.message_id });
     }
-    const nextDraft = await updateDraft(supabase, draft, { step: "choose_category" });
-    return sendCategoryKeyboard(supabase, connection.company_id, chatId, "Выберите категорию товара.", { connection, messageId: callback.message?.message_id, draft: nextDraft });
+    const nextDraft = await updateDraft(db, draft, { step: "choose_category" });
+    return sendCategoryKeyboard(db, connection.company_id, chatId, "Выберите категорию товара.", { connection, messageId: callback.message?.message_id, draft: nextDraft });
   }
   if (data.startsWith("cat:")) {
     if (!draft) return sendMessage(chatId, "Черновик не найден.");
     const categoryId = data.slice(4);
-    const category = await getCategory(supabase, connection.company_id, categoryId);
+    const category = await getCategory(db, connection.company_id, categoryId);
     if (!category) return sendMessage(chatId, "Категория не найдена.");
     if (draft.mode === "edit" && draft.product_id) {
-      const { error } = await supabase.from("products").update({ category_id: categoryId }).eq("company_id", connection.company_id).eq("id", draft.product_id);
+      const { error } = await db.from("products").update({ category_id: categoryId }).eq("company_id", connection.company_id).eq("id", draft.product_id);
       if (error) throw error;
-      await clearDrafts(supabase, connection.company_id, chatId);
+      await clearDrafts(db, connection.company_id, chatId);
       if (callbackIdForAction) await answerCallbackQuery(callbackIdForAction, "Сохранено", chatId);
-      return openProductCard(supabase, chatId, connection.company_id, draft.product_id, { connection, messageId: callback.message?.message_id });
+      return openProductCard(db, chatId, connection.company_id, draft.product_id, { connection, messageId: callback.message?.message_id });
     }
-    const nextDraft = await updateDraft(supabase, draft, { category_id: categoryId, step: draft.edit_field === "category" ? (draft.mode === "add_voice" ? "voice_preview" : "preview") : "wait_name", ...(draft.edit_field === "category" ? { edit_field: null } : {}) });
+    const nextDraft = await updateDraft(db, draft, { category_id: categoryId, step: draft.edit_field === "category" ? (draft.mode === "add_voice" ? "voice_preview" : "preview") : "wait_name", ...(draft.edit_field === "category" ? { edit_field: null } : {}) });
     if (draft.edit_field === "category" || nextDraft.name) {
       if (draft.mode === "add_voice") {
-        const previewDraft = nextDraft.step === "voice_preview" ? nextDraft : await updateDraft(supabase, nextDraft, { step: "voice_preview" });
-        return showVoicePreview(supabase, chatId, previewDraft, { connection, messageId: callback.message?.message_id });
+        const previewDraft = nextDraft.step === "voice_preview" ? nextDraft : await updateDraft(db, nextDraft, { step: "voice_preview" });
+        return showVoicePreview(db, chatId, previewDraft, { connection, messageId: callback.message?.message_id });
       }
-      const previewDraft = nextDraft.step === "preview" ? nextDraft : await updateDraft(supabase, nextDraft, { step: "preview" });
-      return showAddPreview(supabase, chatId, previewDraft, { connection, messageId: callback.message?.message_id });
+      const previewDraft = nextDraft.step === "preview" ? nextDraft : await updateDraft(db, nextDraft, { step: "preview" });
+      return showAddPreview(db, chatId, previewDraft, { connection, messageId: callback.message?.message_id });
     }
-    return renderAddWizardScreen({ supabase, chatId, draft: nextDraft, connection, messageId: callback.message?.message_id });
+    return renderAddWizardScreen({ db, chatId, draft: nextDraft, connection, messageId: callback.message?.message_id });
   }
   if (data === "desc:skip") {
     if (!draft) return sendMessage(chatId, "Черновик не найден.");
-    const nextDraft = await updateDraft(supabase, draft, { description: null, ...(draft.edit_field === "description" ? { step: "preview", edit_field: null } : {}) });
+    const nextDraft = await updateDraft(db, draft, { description: null, ...(draft.edit_field === "description" ? { step: "preview", edit_field: null } : {}) });
     if (draft.edit_field === "description") {
       if (draft.mode === "add_voice") {
-        const previewDraft = nextDraft.step === "voice_preview" ? nextDraft : await updateDraft(supabase, nextDraft, { step: "voice_preview" });
-        return showVoicePreview(supabase, chatId, previewDraft, { connection, messageId: callback.message?.message_id });
+        const previewDraft = nextDraft.step === "voice_preview" ? nextDraft : await updateDraft(db, nextDraft, { step: "voice_preview" });
+        return showVoicePreview(db, chatId, previewDraft, { connection, messageId: callback.message?.message_id });
       }
-      return showAddPreview(supabase, chatId, nextDraft, { connection, messageId: callback.message?.message_id });
+      return showAddPreview(db, chatId, nextDraft, { connection, messageId: callback.message?.message_id });
     }
-    if (draft.mode === "add") return askNextCustomField(supabase, chatId, nextDraft, { connection, messageId: callback.message?.message_id });
-    const previewDraft = await updateDraft(supabase, draft, { step: "preview" });
-    return showAddPreview(supabase, chatId, previewDraft, { connection, messageId: callback.message?.message_id });
+    if (draft.mode === "add") return askNextCustomField(db, chatId, nextDraft, { connection, messageId: callback.message?.message_id });
+    const previewDraft = await updateDraft(db, draft, { step: "preview" });
+    return showAddPreview(db, chatId, previewDraft, { connection, messageId: callback.message?.message_id });
   }
-  if (data.startsWith("cfb:") || data.startsWith("cfo:") || data.startsWith("cfs:")) return handleCustomCallback(supabase, chatId, data, draft, { connection, messageId: callback.message?.message_id });
+  if (data.startsWith("cfb:") || data.startsWith("cfo:") || data.startsWith("cfs:")) return handleCustomCallback(db, chatId, data, draft, { connection, messageId: callback.message?.message_id });
   if (data.startsWith("d:save:")) {
     if (!draft) return sendMessage(chatId, "Черновик не найден.");
-    const result = await saveDraftAsProduct(supabase, draft, data.slice(7));
+    const result = await saveDraftAsProduct(db, draft, data.slice(7));
     if (callbackIdForAction) await answerCallbackQuery(callbackIdForAction, `Товар сохранён как черновик: ${result.sku}`, chatId);
-    return showMainMenu(supabase, chatId, connection, { messageId: callback.message?.message_id });
+    return showMainMenu(db, chatId, connection, { messageId: callback.message?.message_id });
   }
   if (data === "d:cancel") {
-    if (draftHasImportantData(draft)) return showCancelConfirm(supabase, chatId, connection, draft as TelegramDraft, { messageId: callback.message?.message_id });
-    await clearDrafts(supabase, connection.company_id, chatId);
+    if (draftHasImportantData(draft)) return showCancelConfirm(db, chatId, connection, draft as TelegramDraft, { messageId: callback.message?.message_id });
+    await clearDrafts(db, connection.company_id, chatId);
     if (callbackIdForAction) await answerCallbackQuery(callbackIdForAction, "Действие отменено", chatId);
-    return showCancelledMenu(supabase, chatId, connection, { messageId: callback.message?.message_id });
+    return showCancelledMenu(db, chatId, connection, { messageId: callback.message?.message_id });
   }
-  if (data === "d:edit") return sendDraftEditMenu(supabase, chatId, draft, { connection, messageId: callback.message?.message_id });
-  if (data.startsWith("de:")) return handleDraftEditChoice(supabase, chatId, connection.company_id, draft, data.slice(3), { connection, messageId: callback.message?.message_id });
-  if (data.startsWith("p:e:")) return startEditProduct(supabase, chatId, connection.company_id, data.slice(4), { connection, messageId: callback.message?.message_id });
-  if (data.startsWith("p:v:")) return toggleVisibility(supabase, chatId, connection.company_id, data.slice(4), { connection, messageId: callback.message?.message_id, callbackId: callbackIdForAction });
+  if (data === "d:edit") return sendDraftEditMenu(db, chatId, draft, { connection, messageId: callback.message?.message_id });
+  if (data.startsWith("de:")) return handleDraftEditChoice(db, chatId, connection.company_id, draft, data.slice(3), { connection, messageId: callback.message?.message_id });
+  if (data.startsWith("p:e:")) return startEditProduct(db, chatId, connection.company_id, data.slice(4), { connection, messageId: callback.message?.message_id });
+  if (data.startsWith("p:v:")) return toggleVisibility(db, chatId, connection.company_id, data.slice(4), { connection, messageId: callback.message?.message_id, callbackId: callbackIdForAction });
   if (data.startsWith("efp:")) {
     const [, field, productId] = data.split(":");
-    return askFieldValue(supabase, chatId, connection.company_id, productId, field, { connection, messageId: callback.message?.message_id });
+    return askFieldValue(db, chatId, connection.company_id, productId, field, { connection, messageId: callback.message?.message_id });
   }
-  if (data.startsWith("st:")) return updateProductStatus(supabase, chatId, connection.company_id, data, { connection, messageId: callback.message?.message_id, callbackId: callbackIdForAction });
-  if (data.startsWith("med:")) return handleMediaCallback(supabase, chatId, connection.company_id, data, { connection, messageId: callback.message?.message_id, callbackId: callbackIdForAction });
-  if (data.startsWith("ecf:")) return handleEditCustomFieldChoice(supabase, chatId, connection.company_id, data, { connection, messageId: callback.message?.message_id });
-  if (data.startsWith("ecfb:") || data.startsWith("ecfo:")) return handleEditCustomCallback(supabase, chatId, connection.company_id, data, { connection, messageId: callback.message?.message_id, callbackId: callbackIdForAction });
+  if (data.startsWith("st:")) return updateProductStatus(db, chatId, connection.company_id, data, { connection, messageId: callback.message?.message_id, callbackId: callbackIdForAction });
+  if (data.startsWith("med:")) return handleMediaCallback(db, chatId, connection.company_id, data, { connection, messageId: callback.message?.message_id, callbackId: callbackIdForAction });
+  if (data.startsWith("ecf:")) return handleEditCustomFieldChoice(db, chatId, connection.company_id, data, { connection, messageId: callback.message?.message_id });
+  if (data.startsWith("ecfb:") || data.startsWith("ecfo:")) return handleEditCustomCallback(db, chatId, connection.company_id, data, { connection, messageId: callback.message?.message_id, callbackId: callbackIdForAction });
 }
 
 async function resumeDraft(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   draft: TelegramDraft,
   options: { connection?: TelegramConnection | null; messageId?: number | null } = {},
 ) {
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
+  const connection = options.connection ?? (await getConnection(db, chatId));
   if (draft.mode === "add_voice" && draft.step === "wait_voice") {
-    return connection ? showVoicePrompt(supabase, chatId, connection, draft, { messageId: options.messageId }) : renderTelegramScreen({ supabase, chatId, companyId: draft.company_id, connection, screen: "voice_prompt", text: "Продиктуйте товар голосом.", rows: [], preferMessageId: options.messageId });
+    return connection ? showVoicePrompt(db, chatId, connection, draft, { messageId: options.messageId }) : renderTelegramScreen({ db, chatId, companyId: draft.company_id, connection, screen: "voice_prompt", text: "Продиктуйте товар голосом.", rows: [], preferMessageId: options.messageId });
   }
-  if (draft.mode === "add_voice" && (draft.step === "voice_preview" || draft.step === "preview")) return showVoicePreview(supabase, chatId, draft, { connection, messageId: options.messageId });
+  if (draft.mode === "add_voice" && (draft.step === "voice_preview" || draft.step === "preview")) return showVoicePreview(db, chatId, draft, { connection, messageId: options.messageId });
   if (draft.mode === "add_voice" && (draft.step === "wait_voice_weight" || draft.step === "wait_voice_attributes")) {
     return renderTelegramScreen({
-      supabase,
+      db,
       chatId,
       companyId: draft.company_id,
       connection,
@@ -3468,34 +3458,34 @@ async function resumeDraft(
     });
   }
   if (draft.mode === "add" && ["wait_media", "wait_name", "wait_price", "wait_stock", "wait_description"].includes(draft.step)) {
-    return renderAddWizardScreen({ supabase, chatId, draft, connection, messageId: options.messageId });
+    return renderAddWizardScreen({ db, chatId, draft, connection, messageId: options.messageId });
   }
-  if (draft.step === "choose_category") return sendCategoryKeyboard(supabase, draft.company_id, chatId, "Выберите категорию товара.", { connection, messageId: options.messageId, draft });
-  if (draft.step === "wait_find") return renderTelegramScreen({ supabase, chatId, companyId: draft.company_id, connection, screen: "search_prompt", text: "Введите название, SKU или ключевое слово.", rows: [], preferMessageId: options.messageId });
-  if (draft.step === "wait_edit_search") return renderTelegramScreen({ supabase, chatId, companyId: draft.company_id, connection, screen: "edit_search_prompt", text: "Введите SKU или название товара.", rows: [], preferMessageId: options.messageId });
-  if (draft.step === "custom_fields") return askNextCustomField(supabase, chatId, draft, { connection, messageId: options.messageId });
-  if (draft.step === "edit_menu" && draft.product_id) return sendEditProductMenu(supabase, chatId, draft.company_id, draft.product_id, { connection, messageId: options.messageId });
+  if (draft.step === "choose_category") return sendCategoryKeyboard(db, draft.company_id, chatId, "Выберите категорию товара.", { connection, messageId: options.messageId, draft });
+  if (draft.step === "wait_find") return renderTelegramScreen({ db, chatId, companyId: draft.company_id, connection, screen: "search_prompt", text: "Введите название, SKU или ключевое слово.", rows: [], preferMessageId: options.messageId });
+  if (draft.step === "wait_edit_search") return renderTelegramScreen({ db, chatId, companyId: draft.company_id, connection, screen: "edit_search_prompt", text: "Введите SKU или название товара.", rows: [], preferMessageId: options.messageId });
+  if (draft.step === "custom_fields") return askNextCustomField(db, chatId, draft, { connection, messageId: options.messageId });
+  if (draft.step === "edit_menu" && draft.product_id) return sendEditProductMenu(db, chatId, draft.company_id, draft.product_id, { connection, messageId: options.messageId });
   if (draft.mode === "edit" && draft.product_id && draft.step.startsWith("edit_")) {
     const field = draft.edit_field ?? draft.step.slice(5);
-    return showEditFieldPrompt(supabase, chatId, draft.company_id, draft.product_id, field, { connection, messageId: options.messageId });
+    return showEditFieldPrompt(db, chatId, draft.company_id, draft.product_id, field, { connection, messageId: options.messageId });
   }
-  if (draft.step === "preview") return showAddPreview(supabase, chatId, draft, { connection, messageId: options.messageId });
-  return renderTelegramScreen({ supabase, chatId, companyId: draft.company_id, connection, screen: draft.step, text: "Продолжайте текущий шаг.", rows: [], preferMessageId: options.messageId });
+  if (draft.step === "preview") return showAddPreview(db, chatId, draft, { connection, messageId: options.messageId });
+  return renderTelegramScreen({ db, chatId, companyId: draft.company_id, connection, screen: draft.step, text: "Продолжайте текущий шаг.", rows: [], preferMessageId: options.messageId });
 }
 
 async function sendDraftEditMenu(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   draft: TelegramDraft | null,
   options: { connection?: TelegramConnection | null; messageId?: number | null } = {},
 ) {
   if (!draft) return sendMessage(chatId, "Черновик не найден.");
   const [category, fields] = await Promise.all([
-    draft.category_id ? getCategory(supabase, draft.company_id, draft.category_id) : Promise.resolve(null),
-    getCustomFields(supabase, draft.company_id),
+    draft.category_id ? getCategory(db, draft.company_id, draft.category_id) : Promise.resolve(null),
+    getCustomFields(db, draft.company_id),
   ]);
   await renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId: draft.company_id,
     connection: options.connection,
@@ -3524,7 +3514,7 @@ async function sendDraftEditMenu(
 }
 
 async function handleDraftEditChoice(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   draft: TelegramDraft | null,
@@ -3532,18 +3522,18 @@ async function handleDraftEditChoice(
   options: { connection?: TelegramConnection | null; messageId?: number | null } = {},
 ) {
   if (!draft) return sendMessage(chatId, "Черновик не найден.");
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
+  const connection = options.connection ?? (await getConnection(db, chatId));
   if (field === "category") {
-    const nextDraft = await updateDraft(supabase, draft, { step: "choose_category", edit_field: "category" });
-    return sendCategoryKeyboard(supabase, companyId, chatId, "Выберите категорию товара.", { connection, messageId: options.messageId, draft: nextDraft });
+    const nextDraft = await updateDraft(db, draft, { step: "choose_category", edit_field: "category" });
+    return sendCategoryKeyboard(db, companyId, chatId, "Выберите категорию товара.", { connection, messageId: options.messageId, draft: nextDraft });
   }
   if (field === "media") {
-    const nextDraft = await updateDraft(supabase, draft, { step: "wait_media", media: [], edit_field: "media" });
-    return renderAddWizardScreen({ supabase, chatId, draft: nextDraft, connection, messageId: options.messageId });
+    const nextDraft = await updateDraft(db, draft, { step: "wait_media", media: [], edit_field: "media" });
+    return renderAddWizardScreen({ db, chatId, draft: nextDraft, connection, messageId: options.messageId });
   }
-  const nextDraft = await updateDraft(supabase, draft, { step: `wait_${field}`, edit_field: field });
+  const nextDraft = await updateDraft(db, draft, { step: `wait_${field}`, edit_field: field });
   return renderAddWizardScreen({
-    supabase,
+    db,
     chatId,
     draft: nextDraft,
     connection,
@@ -3552,7 +3542,7 @@ async function handleDraftEditChoice(
 }
 
 async function handleCustomCallback(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   data: string,
   draft: TelegramDraft | null,
@@ -3560,19 +3550,19 @@ async function handleCustomCallback(
 ) {
   if (!draft) return sendMessage(chatId, "Черновик не найден.");
   const [kind, fieldId, raw] = data.split(":");
-  const fields = await getCustomFields(supabase, draft.company_id);
+  const fields = await getCustomFields(db, draft.company_id);
   const field = fields.find((item) => item.id === fieldId);
   if (!field) return sendMessage(chatId, "Поле не найдено.");
   let value: unknown;
   if (kind === "cfs") value = "";
   if (kind === "cfb") value = raw === "1";
   if (kind === "cfo") value = fieldOptions(field)[Number(raw)] ?? "";
-  const nextDraft = await updateDraft(supabase, draft, { custom_values: { ...(draft.custom_values ?? {}), [field.id]: value } });
-  return askNextCustomField(supabase, chatId, nextDraft, options);
+  const nextDraft = await updateDraft(db, draft, { custom_values: { ...(draft.custom_values ?? {}), [field.id]: value } });
+  return askNextCustomField(db, chatId, nextDraft, options);
 }
 
 async function updateProductStatus(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   data: string,
@@ -3580,14 +3570,14 @@ async function updateProductStatus(
 ) {
   const [, status, productId] = data.split(":") as [string, ProductStatus, string];
   const payload = status === "hidden" || status === "draft" ? { status, is_visible_in_api: false } : { status };
-  const { error } = await supabase.from("products").update(payload).eq("company_id", companyId).eq("id", productId);
+  const { error } = await db.from("products").update(payload).eq("company_id", companyId).eq("id", productId);
   if (error) throw error;
   if (options.callbackId) await answerCallbackQuery(options.callbackId, "Сохранено", chatId);
-  await openProductCard(supabase, chatId, companyId, productId, options);
+  await openProductCard(db, chatId, companyId, productId, options);
 }
 
 async function handleMediaCallback(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   data: string,
@@ -3595,14 +3585,14 @@ async function handleMediaCallback(
 ) {
   const [, action, productId] = data.split(":");
   if (action === "delete") {
-    const { error } = await supabase.from("product_media").delete().eq("company_id", companyId).eq("product_id", productId);
+    const { error } = await db.from("product_media").delete().eq("company_id", companyId).eq("product_id", productId);
     if (error) throw error;
     if (options.callbackId) await answerCallbackQuery(options.callbackId, "Сохранено", chatId);
-    return openProductCard(supabase, chatId, companyId, productId, options);
+    return openProductCard(db, chatId, companyId, productId, options);
   }
-  await createDraft(supabase, companyId, chatId, "edit", action === "replace" ? "edit_media_replace" : "edit_media_add", { product_id: productId, edit_field: "media" });
+  await createDraft(db, companyId, chatId, "edit", action === "replace" ? "edit_media_replace" : "edit_media_add", { product_id: productId, edit_field: "media" });
   return renderTelegramScreen({
-    supabase,
+    db,
     chatId,
     companyId,
     connection: options.connection,
@@ -3614,21 +3604,21 @@ async function handleMediaCallback(
 }
 
 async function handleEditCustomFieldChoice(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   data: string,
   options: { connection?: TelegramConnection | null; messageId?: number | null } = {},
 ) {
   const [, fieldId, productId] = data.split(":");
-  const field = (await getCustomFields(supabase, companyId)).find((item) => item.id === fieldId);
+  const field = (await getCustomFields(db, companyId)).find((item) => item.id === fieldId);
   if (!field) return sendMessage(chatId, "Поле не найдено.");
-  await createDraft(supabase, companyId, chatId, "edit", `edit_custom`, { product_id: productId, edit_field: `custom:${field.id}` });
-  const connection = options.connection ?? (await getConnection(supabase, chatId));
+  await createDraft(db, companyId, chatId, "edit", `edit_custom`, { product_id: productId, edit_field: `custom:${field.id}` });
+  const connection = options.connection ?? (await getConnection(db, chatId));
   const type = fieldType(field);
   if (type === "boolean") {
     return renderTelegramScreen({
-      supabase,
+      db,
       chatId,
       companyId,
       connection,
@@ -3643,7 +3633,7 @@ async function handleEditCustomFieldChoice(
   }
   if (type === "select") {
     return renderTelegramScreen({
-      supabase,
+      db,
       chatId,
       companyId,
       connection,
@@ -3653,33 +3643,33 @@ async function handleEditCustomFieldChoice(
       preferMessageId: options.messageId,
     });
   }
-  await renderTelegramScreen({ supabase, chatId, companyId, connection, screen: "edit_custom", text: field.name, rows: [], preferMessageId: options.messageId });
+  await renderTelegramScreen({ db, chatId, companyId, connection, screen: "edit_custom", text: field.name, rows: [], preferMessageId: options.messageId });
 }
 
 async function handleEditCustomCallback(
-  supabase: ReturnType<typeof getSupabaseAdmin>,
+  db: ReturnType<typeof getDatabase>,
   chatId: string,
   companyId: string,
   data: string,
   options: CallbackRenderOptions = {},
 ) {
   const [kind, fieldId, productId, raw] = data.split(":");
-  const field = (await getCustomFields(supabase, companyId)).find((item) => item.id === fieldId);
+  const field = (await getCustomFields(db, companyId)).find((item) => item.id === fieldId);
   if (!field) return sendMessage(chatId, "Поле не найдено.");
   const value = kind === "ecfb" ? raw === "1" : fieldOptions(field)[Number(raw)] ?? "";
-  await saveOneCustomValue(supabase, companyId, productId, field, value);
+  await saveOneCustomValue(db, companyId, productId, field, value);
   if (options.callbackId) await answerCallbackQuery(options.callbackId, "Сохранено", chatId);
-  await openProductCard(supabase, chatId, companyId, productId, options);
+  await openProductCard(db, chatId, companyId, productId, options);
 }
 
-async function handleMessage(supabase: ReturnType<typeof getSupabaseAdmin>, message: TelegramMessage) {
+async function handleMessage(db: ReturnType<typeof getDatabase>, message: TelegramMessage) {
   const startedAt = Date.now();
   const chatId = String(message.chat.id);
   const text = message.text?.trim() ?? "";
   const media = getMessageMedia(message);
   const voiceMedia = getMessageVoiceMedia(message);
   if (text === "/disconnect") {
-    const { error } = await supabase
+    const { error } = await db
       .from("telegram_connections")
       .update({ is_active: false, updated_at: new Date().toISOString() })
       .eq("telegram_chat_id", chatId)
@@ -3690,30 +3680,30 @@ async function handleMessage(supabase: ReturnType<typeof getSupabaseAdmin>, mess
   }
   if (text === "/start") {
     const getConnectionStartedAt = Date.now();
-    const connection = await getConnection(supabase, chatId);
+    const connection = await getConnection(db, chatId);
     logTiming("get connection", getConnectionStartedAt, chatId);
     if (!connection) return sendMessage(chatId, "Отправьте код подключения из CRM.");
-    const result = await showMainMenu(supabase, chatId, connection, { forceNew: true });
+    const result = await showMainMenu(db, chatId, connection, { forceNew: true });
     logTiming("handle action start", startedAt, chatId);
     return result;
   }
   if (text === "/status") {
-    const connection = await getConnection(supabase, chatId);
+    const connection = await getConnection(db, chatId);
     return sendMessage(chatId, connection ? "Бот подключён к компании." : "Бот не подключён.");
   }
   const getConnectionStartedAt = Date.now();
-  const connection = await getConnection(supabase, chatId);
+  const connection = await getConnection(db, chatId);
   logTiming("get connection", getConnectionStartedAt, chatId);
   if (!connection) {
     if (/^[0-9]{6}$/.test(text)) {
       if (isTelegramCodeRateLimited(chatId)) {
         return sendMessage(chatId, "Слишком много попыток подключения. Попробуйте снова через 15 минут.");
       }
-      const connected = await connectByCode(supabase, chatId, message.from, text);
+      const connected = await connectByCode(db, chatId, message.from, text);
       if (connected) {
         clearTelegramCodeFailures(chatId);
-        const nextConnection = await getConnection(supabase, chatId);
-        if (nextConnection) return showMainMenu(supabase, chatId, nextConnection, { forceNew: true });
+        const nextConnection = await getConnection(db, chatId);
+        if (nextConnection) return showMainMenu(db, chatId, nextConnection, { forceNew: true });
         return sendMessage(chatId, "Бот успешно подключён к компании.");
       }
       recordTelegramCodeFailure(chatId);
@@ -3723,29 +3713,29 @@ async function handleMessage(supabase: ReturnType<typeof getSupabaseAdmin>, mess
   }
   if (text === "/menu" || normalize(text) === normalize("Главное меню")) {
     const responseStartedAt = Date.now();
-    const result = await showMainMenu(supabase, chatId, connection, { forceNew: true });
+    const result = await showMainMenu(db, chatId, connection, { forceNew: true });
     logTiming("telegram response", responseStartedAt, chatId);
     logTiming("handle action menu", startedAt, chatId);
     return result;
   }
-  if (text === "/help") return showHelp(supabase, chatId, { connection, forceNew: true });
+  if (text === "/help") return showHelp(db, chatId, { connection, forceNew: true });
   if (text === "/cancel") {
-    const draft = await getActiveDraft(supabase, connection.company_id, chatId);
-    if (draftHasImportantData(draft)) return showCancelConfirm(supabase, chatId, connection, draft as TelegramDraft, { forceNew: true });
-    await clearDrafts(supabase, connection.company_id, chatId);
-    return showCancelledMenu(supabase, chatId, connection, { forceNew: true });
+    const draft = await getActiveDraft(db, connection.company_id, chatId);
+    if (draftHasImportantData(draft)) return showCancelConfirm(db, chatId, connection, draft as TelegramDraft, { forceNew: true });
+    await clearDrafts(db, connection.company_id, chatId);
+    return showCancelledMenu(db, chatId, connection, { forceNew: true });
   }
-  if (text === "/find") return handleMenuAction(supabase, chatId, connection, "find", undefined, true);
-  if (text === "/addproduct") return handleMenuAction(supabase, chatId, connection, "add", undefined, true);
-  const draft = await getActiveDraft(supabase, connection.company_id, chatId);
-  if (voiceMedia) return handleVoiceMessage(supabase, chatId, connection, draft, message);
+  if (text === "/find") return handleMenuAction(db, chatId, connection, "find", undefined, true);
+  if (text === "/addproduct") return handleMenuAction(db, chatId, connection, "add", undefined, true);
+  const draft = await getActiveDraft(db, connection.company_id, chatId);
+  if (voiceMedia) return handleVoiceMessage(db, chatId, connection, draft, message);
   if (media) {
-    if (!draft) return startAddWizard(supabase, chatId, connection, message, { forceNew: true });
-    return handleDraftMedia(supabase, chatId, draft, message);
+    if (!draft) return startAddWizard(db, chatId, connection, message, { forceNew: true });
+    return handleDraftMedia(db, chatId, draft, message);
   }
-  if (!draft) return showMainMenu(supabase, chatId, connection, { forceNew: true });
-  if (draft.mode === "edit") return handleEditText(supabase, chatId, draft, text);
-  return handleAddDraftText(supabase, chatId, draft, text);
+  if (!draft) return showMainMenu(db, chatId, connection, { forceNew: true });
+  if (draft.mode === "edit") return handleEditText(db, chatId, draft, text);
+  return handleAddDraftText(db, chatId, draft, text);
 }
 
 export async function processTelegramUpdate(update: TelegramUpdate) {
@@ -3779,9 +3769,9 @@ export async function processTelegramUpdate(update: TelegramUpdate) {
       return;
     }
     await enqueueChatWork(chatId, async () => {
-      const supabase = getSupabaseAdmin();
-      if (update.callback_query) await handleCallback(supabase, update.callback_query, callbackAnswered);
-      else if (update.message) await handleMessage(supabase, update.message);
+      const db = getDatabase();
+      if (update.callback_query) await handleCallback(db, update.callback_query, callbackAnswered);
+      else if (update.message) await handleMessage(db, update.message);
       else {
         console.log("telegram unknown update", {
           updateId: update.update_id,

@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { getErrorMessage, logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
+import { db } from "@/lib/db/client";
 
 async function getOnboardError(response: Response) {
   try {
@@ -49,7 +49,7 @@ export default function RegisterPage() {
 
     try {
       const trimmedEmail = email.trim();
-      const { data: authData, error: signUpError } = await supabase.auth.signUp({
+      const { data: authData, error: signUpError } = await db.auth.signUp({
         email: trimmedEmail,
         password,
       });
@@ -61,10 +61,10 @@ export default function RegisterPage() {
       }
 
       const user = authData.user;
-      const token = authData.session?.access_token ?? (await supabase.auth.getSession()).data.session?.access_token;
+      const token = authData.session?.access_token ?? (await db.auth.getSession()).data.session?.access_token;
 
       if (!user) {
-        setError("Пользователь создан, но Supabase не вернул user.id. Проверьте email и войдите.");
+        setError("Пользователь создан, но PostgreSQL не вернул user.id. Проверьте email и войдите.");
         return;
       }
 

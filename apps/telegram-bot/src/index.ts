@@ -98,23 +98,23 @@ function startWarmup() {
     }
   };
 
-  const warmupSupabase = async () => {
+  const warmupPostgreSQL = async () => {
     const startedAt = Date.now();
     try {
-      const { getSupabaseAdmin } = await import("./supabase/admin.js");
-      const { error } = await getSupabaseAdmin().from("telegram_connections").select("id").limit(1);
+      const { getDatabase } = await import("./database/client.js");
+      const { error } = await getDatabase().from("telegram_connections").select("id").limit(1);
       if (error) throw error;
-      if (warmupDebug) console.debug("telegram warmup", { target: "supabase", ms: Date.now() - startedAt });
+      if (warmupDebug) console.debug("telegram warmup", { target: "database", ms: Date.now() - startedAt });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.warn("telegram warmup failed", { target: "supabase", message });
+      console.warn("telegram warmup failed", { target: "database", message });
     }
   };
 
   setInterval(() => void warmupTelegram(), 45_000).unref();
-  setInterval(() => void warmupSupabase(), 60_000).unref();
+  setInterval(() => void warmupPostgreSQL(), 60_000).unref();
   setTimeout(() => void warmupTelegram(), 1000).unref();
-  setTimeout(() => void warmupSupabase(), 1500).unref();
+  setTimeout(() => void warmupPostgreSQL(), 1500).unref();
 }
 
 function preloadRuntimeModules() {
@@ -122,7 +122,7 @@ function preloadRuntimeModules() {
     Promise.all([
       import("./bot/handler.js"),
       import("./telegram/api.js"),
-      import("./supabase/admin.js"),
+      import("./database/client.js"),
     ]).then(() => {
       if (warmupDebug) console.debug("telegram startup preload", { service: "mini-crm-bot" });
     }).catch((error: unknown) => {

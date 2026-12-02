@@ -9,7 +9,7 @@ import { navItems } from "@/components/layout/sidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
+import { db } from "@/lib/db/client";
 import { cn } from "@/lib/utils";
 
 export function TopHeader() {
@@ -23,7 +23,7 @@ export function TopHeader() {
       const {
         data: { user },
         error: userError,
-      } = await supabase.auth.getUser();
+      } = await db.auth.getUser();
 
       if (userError) {
         logAppError("Top header auth error", userError);
@@ -34,7 +34,7 @@ export function TopHeader() {
         return;
       }
 
-      const { data: profile, error: profileError } = await supabase
+      const { data: profile, error: profileError } = await db
         .from("profiles")
         .select("company_id")
         .eq("user_id", user.id)
@@ -49,7 +49,7 @@ export function TopHeader() {
         return;
       }
 
-      const { data: company, error: companyError } = await supabase
+      const { data: company, error: companyError } = await db
         .from("companies")
         .select("name")
         .eq("id", profile.company_id)
@@ -69,7 +69,7 @@ export function TopHeader() {
   }, []);
 
   async function handleLogout() {
-    await supabase.auth.signOut();
+    await db.auth.signOut();
     router.push("/login");
     router.refresh();
   }

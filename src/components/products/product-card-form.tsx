@@ -30,7 +30,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { getCurrentCompanyId } from "@/lib/auth/get-current-company";
 import { createId } from "@/lib/create-id";
 import { getErrorMessage, logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
+import { db } from "@/lib/db/client";
 import { cn } from "@/lib/utils";
 import type { Category, CustomField, Product, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 
@@ -339,7 +339,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
 
       for (let attempt = 0; attempt < 20; attempt += 1) {
         const candidate = `${prefix}-${category.code}-${generateSkuDigits(randomDigits)}`.toUpperCase();
-        const query = supabase
+        const query = db
           .from("products")
           .select("id")
           .eq("company_id", companyId)
@@ -382,13 +382,13 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
     setCompanyId(currentCompanyId);
 
     const [companyResult, categoriesResult, customFieldsResult] = await Promise.all([
-      supabase.from("companies").select("sku_prefix, sku_random_digits").eq("id", currentCompanyId).maybeSingle(),
-      supabase
+      db.from("companies").select("sku_prefix, sku_random_digits").eq("id", currentCompanyId).maybeSingle(),
+      db
         .from("categories")
         .select("*")
         .eq("company_id", currentCompanyId)
         .order("sort_order", { ascending: true }),
-      supabase
+      db
         .from("custom_fields")
         .select("*")
         .eq("company_id", currentCompanyId)
@@ -429,7 +429,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
     setCustomFieldValues(defaultCustomValues);
 
     if (isEdit && productId) {
-      const { data, error } = await supabase
+      const { data, error } = await db
         .from("products")
         .select("*")
         .eq("company_id", currentCompanyId)
@@ -463,7 +463,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
         setPageError("Товар не найден в текущей компании.");
       }
 
-      const { data: customValuesData, error: customValuesError } = await supabase
+      const { data: customValuesData, error: customValuesError } = await db
         .from("product_custom_values")
         .select("*")
         .eq("company_id", currentCompanyId)
@@ -489,7 +489,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
         setCustomFieldValues(nextValues);
       }
 
-      const { data: mediaData, error: mediaError } = await supabase
+      const { data: mediaData, error: mediaError } = await db
         .from("product_media")
         .select("*")
         .eq("company_id", currentCompanyId)
@@ -512,7 +512,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
 
       for (let attempt = 0; attempt < 20; attempt += 1) {
         const nextSku = `${nextPrefix}-${category.code}-${generateSkuDigits(nextSkuRandomDigits)}`.toUpperCase();
-        const { data, error } = await supabase
+        const { data, error } = await db
           .from("products")
           .select("id")
           .eq("company_id", currentCompanyId)
@@ -629,7 +629,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
       return { error: "Компания текущего пользователя не найдена." };
     }
 
-    const { data: userData, error: userError } = await supabase.auth.getUser();
+    const { data: userData, error: userError } = await db.auth.getUser();
 
     if (userError) {
       return { error: `Не удалось проверить сессию: ${getErrorMessage(userError)}` };
@@ -647,17 +647,17 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
     const filePath = `${companyId}/${productIdForMedia}/${storageFileName}`;
 
     try {
-      const { error: uploadError } = await supabase.storage.from(MEDIA_BUCKET).upload(filePath, file, {
+      const { error: uploadError } = await db.storage.from(MEDIA_BUCKET).upload(filePath, file, {
         contentType: file.type || undefined,
         upsert: false,
       });
 
       if (uploadError) {
         logMediaError({ stage: "storage_upload", file, path: filePath, error: uploadError });
-        return { error: `Не удалось загрузить файл в Supabase Storage: ${getErrorMessage(uploadError)}` };
+        return { error: `Не удалось загрузить файл в локальное хранилище: ${getErrorMessage(uploadError)}` };
       }
 
-      const { data: publicUrlData } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(filePath);
+      const { data: publicUrlData } = db.storage.from(MEDIA_BUCKET).getPublicUrl(filePath);
       const originalUrl = publicUrlData.publicUrl;
 
       const mediaPayload = {
@@ -673,7 +673,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
         sort_order: sortOrder,
       };
 
-      const { data, error: insertError } = await supabase
+      const { data, error: insertError } = await db
         .from("product_media")
         .insert(mediaPayload)
         .select("*")
@@ -826,7 +826,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
     if (itemToRemove.source === "existing") {
       setPageError(null);
 
-      const { error } = await supabase
+      const { error } = await db
         .from("product_media")
         .delete()
         .eq("id", id)
@@ -872,7 +872,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
       return false;
     }
 
-    const query = supabase
+    const query = db
       .from("products")
       .select("id")
       .eq("company_id", companyId)
@@ -945,7 +945,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
       const isEmpty = isEmptyCustomFieldValue(field, value);
 
       if (isEmpty) {
-        const { error } = await supabase
+        const { error } = await db
           .from("product_custom_values")
           .delete()
           .eq("company_id", companyId)
@@ -960,7 +960,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
         continue;
       }
 
-      const { data: existingValue, error: existingError } = await supabase
+      const { data: existingValue, error: existingError } = await db
         .from("product_custom_values")
         .select("id")
         .eq("company_id", companyId)
@@ -975,12 +975,12 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
 
       const payload = buildCustomValuePayload(field, productIdForValues);
       const saveResult = existingValue
-        ? await supabase
+        ? await db
             .from("product_custom_values")
             .update(payload)
             .eq("id", existingValue.id)
             .eq("company_id", companyId)
-        : await supabase.from("product_custom_values").insert(payload);
+        : await db.from("product_custom_values").insert(payload);
 
       if (saveResult.error) {
         logAppError("Product form custom value save error", saveResult.error);
@@ -1066,14 +1066,14 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
 
     const productResult =
       isEdit && productId
-        ? await supabase
+        ? await db
             .from("products")
             .update(payload)
             .eq("id", productId)
             .eq("company_id", companyId)
             .select("id")
             .single()
-        : await supabase.from("products").insert(payload).select("id").single();
+        : await db.from("products").insert(payload).select("id").single();
 
     if (productResult.error) {
       logAppError("Product form product save error", productResult.error);
@@ -1127,7 +1127,7 @@ export function ProductCardForm({ mode, productId }: { mode: ProductFormMode; pr
         <Card>
           <CardHeader>
             <CardTitle>Фото и видео</CardTitle>
-            <CardDescription>Файлы загружаются в Supabase Storage после сохранения товара.</CardDescription>
+            <CardDescription>Файлы загружаются в локальное хранилище после сохранения товара.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
             <input

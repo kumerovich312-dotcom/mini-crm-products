@@ -22,7 +22,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { getCurrentCompanyId } from "@/lib/auth/get-current-company";
 import { getErrorMessage, logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
+import { db } from "@/lib/db/client";
 import type { Category } from "@/types/database";
 
 type CategoryStatus = "active" | "inactive";
@@ -99,7 +99,7 @@ export default function CategoriesPage() {
 
     setCompanyId(currentCompanyId);
 
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from("categories")
       .select("*")
       .eq("company_id", currentCompanyId)
@@ -115,7 +115,7 @@ export default function CategoriesPage() {
     const categoryRows = (data ?? []) as Category[];
     const categoriesWithCounts = await Promise.all(
       categoryRows.map(async (category) => {
-        const { count } = await supabase
+        const { count } = await db
           .from("products")
           .select("id", { count: "exact", head: true })
           .eq("company_id", currentCompanyId)
@@ -227,12 +227,12 @@ export default function CategoriesPage() {
     };
 
     const result = editingId
-      ? await supabase
+      ? await db
           .from("categories")
           .update(payload)
           .eq("id", editingId)
           .eq("company_id", currentCompanyId)
-      : await supabase.from("categories").insert({
+      : await db.from("categories").insert({
           company_id: currentCompanyId,
           ...payload,
         });
@@ -256,7 +256,7 @@ export default function CategoriesPage() {
 
     setPageError(null);
 
-    const { error } = await supabase.from("categories").delete().eq("id", id).eq("company_id", companyId);
+    const { error } = await db.from("categories").delete().eq("id", id).eq("company_id", companyId);
 
     if (error) {
       setPageError(error.message);
@@ -274,7 +274,7 @@ export default function CategoriesPage() {
 
     setPageError(null);
 
-    const { error } = await supabase
+    const { error } = await db
       .from("categories")
       .update({ is_active: !category.is_active })
       .eq("id", category.id)
@@ -304,13 +304,13 @@ export default function CategoriesPage() {
 
     setPageError(null);
 
-    const firstUpdate = supabase
+    const firstUpdate = db
       .from("categories")
       .update({ sort_order: swapCategory.sort_order })
       .eq("id", category.id)
       .eq("company_id", companyId);
 
-    const secondUpdate = supabase
+    const secondUpdate = db
       .from("categories")
       .update({ sort_order: category.sort_order })
       .eq("id", swapCategory.id)
@@ -369,7 +369,7 @@ export default function CategoriesPage() {
               <CardTitle>Список категорий</CardTitle>
               <CardDescription>Всего категорий: {categories.length}</CardDescription>
             </div>
-            <Badge className="w-fit bg-blue-50 text-blue-700">Supabase</Badge>
+            <Badge className="w-fit bg-blue-50 text-blue-700">PostgreSQL</Badge>
           </div>
         </CardHeader>
         <CardContent>

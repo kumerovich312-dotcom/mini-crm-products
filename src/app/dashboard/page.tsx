@@ -23,7 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getCurrentCompanyId } from "@/lib/auth/get-current-company";
 import { getErrorMessage, logAppError } from "@/lib/errors";
-import { supabase } from "@/lib/supabase/client";
+import { db } from "@/lib/db/client";
 import { cn } from "@/lib/utils";
 import type { Category, Product } from "@/types/database";
 
@@ -160,18 +160,18 @@ export default function DashboardPage() {
     }
 
     const [productsResult, categoriesResult, importsResult] = await Promise.all([
-      supabase
+      db
         .from("products")
         .select("*")
         .eq("company_id", currentCompanyId)
         .order("updated_at", { ascending: false })
         .limit(5),
-      supabase
+      db
         .from("categories")
         .select("*")
         .eq("company_id", currentCompanyId)
         .order("sort_order", { ascending: true }),
-      supabase
+      db
         .from("imports")
         .select("id, file_name, status, success_rows, error_rows, created_at")
         .eq("company_id", currentCompanyId)
