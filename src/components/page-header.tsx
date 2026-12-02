@@ -12,10 +12,12 @@ type PageHeaderProps = {
   /** Link back to the parent list, e.g. from a product card to the products. */
   back?: { href: string; label: string };
   action?: React.ReactNode;
+  /** Small status next to the title, e.g. «Черновик». */
+  badge?: React.ReactNode;
 };
 
 // One compact row: the title (the only h1 on the page) with a "!" for the explanations, actions on the right.
-export function PageHeader({ title, description, hint, back, action }: PageHeaderProps) {
+export function PageHeader({ title, description, hint, back, action, badge }: PageHeaderProps) {
   const notes =
     description || hint ? (
       <>
@@ -41,6 +43,7 @@ export function PageHeader({ title, description, hint, back, action }: PageHeade
             {title}
           </h1>
           {notes ? <PageHint>{notes}</PageHint> : null}
+          {badge ? <div className="ml-2 flex shrink-0 items-center gap-2">{badge}</div> : null}
         </div>
       </div>
       {action ? <div className="flex flex-wrap items-center gap-2">{action}</div> : null}

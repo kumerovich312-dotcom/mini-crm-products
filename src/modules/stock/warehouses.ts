@@ -19,7 +19,7 @@ type WarehouseDbRow = {
   bot_mentions: boolean;
   is_main: boolean;
   sort_order: number;
-  archived_at: Date | null;
+  archived_at: string | null;
 };
 
 const WAREHOUSE_COLUMNS = `w.id, w.name, w.kind, w.address, w.phone, w.sells_here, w.bot_mentions, w.is_main, w.sort_order, w.archived_at`;
@@ -35,7 +35,7 @@ function toWarehouse(row: WarehouseDbRow): Warehouse {
     botMentions: row.bot_mentions,
     isMain: row.is_main,
     sortOrder: row.sort_order,
-    archivedAt: row.archived_at ? row.archived_at.toISOString() : null,
+    archivedAt: row.archived_at,
   };
 }
 

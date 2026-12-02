@@ -140,7 +140,7 @@ export async function setMainWarehouse(id: string): Promise<ActionResult<null>> 
     const context = await requirePermission("stock.warehouses");
     const target = requireId(id);
     return withTransaction(async (client) => {
-      const points = await client.query<{ id: string; name: string; is_main: boolean; archived_at: Date | null }>(
+      const points = await client.query<{ id: string; name: string; is_main: boolean; archived_at: string | null }>(
         "select id, name, is_main, archived_at from warehouses where company_id = $1 order by id for update",
         [context.companyId],
       );
