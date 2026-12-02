@@ -65,9 +65,21 @@ export interface Product {
   price: number;
   stock: number;
   status: ProductStatus;
+  /** For the list and the bot, up to 300 characters. */
+  short_description: string | null;
+  /** Full description in the short markup of modules/catalog/rich-text.ts. */
   description: string | null;
+  /** Crossed-out price; shown only while above the price. */
+  compare_at_price: number | null;
+  /** Page address on the site, unique in the company. */
+  slug: string;
+  seo_title: string | null;
+  seo_description: string | null;
   keywords: string[];
+  /** "Для бота": the bot and the read-only API see the product. */
   is_visible_in_api: boolean;
+  /** "На сайте". */
+  show_on_site: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -103,7 +115,11 @@ export interface ProductMedia {
   file_name: string | null;
   file_size_bytes: number | null;
   status: MediaStatus;
+  /** The first photo is the main one. */
   sort_order: number;
+  /** The photo shows one value of a variant characteristic, e.g. colour "чёрный"; null for all. */
+  option_field_id: string | null;
+  option_value: string | null;
   created_at: string;
   updated_at: string;
 }

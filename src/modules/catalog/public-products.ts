@@ -1,5 +1,6 @@
 import { getPool } from "@/lib/db/pool";
 import { searchProductIds, type ProductFieldFilter } from "@/modules/catalog/product-search";
+import { renderRichText, richTextToPlain } from "@/modules/catalog/rich-text";
 import { variantLabel } from "@/modules/catalog/variant-helpers";
 import type { CustomFieldType, MediaType, VariantOptions } from "@/types/database";
 
@@ -12,12 +13,30 @@ export type PublicProduct = {
   name: string;
   category: { id: string; name: string; code: string } | null;
   price: number;
+  /** Crossed-out price, only while above the price; null for none. */
+  old_price: number | null;
   stock: number;
   status: string;
+  /** Page address on the shop's site. */
+  slug: string;
+  /** One or two sentences for a reply in a chat. */
+  short_description: string | null;
+  /** Full description as plain text (lists as "• …"). */
   description: string | null;
+  /** Full description as safe HTML for a site. */
+  description_html: string | null;
   keywords: string[];
   custom_fields: Record<string, string | number | boolean | null>;
-  media: Array<{ type: MediaType; url: string; thumbnail_url: string | null }>;
+  /**
+   * The first photo is the main one. A photo of one variant value has `option`:
+   * { "color": "чёрный" } — send it when the client asks about that variant.
+   */
+  media: Array<{
+    type: MediaType;
+    url: string;
+    thumbnail_url: string | null;
+    option: Record<string, string> | null;
+  }>;
   /** EAN-13 / EAN-8 / UPC-A of a product without variants; null when the variants have their own. */
   barcode: string | null;
   /** Sizes, colours…: on sale variants only; empty for a product without variants. */
@@ -69,8 +88,11 @@ type ProductRow = {
   sku: string;
   name: string;
   price: number;
+  compare_at_price: number | null;
   stock: number;
   status: string;
+  slug: string;
+  short_description: string | null;
   description: string | null;
   keywords: string[];
   category_id: string | null;
@@ -79,7 +101,8 @@ type ProductRow = {
 };
 
 const PRODUCT_COLUMNS = `
-  p.id, p.sku, p.name, p.price, p.stock, p.status, p.description, p.keywords,
+  p.id, p.sku, p.name, p.price, p.compare_at_price, p.stock, p.status, p.slug, p.short_description,
+  p.description, p.keywords,
   c.id as category_id, c.name as category_name, c.code as category_code`;
 
 const VISIBLE = `p.company_id = $1 and p.status = 'active' and p.is_visible_in_api and p.stock > 0`;
@@ -96,11 +119,20 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
   const ids = rows.map((row) => row.id);
 
   const [media, values, variants, fields] = await Promise.all([
-    getPool().query<{ product_id: string; media_type: MediaType; url: string; thumbnail_url: string | null }>(
-      `select product_id, media_type, coalesce(processed_url, original_url) as url, thumbnail_url
-       from product_media
-       where company_id = $1 and product_id = any($2::uuid[])
-       order by sort_order asc, created_at asc`,
+    getPool().query<{
+      product_id: string;
+      media_type: MediaType;
+      url: string;
+      thumbnail_url: string | null;
+      option_key: string | null;
+      option_value: string | null;
+    }>(
+      `select m.product_id, m.media_type, coalesce(m.processed_url, m.original_url) as url, m.thumbnail_url,
+              f.key as option_key, m.option_value
+       from product_media m
+       left join custom_fields f on f.id = m.option_field_id and f.company_id = m.company_id
+       where m.company_id = $1 and m.product_id = any($2::uuid[])
+       order by m.sort_order asc, m.created_at asc`,
       [companyId, ids],
     ),
     getPool().query<{
@@ -163,9 +195,13 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
       name: row.name,
       category: row.category_id ? { id: row.category_id, name: row.category_name ?? "", code: row.category_code ?? "" } : null,
       price: row.price,
+      old_price: row.compare_at_price !== null && row.compare_at_price > row.price ? row.compare_at_price : null,
       stock: row.stock,
       status: row.status,
-      description: row.description,
+      slug: row.slug,
+      short_description: row.short_description,
+      description: richTextToPlain(row.description) || null,
+      description_html: renderRichText(row.description) || null,
       keywords: row.keywords,
       custom_fields: customFields,
       media: media.rows
@@ -174,6 +210,7 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
           type: item.media_type,
           url: absoluteUrl(item.url) ?? item.url,
           thumbnail_url: absoluteUrl(item.thumbnail_url),
+          option: item.option_key && item.option_value ? { [item.option_key]: item.option_value } : null,
         })),
       barcode: simple?.barcode ?? null,
       variants: own

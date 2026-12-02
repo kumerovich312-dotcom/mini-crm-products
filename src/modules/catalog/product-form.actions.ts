@@ -7,6 +7,9 @@ import type { Pool, PoolClient } from "pg";
 import { getPool } from "@/lib/db/pool";
 import { resolveMediaPath } from "@/lib/media";
 import { mediaPublicUrl } from "@/lib/media-client";
+import { makeWebpCopies } from "@/lib/media-images";
+import { SLUG_PATTERN } from "@/modules/catalog/category-tree";
+import { MAX_DESCRIPTION_LENGTH, MAX_SHORT_DESCRIPTION_LENGTH } from "@/modules/catalog/rich-text";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { categoryFieldIds, listCategories, listCustomFields } from "@/modules/catalog/queries";
 import { formatSku } from "@/modules/catalog/sku-format";
@@ -57,6 +60,11 @@ export type ProductFormData = {
   nextSku: string;
   /** How empty variant SKUs are filled: ABC-00125-38 or ABC-00125-1 (settings). */
   variantSkuMode: VariantSkuMode;
+  /** The "История" tab: the product's entries of the action log. */
+  canViewHistory: boolean;
+  /** Shop currency for prices in the card and the client preview, e.g. "KGS". */
+  currency: string;
+  companyName: string;
 };
 
 export type ProductEditData = {
@@ -84,9 +92,21 @@ export type ProductSaveInput = {
    */
   barcode?: string | null;
   status: ProductStatus;
+  /** For the list and the bot, up to 300 characters. */
+  shortDescription?: string;
+  /** Full description in the short markup of rich-text.ts, up to 20 000 characters. */
   description: string;
+  /** Crossed-out price; empty for none. */
+  compareAtPrice?: string | number | null;
+  /** Page address; empty: made from the name (and kept when the name changes later). */
+  slug?: string;
+  seoTitle?: string;
+  seoDescription?: string;
   keywords: string[];
+  /** "Для бота": the bot and the read-only API see the product. */
   showInApi: boolean;
+  /** "На сайте": the shop's site shows the product. */
+  showOnSite?: boolean;
   /** Values keyed by custom field id. Fields of other companies are ignored. */
   customValues: Record<string, string | boolean>;
   /** Sizes, colours…; null or no axes for a simple product. */
@@ -98,7 +118,8 @@ export type ProductMediaInput = {
   /** Path returned by /api/media/upload: `<companyId>/<productId>/<fileName>`. */
   path: string;
   mediaType: MediaType;
-  sortOrder: number;
+  /** Ignored: a new file goes to the end of the gallery. */
+  sortOrder?: number;
 };
 
 // ---------------------------------------------------------------------------
@@ -113,8 +134,10 @@ const MEDIA_LIMITS: Record<MediaType, { max: number; message: string }> = {
 };
 // numeric(12, 2) of custom number values holds values below 10^10.
 const MAX_NUMERIC = 1e10;
-const MAX_INTEGER = 2_147_483_647;
 const SKU_TAKEN_ERROR = "Такой артикул уже есть у другого товара.";
+const MAX_SEO_TITLE_LENGTH = 120;
+const MAX_SEO_DESCRIPTION_LENGTH = 300;
+const MAX_SLUG_LENGTH = 100;
 const CUSTOM_FIELDS_ERROR = "Проверьте пользовательские поля.";
 
 function isUuid(value: unknown): value is string {
@@ -159,6 +182,32 @@ function cleanProductInput(input: ProductSaveInput) {
   const barcodeError = barcode === null ? null : barcodeProblem(barcode);
   if (barcodeError) throw new ActionError(barcodeError);
 
+  const shortDescription = String(input.shortDescription ?? "").trim();
+  if (shortDescription.length > MAX_SHORT_DESCRIPTION_LENGTH) {
+    throw new ActionError(`Краткое описание — не длиннее ${MAX_SHORT_DESCRIPTION_LENGTH} символов.`);
+  }
+  const description = String(input.description ?? "").trim();
+  if (description.length > MAX_DESCRIPTION_LENGTH) {
+    throw new ActionError("Полное описание — не длиннее 20 000 символов.");
+  }
+
+  const rawCompare = input.compareAtPrice;
+  const compareAtPrice = rawCompare === undefined || rawCompare === null || String(rawCompare).trim() === "" ? null : parseMoney(rawCompare);
+  if (compareAtPrice === null && rawCompare !== undefined && rawCompare !== null && String(rawCompare).trim() !== "") {
+    throw new ActionError("Старая цена должна быть неотрицательным числом (не больше 2 знаков после запятой).");
+  }
+
+  const slug = String(input.slug ?? "").trim().toLowerCase();
+  if (slug && (slug.length > MAX_SLUG_LENGTH || !SLUG_PATTERN.test(slug))) {
+    throw new ActionError("Адрес страницы: латинские буквы, цифры и дефисы, например futbolka-oversayz.");
+  }
+  const seoTitle = String(input.seoTitle ?? "").trim();
+  if (seoTitle.length > MAX_SEO_TITLE_LENGTH) throw new ActionError("SEO-заголовок — не длиннее 120 символов.");
+  const seoDescription = String(input.seoDescription ?? "").trim();
+  if (seoDescription.length > MAX_SEO_DESCRIPTION_LENGTH) {
+    throw new ActionError("SEO-описание — не длиннее 300 символов.");
+  }
+
   return {
     productId: optionalProductId(input.productId),
     name,
@@ -167,9 +216,16 @@ function cleanProductInput(input: ProductSaveInput) {
     price,
     stock,
     status,
-    description: String(input.description ?? "").trim() || null,
+    shortDescription: shortDescription || null,
+    description: description || null,
+    compareAtPrice,
+    slug: slug || null,
+    seoTitle: seoTitle || null,
+    seoDescription: seoDescription || null,
     keywords,
     isVisibleInApi: canShowInApi ? input.showInApi === true : false,
+    // Missing in old clients: keep showing the product on the site.
+    showOnSite: input.showOnSite !== false,
     barcode,
   };
 }
@@ -274,7 +330,10 @@ async function isSkuTaken(db: Pool | PoolClient, companyId: string, sku: string,
 // ---------------------------------------------------------------------------
 
 const AUDITED_PRODUCT_COLUMNS =
-  "name, sku, price, stock, status, category_id, description, keywords, is_visible_in_api";
+  "name, sku, price, stock, status, category_id, short_description, description, compare_at_price, " +
+  "slug, seo_title, seo_description, keywords, is_visible_in_api, show_on_site";
+/** Long texts: the log says "changed" instead of copying them. */
+const TEXT_COLUMNS = new Set(["short_description", "description", "seo_description"]);
 
 type AuditedProductFields = {
   name: string;
@@ -283,9 +342,15 @@ type AuditedProductFields = {
   stock: number;
   status: string;
   category_id: string | null;
+  short_description: string | null;
   description: string | null;
+  compare_at_price: number | null;
+  slug: string;
+  seo_title: string | null;
+  seo_description: string | null;
   keywords: string[];
   is_visible_in_api: boolean;
+  show_on_site: boolean;
 };
 
 /**
@@ -319,13 +384,14 @@ function describeProductSave(
   const changes: Record<string, unknown> = {};
   for (const key of Object.keys(after) as Array<keyof AuditedProductFields>) {
     if (JSON.stringify(before[key]) === JSON.stringify(after[key])) continue;
-    changes[key] = key === "description" ? "изменено" : { from: before[key], to: after[key] };
+    changes[key] = TEXT_COLUMNS.has(key) ? "изменено" : { from: before[key], to: after[key] };
   }
   if (variantChange) changes.variants = variantChange;
   if (barcodeChange) changes.barcodes = barcodeChange;
 
   const notes: string[] = [];
   if (changes.price) notes.push(`цена ${before.price} → ${after.price}`);
+  if (changes.compare_at_price) notes.push(`старая цена ${before.compare_at_price ?? "—"} → ${after.compare_at_price ?? "—"}`);
   if (changes.stock) notes.push(`остаток ${before.stock} → ${after.stock}`);
   if (variantChange) notes.push("варианты");
   if (barcodeChange) notes.push("штрих-коды");
@@ -351,7 +417,20 @@ export async function getProductFormData(): Promise<ActionResult<ProductFormData
       listCustomFields(companyId),
       companySkuRule(getPool(), companyId),
     ]);
-    return { companyId, categories, customFields, canAddOptionValues: can(role, "catalog.structure"), ...skuRule };
+    const company = await getPool().query<{ name: string; currency: string }>(
+      "select name, currency from companies where id = $1",
+      [companyId],
+    );
+    return {
+      companyId,
+      categories,
+      customFields,
+      canAddOptionValues: can(role, "catalog.structure"),
+      canViewHistory: can(role, "audit.view"),
+      currency: company.rows[0]?.currency ?? "KGS",
+      companyName: company.rows[0]?.name ?? "",
+      ...skuRule,
+    };
   });
 }
 
@@ -404,7 +483,9 @@ function rawVariantAxes(raw: unknown): string[] {
  * barcode the shop's own EAN-13. Returns the saved id and SKU.
  * The product's stock is the total of its variants (kept by the database).
  */
-export async function saveProduct(input: ProductSaveInput): Promise<ActionResult<{ id: string; sku: string }>> {
+export async function saveProduct(
+  input: ProductSaveInput,
+): Promise<ActionResult<{ id: string; sku: string; slug: string }>> {
   return runAction("Product save error", async () => {
     const context = await requirePermission("catalog.edit");
     const { companyId } = context;
@@ -477,7 +558,18 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
         );
       }
 
+      if (value.slug) {
+        const taken = await client.query<{ name: string }>(
+          "select name from products where company_id = $1 and slug = $2 and ($3::uuid is null or id <> $3::uuid)",
+          [companyId, value.slug, value.productId],
+        );
+        if (taken.rows[0]) {
+          throw new ActionError(`Адрес страницы «${value.slug}» уже у товара «${taken.rows[0].name}».`, 409);
+        }
+      }
+
       let productId: string;
+      let slug: string;
       try {
         const params = [
           companyId,
@@ -489,28 +581,43 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
           value.description,
           value.keywords,
           value.isVisibleInApi,
+          value.shortDescription,
+          value.compareAtPrice,
+          // Null: the database makes the address from the name (products_fill_slug).
+          value.slug,
+          value.seoTitle,
+          value.seoDescription,
+          value.showOnSite,
         ];
         // Stock is not written here: it lives in the variants (see replaceProductVariants below).
         const saved = value.productId
-          ? await client.query<{ id: string }>(
+          ? await client.query<{ id: string; slug: string }>(
               `update products
                set category_id = $2, name = $3, sku = $4, price = $5, status = $6,
-                   description = $7, keywords = $8::text[], is_visible_in_api = $9
-               where id = $10 and company_id = $1
-               returning id`,
+                   description = $7, keywords = $8::text[], is_visible_in_api = $9,
+                   short_description = $10, compare_at_price = $11, slug = $12,
+                   seo_title = $13, seo_description = $14, show_on_site = $15
+               where id = $16 and company_id = $1
+               returning id, slug`,
               [...params, value.productId],
             )
-          : await client.query<{ id: string }>(
+          : await client.query<{ id: string; slug: string }>(
               `insert into products
-                 (company_id, category_id, name, sku, price, status, description, keywords, is_visible_in_api)
-               values ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9)
-               returning id`,
+                 (company_id, category_id, name, sku, price, status, description, keywords, is_visible_in_api,
+                  short_description, compare_at_price, slug, seo_title, seo_description, show_on_site)
+               values ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9, $10, $11, $12, $13, $14, $15)
+               returning id, slug`,
               params,
             );
         if (!saved.rows[0]) throw new ActionError("Товар не найден в текущей компании.", 404);
         productId = saved.rows[0].id;
+        slug = saved.rows[0].slug;
       } catch (error) {
         if ((error as { code?: unknown }).code === "23505") {
+          const constraint = (error as { constraint?: unknown }).constraint;
+          if (constraint === "products_company_slug_key") {
+            throw new ActionError("Такой адрес страницы уже у другого товара. Впишите другой.", 409);
+          }
           throw new ActionError(SKU_TAKEN_ERROR, 409);
         }
         throw error;
@@ -570,9 +677,15 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
         stock: totalStock,
         status: value.status,
         category_id: value.categoryId,
+        short_description: value.shortDescription,
         description: value.description,
+        compare_at_price: value.compareAtPrice,
+        slug,
+        seo_title: value.seoTitle,
+        seo_description: value.seoDescription,
         keywords: value.keywords,
         is_visible_in_api: value.isVisibleInApi,
+        show_on_site: value.showOnSite,
       };
       await recordAudit(
         context,
@@ -580,7 +693,7 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
         client,
       );
 
-      return { id: productId, sku };
+      return { id: productId, sku, slug };
     });
   });
 }
@@ -591,18 +704,14 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
  */
 export async function addProductMedia(input: ProductMediaInput): Promise<ActionResult<ProductMedia>> {
   return runAction("Product media insert error", async () => {
-    const { companyId } = await requirePermission("catalog.edit");
+    const context = await requirePermission("catalog.edit");
+    const { companyId } = context;
 
     const productId = input?.productId;
     if (!isUuid(productId)) throw new ActionError("Товар не найден в текущей компании.", 404);
 
     const mediaType = input.mediaType;
     if (mediaType !== "photo" && mediaType !== "video") throw new ActionError("Неизвестный тип медиа.");
-
-    const sortOrder = Number(input.sortOrder);
-    if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > MAX_INTEGER) {
-      throw new ActionError("Порядок медиа должен быть целым неотрицательным числом.");
-    }
 
     const path = String(input.path ?? "");
     const folder = `${companyId}/${productId}/`;
@@ -612,7 +721,10 @@ export async function addProductMedia(input: ProductMediaInput): Promise<ActionR
     }
 
     const pool = getPool();
-    const product = await pool.query("select id from products where id = $1 and company_id = $2", [productId, companyId]);
+    const product = await pool.query<{ name: string; sku: string }>(
+      "select name, sku from products where id = $1 and company_id = $2",
+      [productId, companyId],
+    );
     if (product.rowCount !== 1) throw new ActionError("Товар не найден в текущей компании.", 404);
 
     const count = await pool.query<{ count: number }>(
@@ -625,25 +737,75 @@ export async function addProductMedia(input: ProductMediaInput): Promise<ActionR
     if (fileSize === null) throw new ActionError("Файл не найден в хранилище. Повторите загрузку.", 404);
 
     const url = mediaPublicUrl(path);
-    const result = await pool.query<ProductMedia>(
-      `insert into product_media
-         (company_id, product_id, media_type, original_url, processed_url, thumbnail_url,
-          file_name, file_size_bytes, status, sort_order)
-       values ($1, $2, $3, $4, $4, $5, $6, $7, 'ready', $8)
-       returning *`,
-      [companyId, productId, mediaType, url, mediaType === "photo" ? url : null, fileName, fileSize, sortOrder],
-    );
-    return result.rows[0];
+    // Photos get light WebP copies; a file sharp cannot read is shown as uploaded.
+    const copies = mediaType === "photo" ? await makeWebpCopies(path) : null;
+    const processedUrl = copies ? mediaPublicUrl(copies.processedPath) : url;
+    const thumbnailUrl = copies ? mediaPublicUrl(copies.thumbnailPath) : mediaType === "photo" ? url : null;
+
+    return withTransaction(async (client) => {
+      // The new file goes to the end of the gallery; the first photo is the main one.
+      const result = await client.query<ProductMedia>(
+        `insert into product_media
+           (company_id, product_id, media_type, original_url, processed_url, thumbnail_url,
+            file_name, file_size_bytes, status, sort_order)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, 'ready',
+                 (select coalesce(max(sort_order) + 1, 0) from product_media where product_id = $2 and company_id = $1))
+         returning *`,
+        [companyId, productId, mediaType, url, processedUrl, thumbnailUrl, fileName, fileSize],
+      );
+      const label = `«${product.rows[0].name}» (${product.rows[0].sku})`;
+      await recordAudit(
+        context,
+        {
+          action: "product.media_add",
+          entityType: "product",
+          entityId: productId,
+          summary: `${mediaType === "photo" ? "Добавлено фото" : "Добавлено видео"} товара ${label}`,
+          details: { file: fileName },
+        },
+        client,
+      );
+      return result.rows[0];
+    });
   });
 }
 
 /** Deletes a product_media row of the current company. Missing rows are treated as already removed. */
 export async function removeProductMedia(mediaId: string): Promise<ActionResult<null>> {
   return runAction("Product media delete error", async () => {
-    const { companyId } = await requirePermission("catalog.edit");
+    const context = await requirePermission("catalog.edit");
+    const { companyId } = context;
     if (!isUuid(mediaId)) throw new ActionError("Медиа не найдено.", 404);
 
-    await getPool().query("delete from product_media where id = $1 and company_id = $2", [mediaId, companyId]);
+    await withTransaction(async (client) => {
+      const removed = await client.query<{
+        product_id: string;
+        media_type: MediaType;
+        file_name: string | null;
+        name: string;
+        sku: string;
+      }>(
+        `delete from product_media m
+         using products p
+         where m.id = $1 and m.company_id = $2 and p.id = m.product_id and p.company_id = m.company_id
+         returning m.product_id, m.media_type, m.file_name, p.name, p.sku`,
+        [mediaId, companyId],
+      );
+      const row = removed.rows[0];
+      // Already removed (in another tab): nothing to log.
+      if (!row) return;
+      await recordAudit(
+        context,
+        {
+          action: "product.media_remove",
+          entityType: "product",
+          entityId: row.product_id,
+          summary: `${row.media_type === "photo" ? "Удалено фото" : "Удалено видео"} товара «${row.name}» (${row.sku})`,
+          details: { file: row.file_name },
+        },
+        client,
+      );
+    });
     return null;
   });
 }
