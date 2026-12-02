@@ -1,624 +1,667 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import ExcelJS from "exceljs";
-import { parse as parseCsv } from "papaparse";
 import {
-  AlertTriangle,
   ArrowLeft,
-  ArrowRight,
-  CheckCircle2,
+  Check,
+  ChevronDown,
+  Download,
   FileSpreadsheet,
+  Images,
+  Info,
   Loader2,
   Play,
+  Square,
   UploadCloud,
 } from "lucide-react";
 
-import { categorySelectOptions, fieldAppliesToCategory } from "@/modules/catalog/category-tree";
+import {
+  downloadBlob,
+  fileDate,
+  readTableFile,
+  templateWorkbook,
+  writeWorkbook,
+  sortedFields,
+} from "@/components/import/import-files";
+import { PhotoArchiveImport } from "@/components/import/photo-archive-import";
 import { PageHeader } from "@/components/page-header";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { selectClassName } from "@/components/ui/select-style";
 import { logAppError } from "@/lib/errors";
-import type { Category, CustomField } from "@/types/database";
-
+import { cn } from "@/lib/utils";
+import { MAX_CATEGORY_DEPTH, categorySelectOptions, flattenCategoryTree } from "@/modules/catalog/category-tree";
+import { createCategoriesFromPaths } from "@/modules/catalog/categories.actions";
 import {
-  finishImport as finishImportAction,
+  IMPORT_CATEGORY_PATHS_PER_REQUEST,
+  IMPORT_CHARS_PER_REQUEST,
+  IMPORT_COLUMNS,
+  IMPORT_COLUMN_LABELS,
+  IMPORT_ERRORS_PER_REQUEST,
+  IMPORT_MODES,
+  IMPORT_ROWS_PER_REQUEST,
+  IMPORT_SKUS_PER_REQUEST,
+  MAX_IMPORT_FILE_MB,
+  MAX_IMPORT_ROWS,
+  categoryPathKey,
+  guessImportMapping,
+  importCellProblem,
+  importFieldProblem,
+  isImportColumn,
+  normalizeHeader,
+  splitCategoryPath,
+  type ImportColumn,
+  type ImportMode,
+} from "@/modules/catalog/import-columns";
+import {
+  finishImport,
   importProductsChunk,
   loadImportReferenceData,
+  lookupImportSkus,
   recordImportErrors,
   startImport,
   type ImportErrorItem,
   type ImportProductRow,
 } from "@/modules/catalog/import.actions";
+import type { Category, CustomField } from "@/types/database";
 
-type ImportRow = Record<string, string>;
-type ImportResult = {
-  totalRows: number;
-  successRows: number;
-  createdRows: number;
-  updatedRows: number;
+const STEPS = ["Файл", "Колонки и категории", "Проверка", "Запись", "Фото архивом"];
+const PHOTO_STEP = 4;
+const NEW_CATEGORY = "__new__";
+const ERRORS_SHOWN = 200;
+const EXAMPLE_ROWS = 200;
+
+type FileRow = { line: number; cells: string[] };
+type ParsedFile = { name: string; size: number; headers: string[]; rows: FileRow[]; lastLine: number };
+
+type FileCategory = {
+  key: string;
+  names: string[];
+  label: string;
+  rows: number;
+  matchId: string | null;
+};
+
+type CheckResult = {
+  creates: number;
+  updates: number;
+  skips: number;
   errorRows: number;
+  /** File lines that go to the server: rows to write and rows the mode skips (the server counts them). */
+  writeLines: Set<number>;
   errors: ImportErrorItem[];
 };
 
-const steps = [
-  "Загрузка файла",
-  "Предпросмотр данных",
-  "Сопоставление колонок",
-  "Проверка ошибок",
-  "Результат импорта",
-];
+type WriteState = {
+  phase: "running" | "done" | "stopped" | "failed";
+  total: number;
+  processed: number;
+  created: number;
+  updated: number;
+  skipped: number;
+  categoriesCreated: number;
+  errors: ImportErrorItem[];
+  startedAt: number;
+  message: string | null;
+};
 
-const standardFields = [
-  { value: "name", label: "name", type: "Системное" },
-  { value: "sku", label: "sku", type: "Системное" },
-  { value: "category", label: "category", type: "Системное" },
-  { value: "price", label: "price", type: "Системное" },
-  { value: "stock", label: "stock", type: "Системное" },
-  { value: "description", label: "description", type: "Системное" },
-  { value: "keywords", label: "keywords", type: "Системное" },
-  { value: "status", label: "status", type: "Системное" },
-];
+const number = (value: number) => value.toLocaleString("ru-RU");
 
-const selectClass = selectClassName;
-const MAX_IMPORT_FILE_SIZE_BYTES = 10 * 1024 * 1024;
-const MAX_IMPORT_ROWS = 5000;
-// Limits of one server action call (see ./actions.ts). Batches are also cut by size so a
-// request stays well under the 1 MB server action body limit.
-const MAX_PRODUCTS_PER_REQUEST = 200;
-const MAX_ERRORS_PER_REQUEST = 1000;
-const MAX_REQUEST_CHARS = 300_000;
-const MAX_ERROR_VALUE_LENGTH = 1000;
+function plural(count: number, one: string, few: string, many: string) {
+  const tens = count % 100;
+  const units = count % 10;
+  if (tens >= 11 && tens <= 14) return many;
+  if (units === 1) return one;
+  if (units >= 2 && units <= 4) return few;
+  return many;
+}
 
 function formatFileSize(size: number) {
-  if (size < 1024 * 1024) {
-    return `${Math.max(1, Math.round(size / 1024))} KB`;
-  }
-
-  return `${(size / 1024 / 1024).toFixed(1)} MB`;
-}
-
-function normalize(value: string) {
-  return value.trim().toLowerCase();
-}
-
-function getCell(row: ImportRow, column: string | undefined) {
-  return column ? String(row[column] ?? "").trim() : "";
+  return size < 1024 * 1024
+    ? `${Math.max(1, Math.round(size / 1024))} КБ`
+    : `${(size / 1024 / 1024).toFixed(1).replace(".", ",")} МБ`;
 }
 
 function chunkBySize<T>(items: T[], maxItems: number, maxChars: number) {
   const chunks: T[][] = [];
   let current: T[] = [];
-  let currentChars = 0;
-
+  let chars = 0;
   for (const item of items) {
-    const itemChars = JSON.stringify(item).length;
-
-    if (current.length > 0 && (current.length >= maxItems || currentChars + itemChars > maxChars)) {
+    const size = JSON.stringify(item).length;
+    if (current.length > 0 && (current.length >= maxItems || chars + size > maxChars)) {
       chunks.push(current);
       current = [];
-      currentChars = 0;
+      chars = 0;
     }
-
     current.push(item);
-    currentChars += itemChars;
+    chars += size;
   }
-
-  if (current.length > 0) {
-    chunks.push(current);
-  }
-
+  if (current.length > 0) chunks.push(current);
   return chunks;
 }
 
-function cellToString(value: unknown) {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "object") {
-    if ("text" in value && typeof value.text === "string") return value.text;
-    if ("result" in value) return cellToString(value.result);
-    if ("richText" in value && Array.isArray(value.richText)) {
-      return value.richText.map((item) => typeof item?.text === "string" ? item.text : "").join("");
-    }
+/** The file's table: the first non-empty row is the header; empty rows are left out, Excel row numbers kept. */
+function toParsedFile(file: File, table: string[][]): ParsedFile | string {
+  const headerIndex = table.findIndex((row) => row.some((cell) => cell.trim()));
+  if (headerIndex < 0) return "Файл пустой.";
+  const width = Math.max(...table.map((row) => row.length));
+  const headers = Array.from({ length: width }, (_, index) => table[headerIndex][index]?.trim() || `Колонка ${index + 1}`);
+  const rows: FileRow[] = [];
+  for (let index = headerIndex + 1; index < table.length; index += 1) {
+    const cells = table[index] ?? [];
+    if (cells.some((cell) => cell.trim())) rows.push({ line: index + 1, cells });
   }
-  return String(value).trim();
+  if (rows.length === 0) return "В файле нет строк с товарами — только заголовок.";
+  if (rows.length > MAX_IMPORT_ROWS) {
+    return `В файле ${number(rows.length)} строк, за раз — не больше ${number(MAX_IMPORT_ROWS)}. Разделите файл на части.`;
+  }
+  return { name: file.name, size: file.size, headers, rows, lastLine: rows[rows.length - 1].line };
 }
 
-async function parseImportFile(file: File) {
-  if (/\.csv$/i.test(file.name)) {
-    const csv = await file.text();
-    const result = parseCsv<string[]>(csv, { skipEmptyLines: true });
-    if (result.errors.length > 0) throw new Error(result.errors[0]?.message ?? "CSV parse error.");
-    return result.data.map((row) => row.map(cellToString));
-  }
+function cell(row: FileRow, index: number) {
+  return index >= 0 ? (row.cells[index] ?? "").trim() : "";
+}
 
-  const data = await file.arrayBuffer();
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(data);
-  const sheet = workbook.worksheets[0];
-  if (!sheet) return [];
-  const rows: string[][] = [];
-  sheet.eachRow({ includeEmpty: true }, (row) => {
-    const values = Array.isArray(row.values) ? row.values.slice(1) : [];
-    rows.push(values.map(cellToString));
+/** Distinct categories of the file with the matching category of the catalog, if any. */
+function fileCategoriesOf(parsed: ParsedFile | null, index: number, categories: Category[]): FileCategory[] {
+  if (!parsed || index < 0) return [];
+  const flat = flattenCategoryTree(categories);
+  const byPath = new Map(flat.map((row) => [categoryPathKey(row.path), row.id]));
+  // A plain name ("Кроссовки") matches a category with that name, the shallowest first.
+  const byName = new Map<string, string>();
+  [...flat].sort((a, b) => a.depth - b.depth).forEach((row) => {
+    const key = normalizeHeader(row.name);
+    if (!byName.has(key)) byName.set(key, row.id);
   });
-  return rows;
-}
 
-function guessMapping(columns: string[], customFields: CustomField[]) {
-  const aliases: Record<string, string[]> = {
-    name: ["name", "название", "товар", "наименование"],
-    sku: ["sku", "артикул", "код"],
-    category: ["category", "категория"],
-    price: ["price", "цена"],
-    stock: ["stock", "остаток", "количество"],
-    description: ["description", "описание"],
-    keywords: ["keywords", "ключевые слова"],
-    status: ["status", "статус"],
-  };
-
-  return columns.reduce<Record<string, string>>((acc, column) => {
-    const normalizedColumn = normalize(column);
-    const standardField = standardFields.find((field) =>
-      aliases[field.value]?.some((alias) => normalizedColumn.includes(alias)),
-    );
-    const customField = customFields.find(
-      (field) => normalizedColumn === normalize(field.key) || normalizedColumn === normalize(field.name),
-    );
-
-    acc[column] = standardField?.value ?? (customField ? `custom_field:${customField.key}` : "");
-    return acc;
-  }, {});
-}
-
-function findMappedColumn(mapping: Record<string, string>, field: string) {
-  return Object.entries(mapping).find(([, mappedField]) => mappedField === field)?.[0];
-}
-
-function normalizePath(value: string) {
-  return value
-    .split(/[/>›]/)
-    .map((part) => normalize(part))
-    .filter(Boolean)
-    .join("/");
-}
-
-function buildCategoryMapping(rows: ImportRow[], categoryColumn: string | undefined, categories: Category[]) {
-  if (!categoryColumn) {
-    return {};
+  const found = new Map<string, FileCategory>();
+  for (const row of parsed.rows) {
+    const value = cell(row, index);
+    if (!value) continue;
+    const names = splitCategoryPath(value);
+    if (names.length === 0) continue;
+    const key = categoryPathKey(names);
+    const entry = found.get(key);
+    if (entry) {
+      entry.rows += 1;
+      continue;
+    }
+    const matchId = byPath.get(key) ?? (names.length === 1 ? (byName.get(normalizeHeader(names[0])) ?? null) : null);
+    found.set(key, { key, names, label: names.join(" / "), rows: 1, matchId });
   }
-
-  // "Обувь / Кроссовки", "Обувь > Кроссовки" and "Обувь › Кроссовки" match the full path; a plain name
-  // matches the first category with that name.
-  const byPath = new Map(categorySelectOptions(categories).map((option) => [normalizePath(option.path), option.id]));
-  return Array.from(new Set(rows.map((row) => getCell(row, categoryColumn)).filter(Boolean))).reduce<Record<string, string>>(
-    (acc, categoryName) => {
-      const pathMatch = /[/>›]/.test(categoryName) ? byPath.get(normalizePath(categoryName)) : undefined;
-      const matchedCategory = categories.find((category) => normalize(category.name) === normalize(categoryName));
-      acc[categoryName] = pathMatch ?? matchedCategory?.id ?? "";
-      return acc;
-    },
-    {},
-  );
+  return [...found.values()].sort((a, b) => Number(Boolean(a.matchId)) - Number(Boolean(b.matchId)) || b.rows - a.rows);
 }
 
 export default function ImportPage() {
   const inputRef = useRef<HTMLInputElement>(null);
+  const stopRef = useRef(false);
   const [step, setStep] = useState(0);
-  const [selectedFile, setSelectedFile] = useState<{ file: File; name: string; size: string } | null>(null);
-  const [columns, setColumns] = useState<string[]>([]);
-  const [rows, setRows] = useState<ImportRow[]>([]);
-  const [mapping, setMapping] = useState<Record<string, string>>({});
-  const [categoryMapping, setCategoryMapping] = useState<Record<string, string>>({});
-  const [defaultCategoryId, setDefaultCategoryId] = useState("");
   const [categories, setCategories] = useState<Category[]>([]);
-  const categoryOptions = useMemo(() => categorySelectOptions(categories), [categories]);
-  const [customFields, setCustomFields] = useState<CustomField[]>([]);
-  const [validationErrors, setValidationErrors] = useState<ImportErrorItem[]>([]);
-  const [result, setResult] = useState<ImportResult | null>(null);
+  const [fields, setFields] = useState<CustomField[]>([]);
+  const [canCreateCategories, setCanCreateCategories] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
-  const [isBusy, setIsBusy] = useState(false);
+  const [isReading, setIsReading] = useState(false);
+  const [parsed, setParsed] = useState<ParsedFile | null>(null);
+  const [targets, setTargets] = useState<string[]>([]);
+  const [mode, setMode] = useState<ImportMode>("upsert");
+  const [decisions, setDecisions] = useState<Record<string, string>>({});
+  const [defaultCategoryId, setDefaultCategoryId] = useState("");
+  const [mappingError, setMappingError] = useState<string | null>(null);
+  const [isChecking, setIsChecking] = useState(false);
+  const [check, setCheck] = useState<CheckResult | null>(null);
+  const [write, setWrite] = useState<WriteState | null>(null);
 
-  const progress = useMemo(() => ((step + 1) / steps.length) * 100, [step]);
-  const systemFields = useMemo(
-    () => [
-      { value: "", label: "Не импортировать", type: "—" },
-      ...standardFields,
-      ...customFields.map((field) => ({
-        value: `custom_field:${field.key}`,
-        label: `custom_field: ${field.key}`,
-        type: "Пользовательское",
-      })),
-    ],
-    [customFields],
+  const categoryOptions = useMemo(() => categorySelectOptions(categories), [categories]);
+  const fieldsById = useMemo(() => new Map(fields.map((field) => [field.id, field])), [fields]);
+  const productColumns = useMemo(
+    () =>
+      targets.flatMap((target, index) => (isImportColumn(target) ? [{ key: target as ImportColumn, index }] : [])),
+    [targets],
   );
-  const categoryColumn = useMemo(() => findMappedColumn(mapping, "category"), [mapping]);
-  const fileCategories = useMemo(() => {
-    if (!categoryColumn) {
-      return [];
-    }
+  const fieldColumns = useMemo(
+    () =>
+      targets.flatMap((target, index) => {
+        const field = target.startsWith("field:") ? fieldsById.get(target.slice(6)) : undefined;
+        return field ? [{ field, index }] : [];
+      }),
+    [targets, fieldsById],
+  );
+  const indexOf = useCallback((key: ImportColumn) => targets.indexOf(key), [targets]);
+  const categoryIndex = indexOf("category");
+  const fileCategories = useMemo(
+    () => fileCategoriesOf(parsed, categoryIndex, categories),
+    [parsed, categoryIndex, categories],
+  );
+  const writing = write?.phase === "running";
 
-    return Array.from(new Set(rows.map((row) => getCell(row, categoryColumn)).filter(Boolean))).sort((first, second) =>
-      first.localeCompare(second, "ru"),
-    );
-  }, [categoryColumn, rows]);
-  const hasUnmappedCategories = useMemo(() => {
-    if (!categoryColumn) {
-      return !defaultCategoryId;
-    }
-
-    return fileCategories.some((category) => !categoryMapping[category]);
-  }, [categoryColumn, categoryMapping, defaultCategoryId, fileCategories]);
-
-  const loadReferenceData = useCallback(async () => {
-    const referenceResult = await loadImportReferenceData();
-
-    if (!referenceResult.ok) {
-      setPageError(referenceResult.error);
-      setCategories([]);
-      setCustomFields([]);
+  const loadReference = useCallback(async () => {
+    const result = await loadImportReferenceData();
+    if (!result.ok) {
+      setPageError(result.error);
       return;
     }
-
-    setCategories(referenceResult.data.categories);
-    setCustomFields(referenceResult.data.customFields);
+    setCategories(result.data.categories);
+    setFields(result.data.customFields);
+    setCanCreateCategories(result.data.canCreateCategories);
   }, []);
 
   useEffect(() => {
-    void loadReferenceData();
-  }, [loadReferenceData]);
+    void loadReference();
+  }, [loadReference]);
+
+  // A new file or a new category column: new categories are created unless chosen otherwise.
+  useEffect(() => {
+    setDecisions((current) => {
+      const next: Record<string, string> = {};
+      for (const item of fileCategories) {
+        const canCreate = canCreateCategories && item.names.length <= MAX_CATEGORY_DEPTH;
+        next[item.key] = current[item.key] ?? item.matchId ?? (canCreate ? NEW_CATEGORY : "");
+      }
+      return next;
+    });
+  }, [fileCategories, canCreateCategories]);
+
+  useEffect(() => {
+    if (!writing) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [writing]);
+
+  async function downloadTemplate() {
+    downloadBlob(await templateWorkbook(fields), "shablon-importa-tovarov.xlsx");
+  }
 
   async function chooseFile(file: File | undefined) {
-    if (!file) {
-      return;
-    }
-
+    if (!file) return;
     setPageError(null);
-    setValidationErrors([]);
-    setResult(null);
-
     if (!/\.(xlsx|csv)$/i.test(file.name)) {
-      setPageError("Поддерживаются только .xlsx и .csv файлы.");
+      setPageError("Подойдёт файл .xlsx или .csv. Старый .xls откройте в Excel и сохраните как .xlsx.");
       return;
     }
-
-    if (file.size > MAX_IMPORT_FILE_SIZE_BYTES) {
-      setPageError("Файл слишком большой. Максимальный размер импорта: 10 MB.");
+    if (file.size > MAX_IMPORT_FILE_MB * 1024 * 1024) {
+      setPageError(`Файл больше ${MAX_IMPORT_FILE_MB} МБ. Разделите его на части.`);
       return;
     }
-
-    setIsBusy(true);
-
+    setIsReading(true);
     try {
-      const rawRows = await parseImportFile(file);
-      const header = (rawRows[0] ?? []).map((value) => String(value).trim()).filter(Boolean);
-      const parsedRows = rawRows
-        .slice(1)
-        .map((rawRow) =>
-          header.reduce<ImportRow>((acc, column, index) => {
-            acc[column] = String(rawRow[index] ?? "").trim();
-            return acc;
-          }, {}),
-        )
-        .filter((row) => Object.values(row).some((value) => value.trim()));
-
-      if (parsedRows.length > MAX_IMPORT_ROWS) {
-        setPageError(`Слишком много строк. Максимум для одного импорта: ${MAX_IMPORT_ROWS}.`);
+      const result = toParsedFile(file, await readTableFile(file));
+      if (typeof result === "string") {
+        setPageError(result);
         return;
       }
-
-      if (header.length === 0 || parsedRows.length === 0) {
-        setPageError("Файл пустой или не содержит строк для импорта.");
-        return;
-      }
-
-      setSelectedFile({ file, name: file.name, size: formatFileSize(file.size) });
-      setColumns(header);
-      setRows(parsedRows);
-      const guessedMapping = guessMapping(header, customFields);
-      const guessedCategoryColumn = findMappedColumn(guessedMapping, "category");
-      setMapping(guessedMapping);
-      setCategoryMapping(buildCategoryMapping(parsedRows, guessedCategoryColumn, categories));
+      setParsed(result);
+      const guessed = guessImportMapping(result.headers, fields);
+      setTargets(result.headers.map((header) => guessed[header] ?? ""));
+      setDecisions({});
       setDefaultCategoryId("");
+      setCheck(null);
+      setWrite(null);
+      setMappingError(null);
       setStep(1);
     } catch (error) {
       logAppError("Import file parse error", error);
-      setPageError("Не удалось прочитать файл.");
+      setPageError("Не удалось прочитать файл. Откройте его в Excel и сохраните заново как .xlsx.");
     } finally {
-      setIsBusy(false);
+      setIsReading(false);
+      if (inputRef.current) inputRef.current.value = "";
     }
   }
 
-  function validateRows() {
-    const errors: ImportErrorItem[] = [];
-    const nameColumn = findMappedColumn(mapping, "name");
-    const skuColumn = findMappedColumn(mapping, "sku");
-    const priceColumn = findMappedColumn(mapping, "price");
-    const stockColumn = findMappedColumn(mapping, "stock");
-    const seenSkus = new Set<string>();
-
-    rows.forEach((row, index) => {
-      const rowNumber = index + 2;
-      const name = getCell(row, nameColumn);
-      const sku = getCell(row, skuColumn).toUpperCase();
-      const category = getCell(row, categoryColumn);
-      const price = getCell(row, priceColumn);
-      const stock = getCell(row, stockColumn);
-
-      if (!name) {
-        errors.push({ row: rowNumber, field: "name", value: "", error: "Название товара обязательно." });
-      }
-
-      if (sku) {
-        if (seenSkus.has(sku)) {
-          errors.push({ row: rowNumber, field: "sku", value: sku, error: "SKU повторяется в файле." });
-        }
-
-        seenSkus.add(sku);
-      }
-
-      if (price && Number.isNaN(Number(price))) {
-        errors.push({ row: rowNumber, field: "price", value: price, error: "Цена должна быть числом." });
-      }
-
-      if (stock && (!Number.isInteger(Number(stock)) || Number(stock) < 0)) {
-        errors.push({ row: rowNumber, field: "stock", value: stock, error: "Остаток должен быть целым числом >= 0." });
-      }
-
-      if (categoryColumn) {
-        if (category && !categoryMapping[category]) {
-          errors.push({ row: rowNumber, field: "category", value: category, error: "Категория не сопоставлена." });
-        }
-      } else if (!defaultCategoryId) {
-        errors.push({ row: rowNumber, field: "category", value: "", error: "Выберите категорию для всех товаров." });
-      }
-
-      const rowCategoryId = (categoryColumn ? categoryMapping[category] : defaultCategoryId) || null;
-      customFields
-        .filter((field) => field.is_required && fieldAppliesToCategory(field, rowCategoryId, categories))
-        .forEach((field) => {
-          const column = findMappedColumn(mapping, `custom_field:${field.key}`);
-          const value = getCell(row, column);
-
-          if (!value) {
-            errors.push({
-              row: rowNumber,
-              field: field.key,
-              value: "",
-              error: "Обязательное пользовательское поле не заполнено.",
-            });
-          }
-        });
-    });
-
-    setValidationErrors(errors);
-    return errors;
+  function setTarget(index: number, target: string) {
+    setTargets((current) => current.map((value, position) => (position === index ? target : value === target && target ? "" : value)));
+    setCheck(null);
+    setMappingError(null);
   }
 
-  function runValidation() {
-    if (hasUnmappedCategories) {
-      alert("Есть несопоставленные категории. Выберите категорию в системе для каждой категории из файла.");
+  /** Every row checked with the server's rules, then the SKUs compared with the catalog. */
+  async function runCheck() {
+    if (!parsed) return;
+    const skuIndex = indexOf("sku");
+    const nameIndex = indexOf("name");
+    const barcodeIndex = indexOf("barcode");
+    if (productColumns.length + fieldColumns.length === 0) {
+      setMappingError("Выберите, какие колонки загружать.");
+      return;
     }
-
-    setPageError(null);
-    validateRows();
-    setStep(3);
-  }
-
-  async function runImport() {
-    if (hasUnmappedCategories) {
-      alert("Есть несопоставленные категории. Выберите категорию в системе для каждой категории из файла.");
+    if (mode === "update" && skuIndex < 0) {
+      setMappingError("Чтобы обновлять товары, нужна колонка «Артикул»: по ней узнаём товар.");
+      return;
+    }
+    if (skuIndex < 0 && nameIndex < 0) {
+      setMappingError("Нужна колонка «Название» или «Артикул».");
+      return;
+    }
+    if (productColumns.length === 1 && skuIndex >= 0 && fieldColumns.length === 0) {
+      setMappingError("Кроме артикула, выберите хотя бы одну колонку, которую загружать.");
       return;
     }
 
-    setIsBusy(true);
-    setPageError(null);
-
-    const errors = validateRows();
-    const invalidRows = new Set(errors.map((error) => error.row));
-    const nameColumn = findMappedColumn(mapping, "name");
-    const skuColumn = findMappedColumn(mapping, "sku");
-    const priceColumn = findMappedColumn(mapping, "price");
-    const stockColumn = findMappedColumn(mapping, "stock");
-    const descriptionColumn = findMappedColumn(mapping, "description");
-    const keywordsColumn = findMappedColumn(mapping, "keywords");
-    const statusColumn = findMappedColumn(mapping, "status");
-    const customFieldColumns = customFields.map((field) => ({
-      field,
-      column: findMappedColumn(mapping, `custom_field:${field.key}`),
-    }));
-    const productRows: ImportProductRow[] = [];
-    const processingErrors: ImportErrorItem[] = [];
-
-    rows.forEach((row, index) => {
-      const rowNumber = index + 2;
-
-      if (invalidRows.has(rowNumber)) {
-        return;
-      }
-
-      const categoryName = getCell(row, categoryColumn);
-      const mappedCategoryId = categoryColumn ? categoryMapping[categoryName] : defaultCategoryId;
-      const productRow: ImportProductRow = {
-        rowNumber,
-        name: getCell(row, nameColumn),
-        sku: getCell(row, skuColumn),
-        categoryId: mappedCategoryId || null,
-        price: getCell(row, priceColumn),
-        stock: getCell(row, stockColumn),
-        status: getCell(row, statusColumn),
-        description: getCell(row, descriptionColumn),
-        keywords: getCell(row, keywordsColumn),
-        customValues: customFieldColumns.flatMap(({ field, column }) => {
-          const value = getCell(row, column);
-          return column && value ? [{ fieldId: field.id, value }] : [];
-        }),
+    setMappingError(null);
+    setIsChecking(true);
+    setStep(2);
+    try {
+      const errors: ImportErrorItem[] = [];
+      const badLines = new Set<number>();
+      const skuLines = new Map<string, number>();
+      const barcodeLines = new Map<string, number>();
+      const fail = (line: number, field: string, value: string, error: string) => {
+        errors.push({ row: line, field, value, error });
+        badLines.add(line);
       };
 
-      if (JSON.stringify(productRow).length > MAX_REQUEST_CHARS) {
-        processingErrors.push({
-          row: rowNumber,
-          field: "product",
-          value: productRow.sku,
-          error: "Строка слишком большая для импорта.",
-        });
-        invalidRows.add(rowNumber);
-        return;
+      for (const row of parsed.rows) {
+        for (const { key, index } of productColumns) {
+          const value = cell(row, index);
+          const problem = value ? importCellProblem(key, value) : null;
+          if (problem) fail(row.line, IMPORT_COLUMN_LABELS[key], value, problem);
+        }
+        for (const { field, index } of fieldColumns) {
+          const value = cell(row, index);
+          const problem = value ? importFieldProblem(field, value) : null;
+          if (problem) fail(row.line, field.name, value, problem);
+        }
+        const sku = cell(row, skuIndex).toUpperCase();
+        if (sku) {
+          const first = skuLines.get(sku);
+          if (first) fail(row.line, "Артикул", sku, `Артикул повторяется в файле (строка ${first}).`);
+          else skuLines.set(sku, row.line);
+        }
+        const barcode = cell(row, barcodeIndex).replace(/\s+/g, "");
+        if (barcode) {
+          const first = barcodeLines.get(barcode);
+          if (first) fail(row.line, "Штрих-код", barcode, `Штрих-код повторяется в файле (строка ${first}).`);
+          else barcodeLines.set(barcode, row.line);
+        }
       }
 
-      productRows.push(productRow);
-    });
-
-    // Rows with an SKU from the file are saved first, so SKUs generated for the other rows
-    // never collide with an SKU that appears later in the file.
-    const orderedRows = [...productRows.filter((row) => row.sku), ...productRows.filter((row) => !row.sku)];
-    let importId: string | null = null;
-    let createdRows = 0;
-    let updatedRows = 0;
-
-    function stopImport(message: string) {
-      setPageError(message);
-
-      if (importId) {
-        void finishImportAction(importId, true);
+      const existing = new Set<string>();
+      const variants = new Map<string, string>();
+      const skus = [...skuLines.keys()];
+      for (let start = 0; start < skus.length; start += IMPORT_SKUS_PER_REQUEST) {
+        const result = await lookupImportSkus(skus.slice(start, start + IMPORT_SKUS_PER_REQUEST));
+        if (!result.ok) {
+          setPageError(result.error);
+          setStep(1);
+          return;
+        }
+        result.data.existing.forEach((sku) => existing.add(sku));
+        result.data.variants.forEach((item) => variants.set(item.sku, item.productName));
       }
 
-      setIsBusy(false);
+      let creates = 0;
+      let updates = 0;
+      let skips = 0;
+      const writeLines = new Set<number>();
+      for (const row of parsed.rows) {
+        if (badLines.has(row.line)) continue;
+        const sku = cell(row, skuIndex).toUpperCase();
+        const known = Boolean(sku) && existing.has(sku);
+        const variantOf = sku && !known ? variants.get(sku) : undefined;
+        if (variantOf) {
+          fail(row.line, "Артикул", sku, `Это артикул варианта товара «${variantOf}». Варианты меняются в карточке товара.`);
+          continue;
+        }
+        if (mode === "update" && !known) {
+          if (sku) {
+            skips += 1;
+            writeLines.add(row.line);
+          } else fail(row.line, "Артикул", "", "Нет артикула: непонятно, какой товар обновить.");
+          continue;
+        }
+        if (mode === "create" && known) {
+          skips += 1;
+          writeLines.add(row.line);
+          continue;
+        }
+        if (!known && !cell(row, nameIndex)) {
+          fail(row.line, "Название", "", "Для нового товара нужно название.");
+          continue;
+        }
+        writeLines.add(row.line);
+        if (known) updates += 1;
+        else creates += 1;
+      }
+
+      errors.sort((a, b) => a.row - b.row);
+      setCheck({ creates, updates, skips, errorRows: badLines.size, writeLines, errors });
+    } catch (error) {
+      logAppError("Import check error", error);
+      setPageError("Не удалось проверить файл. Попробуйте ещё раз.");
+      setStep(1);
+    } finally {
+      setIsChecking(false);
     }
+  }
+
+  async function runWrite() {
+    if (!parsed || !check || check.creates + check.updates === 0) return;
+    stopRef.current = false;
+    const state: WriteState = {
+      phase: "running",
+      total: check.writeLines.size,
+      processed: 0,
+      created: 0,
+      updated: 0,
+      skipped: 0,
+      categoriesCreated: 0,
+      errors: [...check.errors],
+      startedAt: Date.now(),
+      message: null,
+    };
+    const publish = () => setWrite({ ...state, errors: [...state.errors] });
+    publish();
+    setStep(3);
+
+    let importId: string | null = null;
+    const failWith = async (message: string) => {
+      state.phase = "failed";
+      state.message = message;
+      publish();
+      if (importId) await finishImport(importId, true);
+    };
 
     try {
-      const started = await startImport({ fileName: selectedFile?.name ?? "import", totalRows: rows.length });
+      const rowsToWrite = parsed.rows.filter((row) => check.writeLines.has(row.line));
 
-      if (!started.ok) {
-        stopImport(started.error);
-        return;
-      }
-
-      importId = started.data.importId;
-
-      const errorPayload = [...errors, ...processingErrors].map((error) => ({
-        ...error,
-        value: error.value.slice(0, MAX_ERROR_VALUE_LENGTH),
-      }));
-
-      for (const batch of chunkBySize(errorPayload, MAX_ERRORS_PER_REQUEST, MAX_REQUEST_CHARS)) {
-        const recorded = await recordImportErrors(importId, batch);
-
-        if (!recorded.ok) {
-          stopImport(recorded.error);
+      // 1. Categories the file brings: created now, under the owner's or administrator's permission.
+      const resolved: Record<string, string> = { ...decisions };
+      const neededKeys = new Set(rowsToWrite.map((row) => categoryPathKey(splitCategoryPath(cell(row, categoryIndex)))));
+      const toCreate = fileCategories.filter((item) => decisions[item.key] === NEW_CATEGORY && neededKeys.has(item.key));
+      let tree = categories;
+      for (let start = 0; start < toCreate.length; start += IMPORT_CATEGORY_PATHS_PER_REQUEST) {
+        const batch = toCreate.slice(start, start + IMPORT_CATEGORY_PATHS_PER_REQUEST);
+        const created = await createCategoriesFromPaths(batch.map((item) => item.names));
+        if (!created.ok) {
+          await failWith(created.error);
           return;
         }
+        tree = created.data.categories;
+        state.categoriesCreated += created.data.created;
       }
-
-      for (const batch of chunkBySize(orderedRows, MAX_PRODUCTS_PER_REQUEST, MAX_REQUEST_CHARS)) {
-        const saved = await importProductsChunk(importId, batch);
-
-        if (!saved.ok) {
-          stopImport(saved.error);
-          return;
-        }
-
-        createdRows += saved.data.created;
-        updatedRows += saved.data.updated;
-        saved.data.errors.forEach((error) => {
-          processingErrors.push(error);
-          invalidRows.add(error.row);
+      if (toCreate.length > 0) {
+        setCategories(tree);
+        const byPath = new Map(flattenCategoryTree(tree).map((row) => [categoryPathKey(row.path), row.id]));
+        toCreate.forEach((item) => {
+          resolved[item.key] = byPath.get(item.key) ?? "";
         });
       }
 
-      const finished = await finishImportAction(importId, false);
+      // 2. Rows: only the file's columns and only filled cells; rows with an SKU first.
+      const payload: ImportProductRow[] = rowsToWrite.map((row) => {
+        const values: Partial<Record<ImportColumn, string>> = {};
+        for (const { key, index } of productColumns) {
+          const value = cell(row, index);
+          if (value && key !== "category") values[key] = value;
+        }
+        const categoryValue = cell(row, categoryIndex);
+        const decided = categoryValue ? resolved[categoryPathKey(splitCategoryPath(categoryValue))] : "";
+        return {
+          rowNumber: row.line,
+          values,
+          categoryId: decided && decided !== NEW_CATEGORY ? decided : null,
+          customValues: fieldColumns
+            .map(({ field, index }) => ({ fieldId: field.id, value: cell(row, index) }))
+            .filter((item) => item.value),
+        };
+      });
+      const ordered = [...payload.filter((row) => row.values.sku), ...payload.filter((row) => !row.values.sku)];
 
-      if (!finished.ok) {
-        setPageError(finished.error);
+      const started = await startImport({
+        fileName: parsed.name,
+        totalRows: parsed.lastLine - 1,
+        mode,
+        columns: [
+          ...productColumns.map(({ key }) => IMPORT_COLUMN_LABELS[key]),
+          ...fieldColumns.map(({ field }) => field.name),
+        ],
+      });
+      if (!started.ok) {
+        await failWith(started.error);
+        return;
       }
+      importId = started.data.importId;
+
+      for (const batch of chunkBySize(check.errors, IMPORT_ERRORS_PER_REQUEST, IMPORT_CHARS_PER_REQUEST)) {
+        const recorded = await recordImportErrors(importId, batch);
+        if (!recorded.ok) {
+          await failWith(recorded.error);
+          return;
+        }
+      }
+
+      for (const batch of chunkBySize(ordered, IMPORT_ROWS_PER_REQUEST, IMPORT_CHARS_PER_REQUEST)) {
+        if (stopRef.current) break;
+        const saved = await importProductsChunk(importId, {
+          mode,
+          defaultCategoryId: defaultCategoryId || null,
+          rows: batch,
+        });
+        if (!saved.ok) {
+          await failWith(saved.error);
+          return;
+        }
+        state.processed += batch.length;
+        state.created += saved.data.created;
+        state.updated += saved.data.updated;
+        state.skipped += saved.data.skipped;
+        state.errors.push(...saved.data.errors);
+        publish();
+      }
+
+      const stopped = stopRef.current;
+      const finished = await finishImport(importId, stopped);
+      state.errors.sort((a, b) => a.row - b.row);
+      state.phase = stopped ? "stopped" : "done";
+      if (!finished.ok) state.message = finished.error;
+      publish();
     } catch (error) {
       logAppError("Import run error", error);
-      stopImport("Не удалось выполнить импорт. Попробуйте ещё раз.");
-      return;
+      await failWith("Связь с сервером прервалась. Записанные строки сохранены — загрузите файл ещё раз, повтор безопасен.");
     }
-
-    processingErrors.sort((first, second) => first.row - second.row);
-    errors.push(...processingErrors);
-
-    const successRows = rows.length - invalidRows.size;
-
-    setResult({
-      totalRows: rows.length,
-      successRows,
-      createdRows,
-      updatedRows,
-      errorRows: errors.length,
-      errors,
-    });
-    setValidationErrors(errors);
-    setStep(4);
-    setIsBusy(false);
   }
 
-  function prevStep() {
-    setStep((current) => Math.max(current - 1, 0));
+  async function downloadErrors(errors: ImportErrorItem[]) {
+    if (!parsed) return;
+    const byLine = new Map<number, string[]>();
+    errors.forEach((error) => byLine.set(error.row, [...(byLine.get(error.row) ?? []), `${error.field}: ${error.error}`]));
+    const rowsByLine = new Map(parsed.rows.map((row) => [row.line, row]));
+    const lines = [...byLine.keys()].sort((a, b) => a - b);
+    const blob = await writeWorkbook([
+      {
+        name: "Строки с ошибками",
+        rows: [
+          ["Строка", ...parsed.headers, "Что не так"],
+          ...lines.map((line) => {
+            const row = rowsByLine.get(line);
+            return [line, ...parsed.headers.map((_, index) => row?.cells[index] ?? ""), byLine.get(line)!.join("; ")];
+          }),
+        ],
+        widths: [8, ...parsed.headers.map(() => 18), 60],
+      },
+    ]);
+    downloadBlob(blob, `oshibki-importa-${fileDate()}.xlsx`);
   }
 
-  function finishImport() {
+  function startOver() {
+    setParsed(null);
+    setTargets([]);
+    setCheck(null);
+    setWrite(null);
     setStep(0);
-    setSelectedFile(null);
-    setColumns([]);
-    setRows([]);
-    setMapping({});
-    setValidationErrors([]);
-    setResult(null);
+  }
+
+  function goTo(index: number) {
+    if (writing || isChecking || index === step) return;
+    if (index === PHOTO_STEP || index < step || (index === 1 && parsed)) {
+      if (index <= 1) setWrite(null);
+      setStep(index);
+    }
   }
 
   return (
     <>
       <PageHeader
         title="Импорт товаров"
-        description="Товары, цены, остатки и характеристики из файла .xlsx или .csv. Фото и видео не импортируются."
+        description="Товары, цены, остатки и характеристики из Excel или CSV, фото — архивом ZIP."
+        hint={
+          <>
+            <p>
+              До {number(MAX_IMPORT_ROWS)} строк и {MAX_IMPORT_FILE_MB} МБ за раз. Товар узнаём по артикулу; меняются только
+              колонки из файла, пустая ячейка ничего не стирает.
+            </p>
+            <p>Шаблон и выгрузка из «Товаров» — в одних колонках: выгрузите, поправьте в Excel и загрузите обратно.</p>
+          </>
+        }
+        action={
+          <Button variant="outline" onClick={() => void downloadTemplate()}>
+            <Download />
+            Шаблон Excel
+          </Button>
+        }
       />
 
-      {pageError ? (
-        <Card className="mb-6 border-red-100 bg-red-50">
-          <CardContent className="p-5 text-sm text-red-700">{pageError}</CardContent>
-        </Card>
-      ) : null}
-
-      <Card className="mb-6">
-        <CardContent className="p-5">
-          <div className="mb-4 h-2 overflow-hidden rounded-full bg-slate-100">
-            <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${progress}%` }} />
-          </div>
-          <div className="grid gap-3 md:grid-cols-5">
-            {steps.map((label, index) => (
-              <div
-                key={label}
-                className={`rounded-lg border p-3 ${
-                  index === step
-                    ? "border-blue-200 bg-blue-50 text-blue-700"
-                    : index < step
-                      ? "border-emerald-100 bg-emerald-50 text-emerald-700"
-                      : "bg-white text-muted-foreground"
-                }`}
+      <div className="mb-4 grid gap-1.5 sm:grid-cols-5">
+        {STEPS.map((label, index) => {
+          const done = index < step && step !== PHOTO_STEP ? true : index < step && index === 3 && write?.phase === "done";
+          const current = index === step;
+          const clickable = !writing && !isChecking && !current && (index === PHOTO_STEP || index < step || (index === 1 && Boolean(parsed)));
+          return (
+            <button
+              key={label}
+              type="button"
+              disabled={!clickable}
+              onClick={() => goTo(index)}
+              className={cn(
+                "flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-left text-[13px] text-muted-foreground",
+                done && "border-emerald-200 bg-emerald-50 text-emerald-700",
+                current && "border-blue-100 bg-blue-50 font-semibold text-blue-700",
+                clickable && "hover:border-blue-200",
+              )}
+            >
+              <span
+                className={cn(
+                  "flex size-[22px] shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs",
+                  done && "bg-white",
+                  current && "bg-primary text-white",
+                )}
               >
-                <div className="flex items-center gap-2">
-                  <span className="flex size-6 items-center justify-center rounded-full bg-white text-xs font-semibold">
-                    {index + 1}
-                  </span>
-                  <span className="text-sm font-medium">{label}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+                {done ? <Check className="size-3.5" /> : index + 1}
+              </span>
+              <span className="truncate">{label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {pageError ? (
+        <div className="mb-4 rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">{pageError}</div>
+      ) : null}
 
       {step === 0 ? (
         <Card>
-          <CardHeader>
-            <CardTitle>Шаг 1 — Загрузка файла</CardTitle>
-            <CardDescription>Выберите Excel или CSV файл с товарами.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-5">
+          <CardContent className="space-y-4 p-5">
             <input
               ref={inputRef}
               className="hidden"
@@ -627,309 +670,581 @@ export default function ImportPage() {
               onChange={(event) => void chooseFile(event.target.files?.[0])}
             />
             <div
-              className="rounded-lg border border-dashed border-blue-200 bg-blue-50/50 p-8 text-center"
+              className="rounded-xl border-[1.5px] border-dashed border-blue-200 bg-blue-50/40 p-8 text-center"
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => {
                 event.preventDefault();
                 void chooseFile(event.dataTransfer.files[0]);
               }}
             >
-              <div className="mx-auto flex size-12 items-center justify-center rounded-lg bg-white text-primary shadow-soft">
-                <UploadCloud className="size-6" />
+              <div className="mx-auto flex size-12 items-center justify-center rounded-xl bg-white text-primary shadow-soft">
+                {isReading ? <Loader2 className="size-6 animate-spin" /> : <UploadCloud className="size-6" />}
               </div>
-              <h3 className="mt-4 text-sm font-semibold">Перетащите Excel/CSV файл сюда</h3>
-              <p className="mt-1 text-sm text-muted-foreground">Поддерживаются .xlsx и .csv</p>
-              <Button className="mt-4" type="button" onClick={() => inputRef.current?.click()} disabled={isBusy}>
-                {isBusy ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />}
+              <h2 className="mt-3 text-sm font-semibold">{isReading ? "Читаем файл…" : "Перетащите файл Excel или CSV сюда"}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                .xlsx или .csv, до {number(MAX_IMPORT_ROWS)} строк и {MAX_IMPORT_FILE_MB} МБ
+              </p>
+              <Button className="mt-4" type="button" onClick={() => inputRef.current?.click()} disabled={isReading}>
+                <FileSpreadsheet />
                 Выбрать файл
               </Button>
             </div>
-            {selectedFile ? (
-              <div className="flex items-center justify-between rounded-lg border bg-white p-4">
-                <div>
-                  <p className="text-sm font-medium">{selectedFile.name}</p>
-                  <p className="mt-1 text-xs text-muted-foreground">{selectedFile.size}</p>
-                </div>
-                <Badge className="bg-blue-50 text-blue-700">Файл выбран</Badge>
-              </div>
-            ) : null}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+              <p>
+                Колонки как в шаблоне или в выгрузке из{" "}
+                <Link href="/dashboard/products" className="text-primary hover:underline">
+                  «Товаров»
+                </Link>
+                ; другие названия сопоставим на следующем шаге.
+              </p>
+              <Button variant="ghost" size="sm" onClick={() => setStep(PHOTO_STEP)}>
+                <Images />
+                Только фото — архивом ZIP
+              </Button>
+            </div>
           </CardContent>
         </Card>
       ) : null}
 
-      {step === 1 ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Шаг 2 — Предпросмотр данных</CardTitle>
-            <CardDescription>Первые 10 строк файла и найденные колонки.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="mb-4 flex flex-wrap gap-2">
-              {columns.map((column) => (
-                <Badge key={column} className="bg-blue-50 text-blue-700">
-                  {column}
-                </Badge>
-              ))}
-            </div>
-            <div className="overflow-hidden rounded-lg border">
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[860px] border-collapse bg-white text-sm">
-                  <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">
-                    <tr>
-                      {columns.map((column) => (
-                        <th key={column} className="px-4 py-3 font-medium">
-                          {column}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.slice(0, 10).map((row, index) => (
-                      <tr key={index} className="border-t">
-                        {columns.map((column) => (
-                          <td key={column} className="px-4 py-3">
-                            {row[column]}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+      {step === 1 && parsed ? (
+        <MappingStep
+          parsed={parsed}
+          targets={targets}
+          fields={fields}
+          mode={mode}
+          onMode={(value) => {
+            setMode(value);
+            setCheck(null);
+          }}
+          onTarget={setTarget}
+          fileCategories={fileCategories}
+          hasCategoryColumn={categoryIndex >= 0}
+          decisions={decisions}
+          onDecision={(key, value) => setDecisions((current) => ({ ...current, [key]: value }))}
+          canCreateCategories={canCreateCategories}
+          categoryOptions={categoryOptions}
+          defaultCategoryId={defaultCategoryId}
+          onDefaultCategory={setDefaultCategoryId}
+          error={mappingError}
+          onBack={() => setStep(0)}
+          onCheck={() => void runCheck()}
+        />
       ) : null}
 
       {step === 2 ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Шаг 3 — Сопоставление колонок</CardTitle>
-            <CardDescription>Свяжите колонки файла с полями системы.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="overflow-hidden rounded-lg border">
-              <table className="w-full border-collapse bg-white text-sm">
-                <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-3 font-medium">Колонка файла</th>
-                    <th className="px-4 py-3 font-medium">Поле системы</th>
-                    <th className="px-4 py-3 font-medium">Тип поля</th>
-                    <th className="px-4 py-3 font-medium">Статус</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {columns.map((column) => {
-                    const selectedField = systemFields.find((field) => field.value === mapping[column]);
+        isChecking || !check ? (
+          <Card>
+            <CardContent className="flex items-center gap-3 p-5 text-sm text-muted-foreground">
+              <Loader2 className="size-5 animate-spin text-primary" />
+              Проверяем строки и сверяем артикулы с каталогом…
+            </CardContent>
+          </Card>
+        ) : (
+          <CheckStep
+            check={check}
+            mode={mode}
+            changedColumns={[
+              ...productColumns.filter(({ key }) => key !== "sku").map(({ key }) => IMPORT_COLUMN_LABELS[key]),
+              ...fieldColumns.map(({ field }) => field.name),
+            ]}
+            newCategories={fileCategories.filter((item) => decisions[item.key] === NEW_CATEGORY).length}
+            onDownloadErrors={() => void downloadErrors(check.errors)}
+            onBack={() => setStep(1)}
+            onWrite={() => void runWrite()}
+          />
+        )
+      ) : null}
 
-                    return (
-                      <tr key={column} className="border-t">
-                        <td className="px-4 py-3 font-medium">{column}</td>
-                        <td className="px-4 py-3">
-                          <select
-                            className={selectClass}
-                            disabled={isBusy}
-                            value={mapping[column] ?? ""}
-                            onChange={(event) => {
-                              const nextMapping = { ...mapping, [column]: event.target.value };
-                              const nextCategoryColumn = findMappedColumn(nextMapping, "category");
+      {step === 3 && write ? (
+        <WriteStep
+          write={write}
+          onStop={() => {
+            stopRef.current = true;
+          }}
+          onDownloadErrors={() => void downloadErrors(write.errors)}
+          onPhotos={() => setStep(PHOTO_STEP)}
+          onAgain={startOver}
+        />
+      ) : null}
 
-                              setMapping(nextMapping);
-                              setCategoryMapping(buildCategoryMapping(rows, nextCategoryColumn, categories));
-                              setDefaultCategoryId("");
-                            }}
-                          >
-                            {systemFields.map((field) => (
-                              <option key={field.value} value={field.value}>
-                                {field.label}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="px-4 py-3 text-muted-foreground">{selectedField?.type ?? "—"}</td>
-                        <td className="px-4 py-3">
-                          <Badge className={mapping[column] ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-700"}>
-                            {mapping[column] ? "Сопоставлено" : "Пропуск"}
-                          </Badge>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <div className="mt-6 rounded-lg border bg-white">
-              <div className="border-b p-4">
-                <h3 className="text-sm font-semibold">Сопоставление категорий</h3>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Категории из файла не создаются автоматически. Выберите существующую категорию в системе.
+      {step === PHOTO_STEP ? (
+        <>
+          <PhotoArchiveImport />
+          <div className="mt-4">
+            <Button variant="outline" onClick={() => setStep(write && write.phase !== "running" ? 3 : parsed ? 1 : 0)}>
+              <ArrowLeft />
+              Назад
+            </Button>
+          </div>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Step 2: columns, mode and categories
+// ---------------------------------------------------------------------------
+
+function MappingStep(props: {
+  parsed: ParsedFile;
+  targets: string[];
+  fields: CustomField[];
+  mode: ImportMode;
+  onMode: (mode: ImportMode) => void;
+  onTarget: (index: number, target: string) => void;
+  fileCategories: FileCategory[];
+  hasCategoryColumn: boolean;
+  decisions: Record<string, string>;
+  onDecision: (key: string, value: string) => void;
+  canCreateCategories: boolean;
+  categoryOptions: Array<{ id: string; label: string; path: string }>;
+  defaultCategoryId: string;
+  onDefaultCategory: (id: string) => void;
+  error: string | null;
+  onBack: () => void;
+  onCheck: () => void;
+}) {
+  const { parsed, targets, fields, mode, fileCategories, decisions } = props;
+  const mapped = targets.filter(Boolean).length;
+  const examples = useMemo(
+    () =>
+      parsed.headers.map((_, index) => {
+        for (const row of parsed.rows.slice(0, EXAMPLE_ROWS)) {
+          const value = cell(row, index);
+          if (value) return value;
+        }
+        return "";
+      }),
+    [parsed],
+  );
+  const matched = fileCategories.filter((item) => item.matchId).length;
+  const tooDeepCount = fileCategories.filter((item) => !item.matchId && item.names.length > MAX_CATEGORY_DEPTH).length;
+  const fresh = fileCategories.length - matched - tooDeepCount;
+  const ordered = sortedFields(fields);
+
+  return (
+    <>
+      <Card className="mb-4">
+        <CardContent className="space-y-2 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                <FileSpreadsheet className="size-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold">{parsed.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  {number(parsed.rows.length)} {plural(parsed.rows.length, "строка", "строки", "строк")} ·{" "}
+                  {parsed.headers.length} {plural(parsed.headers.length, "колонка", "колонки", "колонок")} ·{" "}
+                  {formatFileSize(parsed.size)}
                 </p>
               </div>
-              {categoryColumn ? (
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[620px] border-collapse text-sm">
-                    <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">
-                      <tr>
-                        <th className="px-4 py-3 font-medium">Категория из файла</th>
-                        <th className="px-4 py-3 font-medium">Категория в системе</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {fileCategories.map((categoryName) => (
-                        <tr key={categoryName} className="border-t">
-                          <td className="px-4 py-3 font-medium">{categoryName}</td>
-                          <td className="px-4 py-3">
-                            <select
-                              className={selectClass}
-                              disabled={isBusy || categories.length === 0}
-                              value={categoryMapping[categoryName] ?? ""}
-                              onChange={(event) =>
-                                setCategoryMapping((current) => ({ ...current, [categoryName]: event.target.value }))
-                              }
-                            >
-                              <option value="">Выберите категорию</option>
-                              {categoryOptions.map((option) => (
-                                <option key={option.id} value={option.id}>
-                                  {option.label}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="space-y-2 p-4">
-                  <p className="text-sm text-muted-foreground">Категория для всех товаров</p>
-                  <select
-                    className={selectClass}
-                    disabled={isBusy || categories.length === 0}
-                    value={defaultCategoryId}
-                    onChange={(event) => setDefaultCategoryId(event.target.value)}
-                  >
-                    <option value="">Выберите категорию</option>
-                    {categoryOptions.map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
             </div>
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {step === 3 ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Шаг 4 — Проверка ошибок</CardTitle>
-            <CardDescription>Ошибки, найденные перед импортом.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {validationErrors.length === 0 ? (
-              <div className="rounded-lg border bg-emerald-50 p-5 text-sm text-emerald-700">
-                Ошибок не найдено. Можно запускать импорт.
-              </div>
-            ) : (
-              <ErrorsTable errors={validationErrors} />
-            )}
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {step === 4 ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Шаг 5 — Результат импорта</CardTitle>
-            <CardDescription>Итоговые показатели импорта.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-5">
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-              {[
-                ["Всего строк", result?.totalRows ?? 0],
-                ["Успешно", result?.successRows ?? 0],
-                ["С ошибками", result?.errorRows ?? 0],
-                ["Создано", result?.createdRows ?? 0],
-                ["Обновлено", result?.updatedRows ?? 0],
-              ].map(([label, value]) => (
-                <Card key={label}>
-                  <CardContent className="p-5">
-                    <p className="text-sm text-muted-foreground">{label}</p>
-                    <p className="mt-2 text-2xl font-semibold">{value}</p>
-                  </CardContent>
-                </Card>
+            <div className="inline-flex flex-wrap gap-0.5 rounded-lg bg-slate-100 p-0.5" role="radiogroup" aria-label="Что делать с товарами">
+              {IMPORT_MODES.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === item.value}
+                  onClick={() => props.onMode(item.value)}
+                  className={cn(
+                    "rounded-md px-3 py-1.5 text-[13px] text-slate-600 transition-colors",
+                    mode === item.value ? "bg-white font-semibold text-blue-700 shadow-sm" : "hover:text-foreground",
+                  )}
+                >
+                  {item.label}
+                </button>
               ))}
             </div>
-            {result?.errors.length ? <ErrorsTable errors={result.errors} /> : null}
+          </div>
+          <p className="flex items-start gap-1.5 text-[13px] text-muted-foreground">
+            <Info className="mt-0.5 size-4 shrink-0 text-primary" />
+            <span>
+              {IMPORT_MODES.find((item) => item.value === mode)?.hint} Товар узнаём по артикулу. У найденных товаров меняются
+              только колонки из файла — файл «артикул + цена» поменяет только цены; пустая ячейка ничего не стирает.
+            </span>
+          </p>
+        </CardContent>
+      </Card>
+
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+        <Card>
+          <div className="px-4 pb-2 pt-4">
+            <h2 className="text-base font-semibold">Колонки файла</h2>
+            <p className="text-sm text-muted-foreground">
+              Загружаем {mapped} из {parsed.headers.length} — проверьте, куда идёт каждая
+            </p>
+          </div>
+          <div className="max-h-[560px] overflow-auto">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs uppercase text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-2 font-medium">В файле</th>
+                  <th className="w-56 px-4 py-2 font-medium">Куда</th>
+                  <th className="hidden px-4 py-2 font-medium md:table-cell">Пример</th>
+                </tr>
+              </thead>
+              <tbody>
+                {parsed.headers.map((header, index) => (
+                  <tr key={index} className="border-t">
+                    <td className="max-w-48 truncate px-4 py-2 font-medium" title={header}>
+                      {header}
+                    </td>
+                    <td className="px-4 py-2">
+                      <select
+                        aria-label={`Куда загружать колонку «${header}»`}
+                        className={cn(selectClassName, "h-9", !targets[index] && "bg-slate-50 text-muted-foreground")}
+                        value={targets[index] ?? ""}
+                        onChange={(event) => props.onTarget(index, event.target.value)}
+                      >
+                        <option value="">Не загружать</option>
+                        <optgroup label="Товар">
+                          {IMPORT_COLUMNS.map((column) => (
+                            <option key={column.key} value={column.key}>
+                              {column.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                        {ordered.length > 0 ? (
+                          <optgroup label="Характеристики">
+                            {ordered.map((field) => (
+                              <option key={field.id} value={`field:${field.id}`}>
+                                {field.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ) : null}
+                      </select>
+                    </td>
+                    <td className="hidden max-w-60 truncate px-4 py-2 text-[13px] text-muted-foreground md:table-cell" title={examples[index]}>
+                      {examples[index] || "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+
+        <Card>
+          <CardContent className="space-y-3 p-4">
+            <div>
+              <h2 className="text-base font-semibold">Категории из файла</h2>
+              <p className="text-sm text-muted-foreground">«Обувь / Женская / Кроссовки» — путь до трёх уровней</p>
+            </div>
+            {props.hasCategoryColumn ? (
+              fileCategories.length === 0 ? (
+                <p className="text-sm text-muted-foreground">В колонке категории пусто.</p>
+              ) : (
+                <>
+                  <div className="flex flex-wrap gap-2">
+                    {matched > 0 ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                        <Check className="size-3" />
+                        {matched} {plural(matched, "нашлась", "нашлись", "нашлись")}
+                      </span>
+                    ) : null}
+                    {fresh > 0 ? (
+                      <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
+                        {fresh} {plural(fresh, "новая", "новые", "новых")}
+                      </span>
+                    ) : null}
+                    {tooDeepCount > 0 ? (
+                      <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
+                        {tooDeepCount} глубже трёх уровней
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="max-h-[360px] divide-y overflow-auto">
+                    {fileCategories.map((item) => {
+                      const tooDeep = item.names.length > MAX_CATEGORY_DEPTH;
+                      return (
+                        <div key={item.key} className="flex items-center gap-3 py-2 text-sm">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate" title={item.label}>
+                              {item.label}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {tooDeep ? "больше трёх уровней" : item.matchId ? "нашлась" : "новая"} · {number(item.rows)}{" "}
+                              {plural(item.rows, "товар", "товара", "товаров")}
+                            </p>
+                          </div>
+                          {item.matchId ? (
+                            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">Есть</span>
+                          ) : (
+                            <div className="relative w-52 shrink-0">
+                              <select
+                                aria-label={`Категория для «${item.label}»`}
+                                className={cn(selectClassName, "h-8 appearance-none text-[13px]")}
+                                value={decisions[item.key] ?? ""}
+                                onChange={(event) => props.onDecision(item.key, event.target.value)}
+                              >
+                                {props.canCreateCategories && !tooDeep ? <option value={NEW_CATEGORY}>Создать новую</option> : null}
+                                <option value="">Не менять категорию</option>
+                                {props.categoryOptions.map((option) => (
+                                  <option key={option.id} value={option.id}>
+                                    {option.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <ChevronDown className="pointer-events-none absolute right-2 top-2 size-4 text-muted-foreground" />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                    <Info className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                    {props.canCreateCategories
+                      ? "Новые категории создаются при записи. Можно вместо этого выбрать существующую — например, если в файле опечатка."
+                      : "Новые категории создаёт владелец или администратор. Выберите существующую или оставьте как есть."}
+                  </p>
+                </>
+              )
+            ) : (
+              <p className="text-sm text-muted-foreground">В файле нет колонки категории.</p>
+            )}
+            <label className={cn("block space-y-1 border-t pt-3 text-sm", mode === "update" && "hidden")}>
+              <span className="text-muted-foreground">Новым товарам, у которых в файле нет категории</span>
+              <select
+                className={cn(selectClassName, "h-9")}
+                value={props.defaultCategoryId}
+                onChange={(event) => props.onDefaultCategory(event.target.value)}
+              >
+                <option value="">Без категории</option>
+                {props.categoryOptions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </CardContent>
         </Card>
-      ) : null}
+      </div>
 
-      <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:justify-between">
-        <Button variant="outline" onClick={prevStep} disabled={step === 0 || isBusy}>
+      {props.error ? <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{props.error}</p> : null}
+      <div className="mt-4 flex justify-between gap-2">
+        <Button variant="outline" onClick={props.onBack}>
           <ArrowLeft />
           Назад
         </Button>
-        <div className="flex flex-wrap gap-2 sm:justify-end">
-          {step === 1 ? (
-            <Button onClick={() => setStep(2)}>
-              Продолжить
-              <ArrowRight />
-            </Button>
-          ) : null}
-          {step === 2 ? (
-            <Button onClick={runValidation} disabled={isBusy}>
-              {isBusy ? <Loader2 className="animate-spin" /> : <AlertTriangle />}
-              Запустить проверку
-            </Button>
-          ) : null}
-          {step === 3 ? (
-            <Button onClick={() => void runImport()} disabled={isBusy || hasUnmappedCategories}>
-              {isBusy ? <Loader2 className="animate-spin" /> : <Play />}
-              Запустить импорт
-            </Button>
-          ) : null}
-          {step === 4 ? (
-            <Button onClick={finishImport}>
-              <CheckCircle2 />
-              Завершить
-            </Button>
-          ) : null}
-        </div>
+        <Button onClick={props.onCheck}>
+          Проверить {number(parsed.rows.length)} {plural(parsed.rows.length, "строку", "строки", "строк")}
+        </Button>
       </div>
     </>
   );
 }
 
-function ErrorsTable({ errors }: { errors: ImportErrorItem[] }) {
+// ---------------------------------------------------------------------------
+// Step 3: what will happen
+// ---------------------------------------------------------------------------
+
+function CheckStep(props: {
+  check: CheckResult;
+  mode: ImportMode;
+  changedColumns: string[];
+  newCategories: number;
+  onDownloadErrors: () => void;
+  onBack: () => void;
+  onWrite: () => void;
+}) {
+  const { check } = props;
+  const toWrite = check.creates + check.updates;
+  const skipHint =
+    props.mode === "update" ? "артикулов нет в каталоге" : props.mode === "create" ? "уже есть в каталоге" : "";
+
   return (
-    <div className="overflow-hidden rounded-lg border">
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[760px] border-collapse bg-white text-sm">
-          <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">
-            <tr>
-              <th className="px-4 py-3 font-medium">Строка</th>
-              <th className="px-4 py-3 font-medium">Поле</th>
-              <th className="px-4 py-3 font-medium">Значение</th>
-              <th className="px-4 py-3 font-medium">Ошибка</th>
-            </tr>
-          </thead>
-          <tbody>
-            {errors.map((item, index) => (
-              <tr key={`${item.row}-${item.field}-${index}`} className="border-t">
-                <td className="px-4 py-3">{item.row}</td>
-                <td className="px-4 py-3 font-medium">{item.field}</td>
-                <td className="px-4 py-3 text-muted-foreground">{item.value || "пусто"}</td>
-                <td className="px-4 py-3 text-red-700">{item.error}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+    <>
+      <Card className="mb-4">
+        <CardContent className="space-y-3 p-4">
+          <h2 className="text-base font-semibold">Что будет</h2>
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            <Stat value={check.creates} label="новых товаров" tone="text-emerald-600" />
+            <Stat value={check.updates} label="обновим" tone="text-blue-600" />
+            <Stat value={check.skips} label={skipHint ? `пропустим: ${skipHint}` : "пропустим"} tone="text-slate-700" />
+            <Stat value={check.errorRows} label="строк с ошибками" tone={check.errorRows ? "text-red-700" : "text-slate-700"} />
+          </div>
+          <p className="flex items-start gap-1.5 text-[13px] text-muted-foreground">
+            <Info className="mt-0.5 size-4 shrink-0 text-primary" />
+            <span>
+              {check.updates > 0
+                ? `У найденных товаров поменяется: ${props.changedColumns.join(", ") || "ничего"}. Пустые ячейки ничего не меняют.`
+                : "Пустые ячейки ничего не меняют."}
+              {props.newCategories > 0 ? ` Новых категорий из файла: ${props.newCategories} — создадим при записи.` : ""}
+            </span>
+          </p>
+        </CardContent>
+      </Card>
+
+      {check.errors.length > 0 ? <ErrorsCard errors={check.errors} onDownload={props.onDownloadErrors} /> : null}
+
+      <div className="mt-4 flex justify-between gap-2">
+        <Button variant="outline" onClick={props.onBack}>
+          <ArrowLeft />
+          Назад
+        </Button>
+        <Button disabled={toWrite === 0} onClick={props.onWrite}>
+          <Play />
+          Записать {number(toWrite)} {plural(toWrite, "строку", "строки", "строк")}
+          {check.errorRows > 0 && toWrite > 0 ? " без ошибок" : ""}
+        </Button>
       </div>
+    </>
+  );
+}
+
+function Stat({ value, label, tone }: { value: number; label: string; tone: string }) {
+  return (
+    <div className="rounded-lg border px-3 py-2.5">
+      <p className={cn("text-2xl font-semibold", tone)}>{number(value)}</p>
+      <p className="text-xs text-muted-foreground">{label}</p>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Step 4: writing, then the result
+// ---------------------------------------------------------------------------
+
+function WriteStep(props: {
+  write: WriteState;
+  onStop: () => void;
+  onDownloadErrors: () => void;
+  onPhotos: () => void;
+  onAgain: () => void;
+}) {
+  const { write } = props;
+  const running = write.phase === "running";
+  const percent = write.total ? Math.round((write.processed / write.total) * 100) : 0;
+  const elapsed = (Date.now() - write.startedAt) / 1000;
+  const left = write.processed > 0 ? (elapsed / write.processed) * (write.total - write.processed) : null;
+  const leftText =
+    left === null ? "Считаем время…" : left < 60 ? "Осталось меньше минуты" : `Осталось около ${Math.round(left / 60)} мин`;
+  const title =
+    write.phase === "running"
+      ? "Записываем товары"
+      : write.phase === "done"
+        ? "Готово"
+        : write.phase === "stopped"
+          ? "Остановлено"
+          : "Запись прервалась";
+
+  return (
+    <>
+      <Card className="mb-4">
+        <CardContent className="space-y-3 p-4">
+          <div>
+            <h2 className="text-base font-semibold">{title}</h2>
+            <p className="text-sm text-muted-foreground">
+              {running
+                ? "Можно работать в других вкладках — только не закрывайте эту."
+                : write.phase === "stopped"
+                  ? "Записанные строки сохранены. Остальное можно дописать, загрузив файл ещё раз."
+                  : write.phase === "failed"
+                    ? (write.message ?? "Не удалось записать товары.")
+                    : "Товары записаны. Действие — в журнале."}
+            </p>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            <Stat value={write.processed} label={`из ${number(write.total)} строк`} tone="text-foreground" />
+            <Stat value={write.created} label="создано" tone="text-emerald-600" />
+            <Stat value={write.updated} label="обновлено" tone="text-blue-600" />
+            <Stat
+              value={new Set(write.errors.map((error) => error.row)).size}
+              label="строк с ошибками"
+              tone={write.errors.length ? "text-red-700" : "text-slate-700"}
+            />
+          </div>
+          <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-blue-500 to-blue-400 transition-all"
+              style={{ width: `${percent}%` }}
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-muted-foreground">
+              {[
+                running ? leftText : null,
+                write.skipped > 0 ? `пропущено ${number(write.skipped)}` : null,
+                write.categoriesCreated > 0 ? `${plural(write.categoriesCreated, "создана", "созданы", "создано")} ${write.categoriesCreated} ${plural(write.categoriesCreated, "категория", "категории", "категорий")}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+            {running ? (
+              <Button variant="outline" size="sm" onClick={props.onStop}>
+                <Square />
+                Остановить
+              </Button>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" onClick={props.onAgain}>
+                  Новый импорт
+                </Button>
+                <Button variant="outline" size="sm" asChild>
+                  <Link href="/dashboard/products">К товарам</Link>
+                </Button>
+                <Button size="sm" onClick={props.onPhotos}>
+                  <Images />
+                  Загрузить фото архивом
+                </Button>
+              </div>
+            )}
+          </div>
+          {write.phase === "done" && write.message ? <p className="text-sm text-red-700">{write.message}</p> : null}
+        </CardContent>
+      </Card>
+      {write.errors.length > 0 ? <ErrorsCard errors={write.errors} onDownload={props.onDownloadErrors} /> : null}
+    </>
+  );
+}
+
+function ErrorsCard({ errors, onDownload }: { errors: ImportErrorItem[]; onDownload: () => void }) {
+  return (
+    <Card>
+      <CardContent className="space-y-2 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold">Ошибки</h2>
+          <Button variant="outline" size="sm" onClick={onDownload}>
+            <Download />
+            Скачать строки с ошибками
+          </Button>
+        </div>
+        <div className="max-h-[420px] overflow-auto rounded-lg border">
+          <table className="w-full min-w-[640px] text-sm">
+            <thead className="sticky top-0 bg-slate-50 text-left text-xs uppercase text-muted-foreground">
+              <tr>
+                <th className="w-20 px-3 py-2 font-medium">Строка</th>
+                <th className="w-40 px-3 py-2 font-medium">Колонка</th>
+                <th className="w-48 px-3 py-2 font-medium">Значение</th>
+                <th className="px-3 py-2 font-medium">Что не так</th>
+              </tr>
+            </thead>
+            <tbody>
+              {errors.slice(0, ERRORS_SHOWN).map((error, index) => (
+                <tr key={`${error.row}-${index}`} className="border-t">
+                  <td className="px-3 py-2">{number(error.row)}</td>
+                  <td className="px-3 py-2">{error.field}</td>
+                  <td className="max-w-48 truncate px-3 py-2 text-muted-foreground" title={error.value}>
+                    {error.value || "пусто"}
+                  </td>
+                  <td className="px-3 py-2 text-red-700">{error.error}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+          <Info className="mt-0.5 size-3.5 shrink-0 text-primary" />
+          {errors.length > ERRORS_SHOWN ? `Показаны первые ${ERRORS_SHOWN} из ${number(errors.length)}. ` : ""}В скачанном файле
+          только строки с ошибками и колонка «Что не так». Исправьте и загрузите его снова.
+        </p>
+      </CardContent>
+    </Card>
   );
 }

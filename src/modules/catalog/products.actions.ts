@@ -74,12 +74,16 @@ export type ProductsListPage = {
 
 export type ProductsExportData = {
   products: Product[];
-  media: ProductMedia[];
+  /** Main photo and the number of photos and videos, per product that has any. */
+  media: Array<{ product_id: string; main_url: string | null; count: number }>;
   customValues: ProductCustomValue[];
+  /** Barcodes of products without variants (variants keep their own in the card). */
+  barcodes: Array<{ product_id: string; barcode: string }>;
 };
 
-/** More than this is too much for a file built in the browser. */
-const MAX_EXPORT_PRODUCTS = 20_000;
+/** Products in one export file; the page loads them in batches of EXPORT_BATCH. */
+const MAX_EXPORT_PRODUCTS = 50_000;
+const EXPORT_BATCH = 2000;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STATUSES: ProductStatus[] = ["active", "hidden", "out_of_stock", "draft"];
@@ -241,9 +245,11 @@ export async function listProductIdsForLabels(
   });
 }
 
-/** Every listed product with its photos and characteristic values, for the CSV / Excel export. */
-export async function loadProductsExport(input: ProductsListFilters): Promise<ActionResult<ProductsExportData>> {
-  return runAction("Products export error", async () => {
+/** Export, step 1: ids of the listed products in list order. */
+export async function listProductIdsForExport(
+  input: ProductsListFilters,
+): Promise<ActionResult<{ ids: string[]; batchSize: number }>> {
+  return runAction("Products export list error", async () => {
     const { companyId } = await requireCompany();
     const found = await searchProductIds(companyId, cleanFilters(input), { limit: MAX_EXPORT_PRODUCTS });
     if (found.total > MAX_EXPORT_PRODUCTS) {
@@ -252,17 +258,41 @@ export async function loadProductsExport(input: ProductsListFilters): Promise<Ac
           `${MAX_EXPORT_PRODUCTS.toLocaleString("ru-RU")}. Сузьте список фильтрами.`,
       );
     }
-    const [products, media, customValues] = await Promise.all([
-      productsInOrder(companyId, found.ids),
-      productMedia(companyId, found.ids),
-      found.ids.length === 0
-        ? Promise.resolve({ rows: [] as ProductCustomValue[] })
-        : getPool().query<ProductCustomValue>(
-            "select * from product_custom_values where company_id = $1 and product_id = any($2::uuid[])",
-            [companyId, found.ids],
-          ),
+    return { ids: found.ids, batchSize: EXPORT_BATCH };
+  });
+}
+
+/** Export, step 2: products of one batch of ids with photos, characteristics and barcodes, in that order. */
+export async function loadProductsExport(productIds: string[]): Promise<ActionResult<ProductsExportData>> {
+  return runAction("Products export error", async () => {
+    const { companyId } = await requireCompany();
+    if (!Array.isArray(productIds) || productIds.length > EXPORT_BATCH) throw new ActionError("Слишком много товаров за раз.");
+    const ids = productIds.map(cleanProductId);
+    if (ids.length === 0) return { products: [], media: [], customValues: [], barcodes: [] };
+    const pool = getPool();
+    const [products, media, customValues, barcodes] = await Promise.all([
+      productsInOrder(companyId, ids),
+      pool.query<{ product_id: string; main_url: string | null; count: number }>(
+        `select product_id, count(*)::int as count,
+                (array_agg(coalesce(processed_url, original_url) order by sort_order, created_at)
+                   filter (where media_type = 'photo'))[1] as main_url
+         from product_media
+         where company_id = $1 and product_id = any($2::uuid[])
+         group by product_id`,
+        [companyId, ids],
+      ),
+      pool.query<ProductCustomValue>(
+        "select * from product_custom_values where company_id = $1 and product_id = any($2::uuid[])",
+        [companyId, ids],
+      ),
+      pool.query<{ product_id: string; barcode: string }>(
+        `select v.product_id, v.barcode
+         from product_variants v
+         where v.company_id = $1 and v.product_id = any($2::uuid[]) and v.options = '{}'::jsonb`,
+        [companyId, ids],
+      ),
     ]);
-    return { products, media, customValues: customValues.rows };
+    return { products, media: media.rows, customValues: customValues.rows, barcodes: barcodes.rows };
   });
 }
 

@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import ExcelJS from "exceljs";
 import { unparse } from "papaparse";
 import {
   Bot,
@@ -24,6 +23,14 @@ import {
 } from "lucide-react";
 
 import { CategoryPicker } from "@/components/catalog/category-picker";
+import {
+  downloadBlob,
+  exportRow,
+  exportTitles,
+  fileDate,
+  writeWorkbook,
+  type ExportContext,
+} from "@/components/import/import-files";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { PRODUCT_LIST_IDS_KEY } from "@/components/products/list-navigation";
@@ -50,6 +57,7 @@ import {
   deleteProduct as deleteProductAction,
   listProductIdsForLabels,
   loadProductsCatalog,
+  listProductIdsForExport,
   loadProductsExport,
   searchProductsList,
   setProductApiVisibility,
@@ -95,34 +103,6 @@ function formatDate(value: string) {
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date(value));
-}
-
-function getExportDate() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function downloadBlob(blob: Blob, fileName: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
-
-function getCustomFieldValue(field: CustomField, value: ProductCustomValue) {
-  if (field.field_type === "number") {
-    return value.value_number ?? "";
-  }
-
-  if (field.field_type === "boolean") {
-    return value.value_boolean === null ? "" : value.value_boolean ? "Да" : "Нет";
-  }
-
-  return value.value_text ?? "";
 }
 
 function fieldOptions(field: CustomField): string[] {
@@ -185,6 +165,7 @@ export default function ProductsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isCatalogLoading, setIsCatalogLoading] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState<number | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [categoryId, setCategoryId] = useState("");
@@ -388,49 +369,6 @@ export default function ProductsPage() {
     };
   }
 
-  function buildExportRows(exportProducts: Product[], media: ProductMedia[], customValues: ProductCustomValue[]) {
-    const mediaByProduct = new Map<string, ProductMedia[]>();
-    media.forEach((item) => mediaByProduct.set(item.product_id, [...(mediaByProduct.get(item.product_id) ?? []), item]));
-    const valuesByProduct = new Map<string, ProductCustomValue[]>();
-    customValues.forEach((value) =>
-      valuesByProduct.set(value.product_id, [...(valuesByProduct.get(value.product_id) ?? []), value]),
-    );
-
-    return exportProducts.map((product) => {
-      const productMedia = mediaByProduct.get(product.id) ?? [];
-      const firstPhoto = productMedia.find((item) => item.media_type === "photo");
-      const customValuesByFieldId = new Map(
-        (valuesByProduct.get(product.id) ?? []).map((value) => [value.custom_field_id, value]),
-      );
-      const row: Record<string, string | number | boolean> = {
-        SKU: product.sku,
-        Название: product.name,
-        Категория: product.category_id ? categoryMap.get(product.category_id) ?? "" : "",
-        Цена: product.price,
-        Остаток: product.stock,
-        Статус: statusMap[product.status].label,
-        Описание: product.description ?? "",
-        Keywords: product.keywords.join(", "),
-        "Показывать в API": product.is_visible_in_api ? "Да" : "Нет",
-        "Дата создания": formatDate(product.created_at),
-        "Дата обновления": formatDate(product.updated_at),
-      };
-
-      // Values of characteristics the product's category doesn't have stay hidden here too.
-      customFields.forEach((field) => {
-        const value = fieldAppliesToCategory(field, product.category_id, categories)
-          ? customValuesByFieldId.get(field.id)
-          : undefined;
-        row[field.name || field.key] = value ? getCustomFieldValue(field, value) : "";
-      });
-
-      row.main_image_url = firstPhoto?.processed_url ?? firstPhoto?.original_url ?? "";
-      row.media_count = productMedia.length;
-
-      return row;
-    });
-  }
-
   /** Opens the label page for the products in the list as filtered now (every page of it). */
   async function printFilteredLabels() {
     setPageError(null);
@@ -470,41 +408,58 @@ export default function ProductsPage() {
     }
   }
 
+  /** The listed products (with the filters on screen) in the import's columns, loaded in batches. */
   async function exportProducts(format: ExportFormat) {
     setPageError(null);
     setIsExporting(true);
-    const result = await loadProductsExport(currentFilters());
-    setIsExporting(false);
+    try {
+      const listed = await listProductIdsForExport(currentFilters());
+      if (!listed.ok) {
+        setPageError(listed.error);
+        return;
+      }
+      const { ids, batchSize } = listed.data;
+      if (ids.length === 0) {
+        setPageError("Нет товаров для экспорта");
+        return;
+      }
 
-    if (!result.ok) {
-      setPageError(result.error);
-      return;
+      const context: ExportContext = {
+        fields: customFields,
+        categoryPaths: new Map(categoryOptions.map((option) => [option.id, option.path.split(" › ").join(" / ")])),
+        appliesTo: (field, productCategoryId) => fieldAppliesToCategory(field, productCategoryId, categories),
+        origin: window.location.origin,
+      };
+      const rows: Array<Array<string | number>> = [exportTitles(customFields)];
+      for (let start = 0; start < ids.length; start += batchSize) {
+        setExportProgress(Math.round((start / ids.length) * 100));
+        const batch = await loadProductsExport(ids.slice(start, start + batchSize));
+        if (!batch.ok) {
+          setPageError(batch.error);
+          return;
+        }
+        const values = new Map<string, ProductCustomValue[]>();
+        batch.data.customValues.forEach((value) =>
+          values.set(value.product_id, [...(values.get(value.product_id) ?? []), value]),
+        );
+        const barcodes = new Map(batch.data.barcodes.map((item) => [item.product_id, item.barcode]));
+        const media = new Map(batch.data.media.map((item) => [item.product_id, item]));
+        for (const product of batch.data.products) {
+          rows.push(exportRow(context, product, values.get(product.id) ?? [], barcodes.get(product.id), media.get(product.id)));
+        }
+      }
+
+      if (format === "csv") {
+        const blob = new Blob([`﻿${unparse(rows)}`], { type: "text/csv;charset=utf-8" });
+        downloadBlob(blob, `tovary-${fileDate()}.csv`);
+        return;
+      }
+      const widths = rows[0].map((title) => Math.max(10, Math.min(36, String(title).length + 4)));
+      downloadBlob(await writeWorkbook([{ name: "Товары", rows, widths }]), `tovary-${fileDate()}.xlsx`);
+    } finally {
+      setIsExporting(false);
+      setExportProgress(null);
     }
-    if (result.data.products.length === 0) {
-      setPageError("Нет товаров для экспорта");
-      return;
-    }
-
-    const rows = buildExportRows(result.data.products, result.data.media, result.data.customValues);
-    const fileDate = getExportDate();
-
-    if (format === "csv") {
-      const csv = unparse(rows);
-      const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" });
-      downloadBlob(blob, `products-export-${fileDate}.csv`);
-      return;
-    }
-
-    const workbook = new ExcelJS.Workbook();
-    const worksheet = workbook.addWorksheet("Products");
-    const headers = Object.keys(rows[0] ?? {});
-    worksheet.addRow(headers);
-    rows.forEach((row) => {
-      worksheet.addRow(headers.map((header) => row[header] ?? ""));
-    });
-    const buffer = await workbook.xlsx.writeBuffer();
-    const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-    downloadBlob(blob, `products-export-${fileDate}.xlsx`);
   }
 
   const selectedCategory =
@@ -548,9 +503,14 @@ export default function ProductsPage() {
               {isExporting ? <Loader2 className="animate-spin" /> : <Download />}
               Экспорт CSV
             </Button>
-            <Button variant="outline" disabled={isExporting} onClick={() => void exportProducts("xlsx")}>
+            <Button
+              variant="outline"
+              disabled={isExporting}
+              title="Колонки как в импорте: выгрузите, поправьте в Excel и загрузите обратно"
+              onClick={() => void exportProducts("xlsx")}
+            >
               {isExporting ? <Loader2 className="animate-spin" /> : <Download />}
-              Экспорт Excel
+              {isExporting && exportProgress ? `Выгружаем… ${exportProgress}%` : "Экспорт Excel"}
             </Button>
             <Button
               variant="outline"

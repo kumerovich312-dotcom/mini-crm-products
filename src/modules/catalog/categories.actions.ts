@@ -15,6 +15,7 @@ import {
   nextFreeCategoryCode,
   slugify,
 } from "@/modules/catalog/category-tree";
+import { IMPORT_CATEGORY_PATHS_PER_REQUEST, normalizeHeader } from "@/modules/catalog/import-columns";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { diffFields, recordAudit } from "@/server/audit";
 import { ActionError, requireCompany, requirePermission, type CompanyContext } from "@/server/context";
@@ -265,6 +266,74 @@ export async function createCategoryQuick(input: { name: string; parentId: strin
         seoDescription: "",
       });
       return insertCategory(client, context, tree, value, null);
+    });
+  });
+}
+
+/**
+ * Categories of an import file by path ("Обувь / Женская / Кроссовки"): existing levels are found by
+ * name whatever the case, missing ones are created (code, address and position chosen as in the quick
+ * creation). Returns every category of the company afterwards.
+ */
+export async function createCategoriesFromPaths(
+  paths: string[][],
+): Promise<ActionResult<{ categories: Category[]; created: number }>> {
+  return runAction("Import categories create error", async () => {
+    const context = await requirePermission("catalog.structure");
+    if (!Array.isArray(paths) || paths.length > IMPORT_CATEGORY_PATHS_PER_REQUEST) {
+      throw new ActionError("Некорректный список категорий. Обновите страницу.");
+    }
+    const cleaned = paths.map((path) => {
+      if (!Array.isArray(path) || path.length === 0) throw new ActionError("Некорректный список категорий. Обновите страницу.");
+      const names = path.map((name) => String(name ?? "").replace(/\s+/g, " ").trim());
+      if (names.some((name) => !name || name.length > 120)) {
+        throw new ActionError("Название категории — от 1 до 120 символов.");
+      }
+      if (names.length > MAX_CATEGORY_DEPTH) throw new ActionError(`«${names.join(" / ")}»: не больше трёх уровней категорий.`);
+      return names;
+    });
+
+    return withTransaction(async (client) => {
+      const tree = await lockTree(client, context.companyId);
+      let created = 0;
+      for (const names of cleaned) {
+        let parentId: string | null = null;
+        for (const name of names) {
+          const parent: string | null = parentId;
+          const key = normalizeHeader(name);
+          const found: TreeRow | undefined = tree.find(
+            (category) => (category.parent_id ?? null) === parent && normalizeHeader(category.name) === key,
+          );
+          if (found) {
+            parentId = found.id;
+            continue;
+          }
+          const code = nextFreeCategoryCode(tree.map((category) => category.code));
+          if (!code) throw new ActionError("Свободных кодов категорий не осталось (001–999).");
+          const siblings = tree.filter((category) => (category.parent_id ?? null) === parent);
+          const value = cleanInput({
+            name,
+            code,
+            sortOrder: Math.max(0, ...siblings.map((category) => category.sort_order)) + 1,
+            isActive: true,
+            parentId: parent,
+            slug: "",
+            description: "",
+            imagePath: null,
+            seoTitle: "",
+            seoDescription: "",
+          });
+          const category = await insertCategory(client, context, tree, value, null);
+          tree.push(category);
+          parentId = category.id;
+          created += 1;
+        }
+      }
+      const all = await client.query<Category>(
+        "select * from categories where company_id = $1 order by sort_order asc, name asc",
+        [context.companyId],
+      );
+      return { categories: all.rows, created };
     });
   });
 }

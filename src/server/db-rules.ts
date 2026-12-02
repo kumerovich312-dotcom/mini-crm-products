@@ -21,6 +21,7 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
   product_variants_barcode_format:
     "Штрих-код: 13 цифр (EAN-13), 8 (EAN-8) или 12 (UPC-A) с верной контрольной цифрой.",
   products_company_id_sku_key: "Такой артикул уже есть у другого товара.",
+  products_company_slug_key: "Такой адрес страницы уже у другого товара.",
   product_variants_company_sku_key: "Такой артикул уже есть у другого товара или варианта.",
 };
 
