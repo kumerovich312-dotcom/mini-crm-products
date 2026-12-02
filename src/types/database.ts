@@ -33,8 +33,16 @@ export interface Profile {
 export interface Category {
   id: string;
   company_id: string;
+  /** Up to three levels; null for a top-level category. */
+  parent_id: string | null;
   name: string;
   code: string;
+  /** Latin page address for the website, unique within the company. */
+  slug: string;
+  description: string | null;
+  image_path: string | null;
+  seo_title: string | null;
+  seo_description: string | null;
   sort_order: number;
   is_active: boolean;
   created_at: string;

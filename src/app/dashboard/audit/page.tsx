@@ -39,7 +39,12 @@ const FIELD_LABELS: Record<string, string> = {
   unit: "Единица",
   options: "Варианты",
   is_required: "Обязательное",
-  slug: "Адрес (slug)",
+  slug: "Адрес страницы",
+  parent: "Где находится",
+  image_path: "Картинка",
+  logo_path: "Логотип",
+  seo_title: "SEO-заголовок",
+  seo_description: "SEO-описание",
   sku_prefix: "Префикс артикула",
   sku_random_digits: "Цифр в артикуле",
   currency: "Валюта",
@@ -68,7 +73,7 @@ function describeChanges(entry: AuditLogEntry): string[] {
   if (!changes || typeof changes !== "object") return [];
   return Object.entries(changes as Record<string, unknown>).map(([key, change]) => {
     const label = FIELD_LABELS[key] ?? key;
-    if (key.endsWith("_id") || !change || typeof change !== "object" || !("from" in change)) return `${label}: изменено`;
+    if (key.endsWith("_id") || key.endsWith("_path") || !change || typeof change !== "object" || !("from" in change)) return `${label}: изменено`;
     const { from, to } = change as { from: unknown; to: unknown };
     return `${label}: ${formatValue(from)} → ${formatValue(to)}`;
   });

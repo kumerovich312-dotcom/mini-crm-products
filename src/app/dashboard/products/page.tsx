@@ -30,6 +30,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { cn } from "@/lib/utils";
+import { categorySelectOptions, categoryWithDescendants } from "@/modules/catalog/category-tree";
 import type { Category, CustomField, Product, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 
 import {
@@ -191,9 +192,15 @@ export default function ProductsPage() {
     void loadData();
   }, [loadData]);
 
+  const categoryOptions = useMemo(() => categorySelectOptions(categories), [categories]);
   const categoryMap = useMemo(
-    () => new Map(categories.map((category) => [category.id, category.name])),
-    [categories],
+    () => new Map(categoryOptions.map((option) => [option.id, option.path])),
+    [categoryOptions],
+  );
+  // A parent category in the filter also shows products of its subcategories.
+  const categoryFilterIds = useMemo(
+    () => (categoryId ? categoryWithDescendants(categories, categoryId) : null),
+    [categories, categoryId],
   );
 
   const customValuesByProductId = useMemo(() => {
@@ -218,7 +225,7 @@ export default function ProductsPage() {
         product.sku.toLowerCase().includes(normalizedQuery) ||
         product.keywords.some((keyword) => keyword.toLowerCase().includes(normalizedQuery));
 
-      const matchesCategory = !categoryId || product.category_id === categoryId;
+      const matchesCategory = !categoryFilterIds || (product.category_id !== null && categoryFilterIds.has(product.category_id));
       const matchesStatus = !status || product.status === status;
       const matchesStock =
         !stockFilter ||
@@ -228,7 +235,7 @@ export default function ProductsPage() {
 
       return matchesQuery && matchesCategory && matchesStatus && matchesStock;
     });
-  }, [categoryId, products, query, status, stockFilter]);
+  }, [categoryFilterIds, products, query, status, stockFilter]);
 
   function replaceProduct(updatedProduct: Product) {
     setProducts((current) => current.map((item) => (item.id === updatedProduct.id ? updatedProduct : item)));
@@ -416,9 +423,9 @@ export default function ProductsPage() {
               onChange={(event) => setCategoryId(event.target.value)}
             >
               <option value="">Все категории</option>
-              {categories.map((category) => (
-                <option key={category.id} value={category.id}>
-                  {category.name}
+              {categoryOptions.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
                 </option>
               ))}
             </select>

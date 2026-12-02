@@ -5,93 +5,59 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  ChevronRight,
   Edit3,
-  Hash,
-  Layers3,
+  FolderPlus,
+  FolderTree,
   Loader2,
+  MoreHorizontal,
   PackagePlus,
   Plus,
   Power,
   Trash2,
-  X,
 } from "lucide-react";
 
+import { CategoryDialog } from "@/components/catalog/category-dialog";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import type { Category } from "@/types/database";
-
+import { Card, CardContent } from "@/components/ui/card";
 import {
-  createCategory,
-  deleteCategory as deleteCategoryAction,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+import {
+  deleteCategory,
   listCategoriesWithCounts,
+  moveCategory,
   setCategoryActive,
-  swapCategoryOrder,
-  updateCategory,
   type CategoryItem,
 } from "@/modules/catalog/categories.actions";
+import { MAX_CATEGORY_DEPTH, flattenCategoryTree } from "@/modules/catalog/category-tree";
 
-type CategoryStatus = "active" | "inactive";
-
-type CategoryForm = {
-  name: string;
-  code: string;
-  order: string;
-  status: CategoryStatus;
-};
-
-const emptyForm: CategoryForm = {
-  name: "",
-  code: "",
-  order: "1",
-  status: "active",
-};
-
-function statusClass(status: CategoryStatus) {
-  return status === "active" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-700";
-}
-
-function statusLabel(status: CategoryStatus) {
-  return status === "active" ? "Активна" : "Выключена";
-}
-
-function mapCategoryStatus(category: Category): CategoryStatus {
-  return category.is_active ? "active" : "inactive";
-}
+type DialogState = { open: boolean; editing: CategoryItem | null; parentId: string | null };
 
 export default function CategoriesPage() {
+  const [companyId, setCompanyId] = useState("");
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
-  const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState<CategoryForm>(emptyForm);
-  const [errors, setErrors] = useState<Partial<Record<keyof CategoryForm, string>>>({});
-
-  const sortedCategories = useMemo(
-    () => [...categories].sort((first, second) => first.sort_order - second.sort_order),
-    [categories],
-  );
-
-  const isEditing = editingId !== null;
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [dialog, setDialog] = useState<DialogState>({ open: false, editing: null, parentId: null });
 
   const loadCategories = useCallback(async () => {
-    setIsLoading(true);
-    setPageError(null);
-
     const result = await listCategoriesWithCounts();
-
     if (!result.ok) {
       setPageError(result.error);
-      setCategories([]);
       setIsLoading(false);
       return;
     }
-
-    setCategories(result.data);
+    setCompanyId(result.data.companyId);
+    setCategories(result.data.categories);
     setIsLoading(false);
   }, []);
 
@@ -99,140 +65,65 @@ export default function CategoriesPage() {
     void loadCategories();
   }, [loadCategories]);
 
-  function openCreateDialog() {
-    setEditingId(null);
-    setForm({
-      ...emptyForm,
-      order: String(categories.length + 1),
+  // Tree order, products including subcategories, and place among siblings for the up/down items.
+  const { rows, totals, siblingPlace } = useMemo(() => {
+    const rows = flattenCategoryTree(categories);
+    const totals = new Map<string, number>();
+    const childSums = new Map<string, number>();
+    for (const row of [...rows].reverse()) {
+      const total = row.productsCount + (childSums.get(row.id) ?? 0);
+      totals.set(row.id, total);
+      if (row.parent_id) childSums.set(row.parent_id, (childSums.get(row.parent_id) ?? 0) + total);
+    }
+    const groups = new Map<string | null, string[]>();
+    for (const row of rows) {
+      const list = groups.get(row.parent_id ?? null) ?? [];
+      list.push(row.id);
+      groups.set(row.parent_id ?? null, list);
+    }
+    const siblingPlace = new Map<string, { first: boolean; last: boolean }>();
+    for (const list of groups.values()) {
+      list.forEach((id, index) => siblingPlace.set(id, { first: index === 0, last: index === list.length - 1 }));
+    }
+    return { rows, totals, siblingPlace };
+  }, [categories]);
+
+  // Rows under a folded category are hidden.
+  const visibleRows = useMemo(() => {
+    const visible: typeof rows = [];
+    let hideBelow: number | null = null;
+    for (const row of rows) {
+      if (hideBelow !== null && row.depth > hideBelow) continue;
+      hideBelow = null;
+      visible.push(row);
+      if (collapsed.has(row.id) && row.childCount > 0) hideBelow = row.depth;
+    }
+    return visible;
+  }, [rows, collapsed]);
+
+  function toggleFold(id: string) {
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
     });
-    setErrors({});
-    setIsDialogOpen(true);
   }
 
-  function openEditDialog(category: CategoryItem) {
-    setEditingId(category.id);
-    setForm({
-      name: category.name,
-      code: category.code,
-      order: String(category.sort_order),
-      status: mapCategoryStatus(category),
-    });
-    setErrors({});
-    setIsDialogOpen(true);
-  }
-
-  function closeDialog() {
-    setIsDialogOpen(false);
-    setEditingId(null);
-    setErrors({});
-  }
-
-  function updateForm(field: keyof CategoryForm, value: string) {
-    setForm((current) => ({ ...current, [field]: value }));
-    setErrors((current) => ({ ...current, [field]: undefined }));
-  }
-
-  function validateForm() {
-    const nextErrors: Partial<Record<keyof CategoryForm, string>> = {};
-    const normalizedCode = form.code.trim();
-
-    if (!form.name.trim()) {
-      nextErrors.name = "Название не должно быть пустым";
-    }
-
-    if (!normalizedCode) {
-      nextErrors.code = "Код категории не должен быть пустым";
-    } else if (!/^\d{3}$/.test(normalizedCode)) {
-      nextErrors.code = "Код должен быть в формате 001, 002, 003";
-    }
-
-    const duplicateCode = categories.some((category) => category.id !== editingId && category.code === normalizedCode);
-
-    if (duplicateCode) {
-      nextErrors.code = "Категория с таким кодом уже есть";
-    }
-
-    if (!form.order.trim() || Number.isNaN(Number(form.order))) {
-      nextErrors.order = "Порядок должен быть числом";
-    }
-
-    setErrors(nextErrors);
-    return Object.keys(nextErrors).length === 0;
-  }
-
-  async function saveCategory() {
-    if (!validateForm()) {
-      return;
-    }
-
-    setIsSaving(true);
+  async function run(action: () => Promise<{ ok: true } | { ok: false; error: string }>) {
     setPageError(null);
-
-    const payload = {
-      name: form.name.trim(),
-      code: form.code.trim(),
-      sortOrder: Number(form.order),
-      isActive: form.status === "active",
-    };
-
-    const result = editingId ? await updateCategory(editingId, payload) : await createCategory(payload);
-
-    if (!result.ok) {
-      setPageError(result.error);
-      setIsSaving(false);
-      return;
-    }
-
-    closeDialog();
-    await loadCategories();
-    setIsSaving(false);
-  }
-
-  async function deleteCategory(id: string) {
-    setPageError(null);
-
-    const result = await deleteCategoryAction(id);
-
-    if (!result.ok) {
-      setPageError(result.error);
-      return;
-    }
-
+    const result = await action();
+    if (!result.ok) setPageError(result.error);
     await loadCategories();
   }
 
-  async function toggleStatus(category: CategoryItem) {
-    setPageError(null);
-
-    const result = await setCategoryActive(category.id, !category.is_active);
-
-    if (!result.ok) {
-      setPageError(result.error);
-      return;
-    }
-
-    await loadCategories();
-  }
-
-  async function moveCategory(category: CategoryItem, direction: "up" | "down") {
-    const index = sortedCategories.findIndex((item) => item.id === category.id);
-    const swapIndex = direction === "up" ? index - 1 : index + 1;
-    const swapCategory = sortedCategories[swapIndex];
-
-    if (!swapCategory) {
-      return;
-    }
-
-    setPageError(null);
-
-    const result = await swapCategoryOrder(category.id, swapCategory.id);
-
-    if (!result.ok) {
-      setPageError(result.error);
-      return;
-    }
-
-    await loadCategories();
+  function remove(category: CategoryItem) {
+    const products = category.productsCount;
+    const question =
+      `Удалить категорию «${category.name}»?` +
+      (products > 0 ? `\n${products} тов. останутся без категории.` : "");
+    if (!window.confirm(question)) return;
+    void run(() => deleteCategory(category.id));
   }
 
   return (
@@ -241,12 +132,13 @@ export default function CategoriesPage() {
         title="Категории"
         description={
           <>
-            Код категории — средняя часть артикула: в <span className="font-mono text-foreground">ABC-001-4937</span> это{" "}
+            До трёх уровней. Код категории — средняя часть артикула: в{" "}
+            <span className="whitespace-nowrap font-mono text-foreground">ABC-001-4937</span> это{" "}
             <span className="font-mono text-foreground">001</span>.
           </>
         }
         action={
-          <Button onClick={openCreateDialog}>
+          <Button onClick={() => setDialog({ open: true, editing: null, parentId: null })} disabled={isLoading}>
             <Plus />
             Добавить категорию
           </Button>
@@ -254,219 +146,172 @@ export default function CategoriesPage() {
       />
 
       {pageError ? (
-        <Card className="mb-6 border-red-100 bg-red-50">
-          <CardContent className="p-5 text-sm text-red-700">{pageError}</CardContent>
-        </Card>
+        <div className="mb-4 rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">{pageError}</div>
       ) : null}
 
       <Card>
-        <CardHeader>
-          <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
-            <div>
-              <CardTitle>Список категорий</CardTitle>
-              <CardDescription>Всего категорий: {categories.length}</CardDescription>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="overflow-hidden rounded-lg border">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[880px] border-collapse bg-white text-sm">
-                <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">
+        <CardContent className="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] border-collapse text-sm">
+              <thead className="border-b bg-slate-50 text-left text-xs uppercase text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-3 font-medium">Категория</th>
+                  <th className="w-16 px-3 py-3 font-medium">Код</th>
+                  <th className="w-24 px-3 py-3 text-right font-medium">Товаров</th>
+                  <th className="w-40 px-4 py-3">
+                    <span className="sr-only">Действия</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {isLoading ? (
                   <tr>
-                    <th className="px-4 py-3 font-medium">Название</th>
-                    <th className="px-4 py-3 font-medium">Код категории</th>
-                    <th className="px-4 py-3 font-medium">Количество товаров</th>
-                    <th className="px-4 py-3 font-medium">Порядок</th>
-                    <th className="px-4 py-3 font-medium">Статус</th>
-                    <th className="px-4 py-3 text-right font-medium">Действия</th>
+                    <td className="px-4 py-10 text-center text-muted-foreground" colSpan={4}>
+                      <span className="inline-flex items-center gap-2">
+                        <Loader2 className="size-4 animate-spin" />
+                        Загрузка категорий
+                      </span>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {isLoading ? (
-                    <tr>
-                      <td className="px-4 py-8 text-center text-muted-foreground" colSpan={6}>
-                        <span className="inline-flex items-center gap-2">
-                          <Loader2 className="size-4 animate-spin" />
-                          Загрузка категорий
-                        </span>
-                      </td>
-                    </tr>
-                  ) : null}
-                  {!isLoading && sortedCategories.length === 0 ? (
-                    <tr>
-                      <td className="px-4 py-8 text-center text-muted-foreground" colSpan={6}>
-                        Категории пока не добавлены
-                      </td>
-                    </tr>
-                  ) : null}
-                  {!isLoading
-                    ? sortedCategories.map((category) => {
-                        const status = mapCategoryStatus(category);
+                ) : null}
+                {!isLoading && rows.length === 0 ? (
+                  <tr>
+                    <td className="px-4 py-10 text-center text-muted-foreground" colSpan={4}>
+                      Категорий пока нет. Начните с верхнего уровня, например «Обувь» или «Одежда».
+                    </td>
+                  </tr>
+                ) : null}
+                {!isLoading
+                  ? visibleRows.map((row) => {
+                      const isFolded = collapsed.has(row.id);
+                      const total = totals.get(row.id) ?? row.productsCount;
+                      const place = siblingPlace.get(row.id) ?? { first: true, last: true };
+                      const canAddChild = row.depth + 1 < MAX_CATEGORY_DEPTH;
 
-                        return (
-                          <tr key={category.id} className="border-t hover:bg-slate-50/70">
-                            <td className="px-4 py-3">
-                              <div className="flex items-center gap-3">
-                                <div className="flex size-9 items-center justify-center rounded-md bg-accent text-accent-foreground">
-                                  <Layers3 className="size-4" />
+                      return (
+                        <tr key={row.id} className="border-t first:border-t-0 hover:bg-slate-50/70">
+                          <td className="px-4 py-2.5">
+                            <div className="flex items-center gap-2" style={{ paddingLeft: row.depth * 28 }}>
+                              {row.childCount > 0 ? (
+                                <button
+                                  type="button"
+                                  className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-slate-100 hover:text-foreground"
+                                  aria-expanded={!isFolded}
+                                  aria-label={isFolded ? `Показать подкатегории «${row.name}»` : `Скрыть подкатегории «${row.name}»`}
+                                  onClick={() => toggleFold(row.id)}
+                                >
+                                  <ChevronRight className={cn("size-4 transition-transform", !isFolded && "rotate-90")} />
+                                </button>
+                              ) : (
+                                <span className="size-6 shrink-0" />
+                              )}
+                              {row.imageUrl ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={row.imageUrl} alt="" className="size-8 shrink-0 rounded-md border object-cover" />
+                              ) : (
+                                <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground">
+                                  <FolderTree className="size-4" />
                                 </div>
-                                <span className="font-medium">{category.name}</span>
+                              )}
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className={cn("truncate font-medium", row.is_active ? "text-foreground" : "text-muted-foreground")}>
+                                    {row.name}
+                                  </span>
+                                  {row.is_active ? null : <Badge className="shrink-0 bg-slate-100 text-slate-600">выключена</Badge>}
+                                </div>
+                                <div className="truncate font-mono text-xs text-muted-foreground">/{row.slug}</div>
                               </div>
-                            </td>
-                            <td className="px-4 py-3">
-                              <span className="inline-flex items-center gap-2 font-mono text-xs text-muted-foreground">
-                                <Hash className="size-3" />
-                                {category.code}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3">{category.productsCount}</td>
-                            <td className="px-4 py-3">{category.sort_order}</td>
-                            <td className="px-4 py-3">
-                              <Badge className={statusClass(status)}>{statusLabel(status)}</Badge>
-                            </td>
-                            <td className="px-4 py-3">
-                              <div className="flex justify-end gap-1">
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 font-mono text-xs">{row.code}</td>
+                          {/* Like a folder: everything inside, subcategories included. */}
+                          <td
+                            className="px-3 py-2.5 text-right tabular-nums"
+                            title={row.childCount > 0 ? `В самой категории: ${row.productsCount}, с подкатегориями: ${total}` : undefined}
+                          >
+                            {total}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <div className="flex justify-end [&_button]:size-8 [&_a]:size-8">
+                              {canAddChild ? (
                                 <Button
                                   variant="ghost"
                                   size="icon"
-                                  aria-label="Выше"
-                                  onClick={() => void moveCategory(category, "up")}
+                                  title="Добавить подкатегорию"
+                                  aria-label={`Добавить подкатегорию в «${row.name}»`}
+                                  onClick={() => setDialog({ open: true, editing: null, parentId: row.id })}
                                 >
-                                  <ArrowUp />
+                                  <FolderPlus />
                                 </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label="Ниже"
-                                  onClick={() => void moveCategory(category, "down")}
+                              ) : null}
+                              <Button variant="ghost" size="icon" asChild>
+                                <Link
+                                  href={`/dashboard/products/new?category=${row.id}`}
+                                  title="Добавить товар в эту категорию"
+                                  aria-label={`Добавить товар в категорию «${row.name}»`}
                                 >
-                                  <ArrowDown />
-                                </Button>
-                                <Button variant="ghost" size="icon" asChild>
-                                  <Link
-                                    href={`/dashboard/products/new?category=${category.id}`}
-                                    aria-label={`Добавить товар в категорию «${category.name}»`}
-                                    title="Добавить товар в эту категорию"
-                                  >
-                                    <PackagePlus />
-                                  </Link>
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label="Включить или выключить"
-                                  onClick={() => void toggleStatus(category)}
-                                >
-                                  <Power />
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label="Редактировать"
-                                  onClick={() => openEditDialog(category)}
-                                >
-                                  <Edit3 />
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label="Удалить"
-                                  onClick={() => void deleteCategory(category.id)}
-                                >
-                                  <Trash2 />
-                                </Button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    : null}
-                </tbody>
-              </table>
-            </div>
+                                  <PackagePlus />
+                                </Link>
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                title="Изменить"
+                                aria-label={`Изменить категорию «${row.name}»`}
+                                onClick={() => setDialog({ open: true, editing: row, parentId: null })}
+                              >
+                                <Edit3 />
+                              </Button>
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button variant="ghost" size="icon" aria-label={`Ещё действия с «${row.name}»`}>
+                                    <MoreHorizontal />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent>
+                                  <DropdownMenuItem disabled={place.first} onSelect={() => void run(() => moveCategory(row.id, "up"))}>
+                                    <ArrowUp />
+                                    Выше
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem disabled={place.last} onSelect={() => void run(() => moveCategory(row.id, "down"))}>
+                                    <ArrowDown />
+                                    Ниже
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem onSelect={() => void run(() => setCategoryActive(row.id, !row.is_active))}>
+                                    <Power />
+                                    {row.is_active ? "Выключить" : "Включить"}
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem destructive onSelect={() => remove(row)}>
+                                    <Trash2 />
+                                    Удалить
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  : null}
+              </tbody>
+            </table>
           </div>
         </CardContent>
       </Card>
 
-      {isDialogOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
-          <div className="w-full max-w-lg rounded-lg border bg-white shadow-soft">
-            <div className="flex items-start justify-between gap-4 border-b p-5">
-              <div>
-                <h2 className="text-lg font-semibold">
-                  {isEditing ? "Редактировать категорию" : "Добавить категорию"}
-                </h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Название и код будут использоваться в структуре каталога и SKU.
-                </p>
-              </div>
-              <Button variant="ghost" size="icon" aria-label="Закрыть" onClick={closeDialog}>
-                <X />
-              </Button>
-            </div>
-            <div className="space-y-4 p-5">
-              <div className="space-y-2">
-                <label className="text-sm font-medium" htmlFor="category-name">
-                  Название категории
-                </label>
-                <Input
-                  id="category-name"
-                  value={form.name}
-                  placeholder="Например: Кольца"
-                  onChange={(event) => updateForm("name", event.target.value)}
-                />
-                {errors.name ? <p className="text-xs text-red-600">{errors.name}</p> : null}
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium" htmlFor="category-code">
-                  Код категории
-                </label>
-                <Input
-                  id="category-code"
-                  value={form.code}
-                  placeholder="001"
-                  maxLength={3}
-                  onChange={(event) => updateForm("code", event.target.value)}
-                />
-                {errors.code ? <p className="text-xs text-red-600">{errors.code}</p> : null}
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium" htmlFor="category-order">
-                  Порядок
-                </label>
-                <Input
-                  id="category-order"
-                  value={form.order}
-                  placeholder="1"
-                  onChange={(event) => updateForm("order", event.target.value)}
-                />
-                {errors.order ? <p className="text-xs text-red-600">{errors.order}</p> : null}
-              </div>
-              <label className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border bg-slate-50 p-4">
-                <span>
-                  <span className="block text-sm font-medium">Статус</span>
-                  <span className="mt-1 block text-sm text-muted-foreground">Категория активна в каталоге</span>
-                </span>
-                <input
-                  type="checkbox"
-                  className="size-4 accent-blue-600"
-                  checked={form.status === "active"}
-                  onChange={(event) => updateForm("status", event.target.checked ? "active" : "inactive")}
-                />
-              </label>
-            </div>
-            <div className="flex justify-end gap-2 border-t p-5">
-              <Button variant="outline" onClick={closeDialog} disabled={isSaving}>
-                Отмена
-              </Button>
-              <Button onClick={() => void saveCategory()} disabled={isSaving}>
-                {isSaving ? <Loader2 className="animate-spin" /> : null}
-                {isEditing ? "Сохранить" : "Добавить"}
-              </Button>
-            </div>
-          </div>
-        </div>
+      {companyId ? (
+        <CategoryDialog
+          open={dialog.open}
+          onOpenChange={(open) => setDialog((current) => ({ ...current, open }))}
+          companyId={companyId}
+          categories={categories}
+          editing={dialog.editing}
+          parentId={dialog.parentId}
+          onSaved={() => void loadCategories()}
+        />
       ) : null}
     </>
   );

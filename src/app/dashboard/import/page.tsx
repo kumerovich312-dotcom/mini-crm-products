@@ -14,6 +14,7 @@ import {
   UploadCloud,
 } from "lucide-react";
 
+import { categorySelectOptions } from "@/modules/catalog/category-tree";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -175,15 +176,27 @@ function findMappedColumn(mapping: Record<string, string>, field: string) {
   return Object.entries(mapping).find(([, mappedField]) => mappedField === field)?.[0];
 }
 
+function normalizePath(value: string) {
+  return value
+    .split(/[/>›]/)
+    .map((part) => normalize(part))
+    .filter(Boolean)
+    .join("/");
+}
+
 function buildCategoryMapping(rows: ImportRow[], categoryColumn: string | undefined, categories: Category[]) {
   if (!categoryColumn) {
     return {};
   }
 
+  // "Обувь / Кроссовки", "Обувь > Кроссовки" and "Обувь › Кроссовки" match the full path; a plain name
+  // matches the first category with that name.
+  const byPath = new Map(categorySelectOptions(categories).map((option) => [normalizePath(option.path), option.id]));
   return Array.from(new Set(rows.map((row) => getCell(row, categoryColumn)).filter(Boolean))).reduce<Record<string, string>>(
     (acc, categoryName) => {
+      const pathMatch = /[/>›]/.test(categoryName) ? byPath.get(normalizePath(categoryName)) : undefined;
       const matchedCategory = categories.find((category) => normalize(category.name) === normalize(categoryName));
-      acc[categoryName] = matchedCategory?.id ?? "";
+      acc[categoryName] = pathMatch ?? matchedCategory?.id ?? "";
       return acc;
     },
     {},
@@ -200,6 +213,7 @@ export default function ImportPage() {
   const [categoryMapping, setCategoryMapping] = useState<Record<string, string>>({});
   const [defaultCategoryId, setDefaultCategoryId] = useState("");
   const [categories, setCategories] = useState<Category[]>([]);
+  const categoryOptions = useMemo(() => categorySelectOptions(categories), [categories]);
   const [customFields, setCustomFields] = useState<CustomField[]>([]);
   const [validationErrors, setValidationErrors] = useState<ImportErrorItem[]>([]);
   const [result, setResult] = useState<ImportResult | null>(null);
@@ -773,9 +787,9 @@ export default function ImportPage() {
                               }
                             >
                               <option value="">Выберите категорию</option>
-                              {categories.map((category) => (
-                                <option key={category.id} value={category.id}>
-                                  {category.name} ({category.code})
+                              {categoryOptions.map((option) => (
+                                <option key={option.id} value={option.id}>
+                                  {option.label}
                                 </option>
                               ))}
                             </select>
@@ -795,9 +809,9 @@ export default function ImportPage() {
                     onChange={(event) => setDefaultCategoryId(event.target.value)}
                   >
                     <option value="">Выберите категорию</option>
-                    {categories.map((category) => (
-                      <option key={category.id} value={category.id}>
-                        {category.name} ({category.code})
+                    {categoryOptions.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.label}
                       </option>
                     ))}
                   </select>

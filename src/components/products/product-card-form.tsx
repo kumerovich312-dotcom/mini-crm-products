@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -31,6 +31,7 @@ import { createId } from "@/lib/create-id";
 import { getErrorMessage, logAppError } from "@/lib/errors";
 import { uploadMediaFile as storeMediaFile } from "@/lib/media-client";
 import { cn } from "@/lib/utils";
+import { categorySelectOptions } from "@/modules/catalog/category-tree";
 import { getCurrentAccount } from "@/modules/company/account.actions";
 import type { Category, CustomField, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 
@@ -308,6 +309,7 @@ export function ProductCardForm({
   const videoInputRef = useRef<HTMLInputElement>(null);
   const previewUrlsRef = useRef<Set<string>>(new Set());
   const [categories, setCategories] = useState<Category[]>([]);
+  const categoryOptions = useMemo(() => categorySelectOptions(categories), [categories]);
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -1002,9 +1004,9 @@ export function ProductCardForm({
                 onChange={(event) => updateForm("categoryId", event.target.value)}
               >
                 <option value="">Выберите категорию</option>
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name} ({category.code})
+                {categoryOptions.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
                   </option>
                 ))}
               </select>

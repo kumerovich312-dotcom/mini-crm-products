@@ -1,15 +1,13 @@
 "use server";
 
-import { stat } from "node:fs/promises";
-
 import { getPool } from "@/lib/db/pool";
-import { resolveMediaPath } from "@/lib/media";
 import { mediaPublicUrl } from "@/lib/media-client";
 import { logAppError } from "@/lib/errors";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { diffFields, recordAudit } from "@/server/audit";
 import { getCompany } from "@/modules/catalog/queries";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
+import { assertStoredImage } from "@/server/stored-image";
 import type { Company } from "@/types/database";
 
 export type CompanySettings = Pick<
@@ -136,33 +134,20 @@ export async function updateCompanySettings(input: CompanySettingsInput): Promis
   });
 }
 
-const LOGO_EXTENSIONS = /\.(png|jpe?g|webp)$/i;
 const MAX_LOGO_BYTES = 2 * 1024 * 1024;
 
 /**
- * Makes a file already stored through /api/media/upload the company logo.
- * The file must be a PNG, JPEG or WebP image up to 2 MB in the company's `branding` folder.
- * SVG is not accepted: it can carry scripts and is served from the app's own origin.
+ * Makes a file already stored through /api/media/upload the company logo:
+ * a PNG, JPEG or WebP image up to 2 MB in the company's `branding` folder.
  */
 export async function setCompanyLogo(path: string): Promise<ActionResult<{ logoUrl: string }>> {
   return runAction("Company logo save error", async () => {
     const context = await requirePermission("settings.manage");
-    const value = String(path ?? "");
-    const folder = `${context.companyId}/branding/`;
-    const fileName = value.startsWith(folder) ? value.slice(folder.length) : "";
-    if (!fileName || fileName.length > 200 || /[/\\\0]/.test(fileName) || !LOGO_EXTENSIONS.test(fileName)) {
-      throw new ActionError("Логотип должен быть файлом PNG, JPG или WebP.");
-    }
-
-    let size: number;
-    try {
-      const info = await stat(resolveMediaPath(value));
-      if (!info.isFile()) throw new Error("not a file");
-      size = info.size;
-    } catch {
-      throw new ActionError("Файл логотипа не найден. Загрузите его ещё раз.", 404);
-    }
-    if (size > MAX_LOGO_BYTES) throw new ActionError("Логотип должен быть не больше 2 МБ.");
+    const value = await assertStoredImage(context.companyId, path, {
+      folder: "branding",
+      maxBytes: MAX_LOGO_BYTES,
+      label: "Логотип",
+    });
 
     await withTransaction(async (client) => {
       const result = await client.query<{ logo_path: string | null }>(
