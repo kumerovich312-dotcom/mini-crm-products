@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CheckCircle2, Copy, Info, PlayCircle, ShieldCheck } from "lucide-react";
+import { CheckCircle2, Copy, PlayCircle, ShieldCheck } from "lucide-react";
 
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -125,19 +125,13 @@ export default function ApiPage() {
       <PageHeader
         title="Боты и API"
         description="Доступ к каталогу для внешнего бота: только чтение."
-      />
-
-      <Card className="mb-6 border-blue-100 bg-blue-50/50">
-        <CardContent className="flex gap-3 p-5">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-white text-primary shadow-soft">
-            <Info className="size-5" />
-          </div>
-          <div className="text-sm text-muted-foreground">
+        hint={
+          <>
             <p>API пока работает без API key и авторизации. Доступ только на чтение.</p>
-            <p className="mt-1">API отдаёт только товары со status = active и is_visible_in_api = true.</p>
-          </div>
-        </CardContent>
-      </Card>
+            <p>API отдаёт только товары со status = active и is_visible_in_api = true.</p>
+          </>
+        }
+      />
 
       <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
         <Card>

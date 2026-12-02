@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Braces, Code2, Edit3, Eye, Info, Loader2, Plus, ShieldCheck, Trash2, X } from "lucide-react";
+import { Braces, Code2, Edit3, Eye, Loader2, Plus, ShieldCheck, Trash2, X } from "lucide-react";
 
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -312,6 +312,12 @@ export default function CustomFieldsPage() {
       <PageHeader
         title="Характеристики товаров"
         description="Дополнительные поля карточки товара: размер, материал, цвет и другие."
+        hint={
+          <p>
+            Характеристики подстраивают карточку товара под нишу: размер и материал у обуви, память у телефонов.
+            Характеристику можно сделать общей для всех товаров или только для нужных категорий.
+          </p>
+        }
         action={
           <Button onClick={openCreateDialog}>
             <Plus />
@@ -319,18 +325,6 @@ export default function CustomFieldsPage() {
           </Button>
         }
       />
-
-      <Card className="mb-6 border-blue-100 bg-blue-50/50">
-        <CardContent className="flex gap-3 p-5">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-white text-primary shadow-soft">
-            <Info className="size-5" />
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Характеристики подстраивают карточку товара под нишу: размер и материал у обуви, память у
-            телефонов. Характеристику можно сделать общей для всех товаров или только для нужных категорий.
-          </p>
-        </CardContent>
-      </Card>
 
       {pageError ? (
         <Card className="mb-6 border-red-100 bg-red-50">

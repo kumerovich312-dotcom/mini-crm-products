@@ -1,30 +1,47 @@
 import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 
+import { PageHint } from "@/components/page-hint";
+
 type PageHeaderProps = {
   title: string;
+  /** What the page is for. Shown with the notes under the "!" next to the title, not on the page. */
   description?: React.ReactNode;
+  /** More notes about the page: limits, rules, what to keep in mind. Paragraphs. */
+  hint?: React.ReactNode;
   /** Link back to the parent list, e.g. from a product card to the products. */
   back?: { href: string; label: string };
   action?: React.ReactNode;
 };
 
-// The page title is the only h1 on the page: one short line of description, actions wrap under it when narrow.
-export function PageHeader({ title, description, back, action }: PageHeaderProps) {
+// One compact row: the title (the only h1 on the page) with a "!" for the explanations, actions on the right.
+export function PageHeader({ title, description, hint, back, action }: PageHeaderProps) {
+  const notes =
+    description || hint ? (
+      <>
+        {description ? <p>{description}</p> : null}
+        {hint}
+      </>
+    ) : null;
+
   return (
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-      <div className="min-w-0 flex-1 basis-72">
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+      <div className="relative min-w-0 flex-1 basis-60">
         {back ? (
           <Link
             href={back.href}
-            className="mb-1 inline-flex items-center gap-0.5 text-sm text-muted-foreground transition-colors hover:text-primary"
+            className="inline-flex items-center text-xs text-muted-foreground transition-colors hover:text-primary"
           >
-            <ChevronLeft className="size-4" />
+            <ChevronLeft className="size-3.5" />
             {back.label}
           </Link>
         ) : null}
-        <h1 className="text-xl font-semibold leading-tight md:text-2xl">{title}</h1>
-        {description ? <p className="mt-1 text-sm text-muted-foreground">{description}</p> : null}
+        <div className="flex min-w-0 items-center gap-1">
+          <h1 className="truncate text-lg font-semibold leading-tight md:text-xl" title={title}>
+            {title}
+          </h1>
+          {notes ? <PageHint>{notes}</PageHint> : null}
+        </div>
       </div>
       {action ? <div className="flex flex-wrap items-center gap-2">{action}</div> : null}
     </div>

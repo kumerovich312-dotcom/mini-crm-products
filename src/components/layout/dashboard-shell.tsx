@@ -56,7 +56,8 @@ export function DashboardShell({
           <Sidebar {...navState} collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
           <div className="min-w-0 flex-1">
             <TopHeader info={info} onOpenMenu={() => setMobileOpen(true)} />
-            <main className="mx-auto w-full max-w-screen-2xl px-4 py-5 md:px-6 lg:py-6">{children}</main>
+            {/* Full width: tables and filters use the whole screen, however wide. */}
+            <main className="w-full px-4 py-4 md:px-6 lg:py-5">{children}</main>
           </div>
         </div>
         <MobileSidebar {...navState} open={mobileOpen} onOpenChange={setMobileOpen} />
