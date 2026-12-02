@@ -1,0 +1,106 @@
+"use server";
+
+import { getPool } from "@/lib/db/pool";
+import { logAppError } from "@/lib/errors";
+import { runAction, type ActionResult } from "@/server/action";
+import { getCompany } from "@/server/catalog";
+import { ActionError, MANAGERS, requireCompany, requireRole } from "@/server/context";
+import type { Company } from "@/types/database";
+
+export type CompanySettings = Pick<
+  Company,
+  "id" | "name" | "slug" | "sku_prefix" | "sku_random_digits" | "company_code" | "currency"
+>;
+
+export type CompanySettingsInput = {
+  name: string;
+  slug: string;
+  skuPrefix: string;
+  skuRandomDigits: number;
+  currency: string;
+};
+
+const CURRENCIES = ["KGS", "KZT", "USD", "EUR"];
+const SKU_RANDOM_DIGITS = [4, 5, 6];
+
+function pickSettings(company: Company): CompanySettings {
+  return {
+    id: company.id,
+    name: company.name,
+    slug: company.slug,
+    sku_prefix: company.sku_prefix,
+    sku_random_digits: company.sku_random_digits,
+    company_code: company.company_code,
+    currency: company.currency,
+  };
+}
+
+function cleanInput(input: CompanySettingsInput) {
+  const name = String(input.name ?? "").trim();
+  const slug = String(input.slug ?? "").trim().toLowerCase();
+  const skuPrefix = String(input.skuPrefix ?? "").trim().toUpperCase();
+  const skuRandomDigits = Number(input.skuRandomDigits);
+  const currency = String(input.currency ?? "").trim();
+
+  if (!name) throw new ActionError("Название компании не должно быть пустым.");
+  if (!slug) throw new ActionError("Slug компании не должен быть пустым.");
+  if (!/^[a-z0-9-]+$/.test(slug)) throw new ActionError("Slug может содержать латиницу, цифры и дефис.");
+  if (!/^[A-Z0-9]{2,6}$/.test(skuPrefix)) throw new ActionError("Префикс: латиница и цифры, 2-6 символов.");
+  if (!SKU_RANDOM_DIGITS.includes(skuRandomDigits)) {
+    throw new ActionError("Длина случайной части SKU должна быть 4, 5 или 6.");
+  }
+  if (!CURRENCIES.includes(currency)) throw new ActionError("Выберите валюту из списка.");
+
+  return { name, slug, skuPrefix, skuRandomDigits, currency };
+}
+
+/** Company settings and whether a Telegram chat is connected. Readable by every member of the company. */
+export async function getCompanySettings(): Promise<
+  ActionResult<{ company: CompanySettings; isTelegramConnected: boolean }>
+> {
+  return runAction("Settings load error", async () => {
+    const { companyId } = await requireCompany();
+    const company = pickSettings(await getCompany(companyId));
+
+    let isTelegramConnected = false;
+    try {
+      const result = await getPool().query<{ connected: boolean }>(
+        `select exists (
+           select 1 from telegram_connections where company_id = $1 and is_active
+         ) as connected`,
+        [companyId],
+      );
+      isTelegramConnected = result.rows[0]?.connected ?? false;
+    } catch (error) {
+      // The connection status is informational; the settings form still loads without it.
+      logAppError("Settings telegram connection load error", error);
+    }
+
+    return { company, isTelegramConnected };
+  });
+}
+
+/** Updates only the columns the settings page edits: name, slug, SKU prefix, SKU digits and currency. */
+export async function updateCompanySettings(input: CompanySettingsInput): Promise<ActionResult<CompanySettings>> {
+  return runAction("Settings company save error", async () => {
+    const { companyId } = await requireRole(MANAGERS);
+    const value = cleanInput(input);
+    const result = await getPool()
+      .query<CompanySettings>(
+        `update companies
+         set name = $2, slug = $3, sku_prefix = $4, sku_random_digits = $5, currency = $6
+         where id = $1
+         returning id, name, slug, sku_prefix, sku_random_digits, company_code, currency`,
+        [companyId, value.name, value.slug, value.skuPrefix, value.skuRandomDigits, value.currency],
+      )
+      .catch((error: unknown) => {
+        const { code, constraint } = error as { code?: unknown; constraint?: unknown };
+        if (code === "23505" && typeof constraint === "string" && constraint.includes("slug")) {
+          throw new ActionError("Компания с таким slug уже существует.", 409);
+        }
+        throw error;
+      });
+    if (!result.rows[0]) throw new ActionError("Компания текущего пользователя не найдена.", 404);
+    return result.rows[0];
+  });
+}

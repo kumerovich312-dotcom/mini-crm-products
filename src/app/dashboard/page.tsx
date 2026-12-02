@@ -21,19 +21,22 @@ import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { getCurrentCompanyId } from "@/lib/auth/get-current-company";
-import { getErrorMessage, logAppError } from "@/lib/errors";
-import { db } from "@/lib/db/client";
 import { cn } from "@/lib/utils";
-import type { Category, Product } from "@/types/database";
+import type { Product } from "@/types/database";
 
-type ImportRow = {
-  id: string;
-  file_name: string;
-  status: string;
-  success_rows: number;
-  error_rows: number;
-  created_at: string;
+import {
+  getDashboardSummary,
+  type DashboardImport,
+  type DashboardProduct,
+  type DashboardStats,
+} from "./home-actions";
+
+const emptyStats: DashboardStats = {
+  totalProducts: 0,
+  inStock: 0,
+  lowStock: 0,
+  outOfStock: 0,
+  lastUpdatedAt: null,
 };
 
 const quickActions = [
@@ -126,9 +129,9 @@ function productStatusLabel(status: Product["status"]) {
 }
 
 export default function DashboardPage() {
-  const [products, setProducts] = useState<Product[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [imports, setImports] = useState<ImportRow[]>([]);
+  const [stats, setStats] = useState<DashboardStats>(emptyStats);
+  const [products, setProducts] = useState<DashboardProduct[]>([]);
+  const [imports, setImports] = useState<DashboardImport[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
 
@@ -136,59 +139,20 @@ export default function DashboardPage() {
     setIsLoading(true);
     setPageError(null);
 
-    let currentCompanyId: string | null = null;
+    const result = await getDashboardSummary();
 
-    try {
-      currentCompanyId = await getCurrentCompanyId();
-    } catch (error) {
-      logAppError("Dashboard profile error", error);
-      setPageError(getErrorMessage(error));
+    if (!result.ok) {
+      setPageError(result.error);
+      setStats(emptyStats);
       setProducts([]);
-      setCategories([]);
       setImports([]);
       setIsLoading(false);
       return;
     }
 
-    if (!currentCompanyId) {
-      setPageError("Компания текущего пользователя не найдена. Войдите заново.");
-      setProducts([]);
-      setCategories([]);
-      setImports([]);
-      setIsLoading(false);
-      return;
-    }
-
-    const [productsResult, categoriesResult, importsResult] = await Promise.all([
-      db
-        .from("products")
-        .select("*")
-        .eq("company_id", currentCompanyId)
-        .order("updated_at", { ascending: false })
-        .limit(5),
-      db
-        .from("categories")
-        .select("*")
-        .eq("company_id", currentCompanyId)
-        .order("sort_order", { ascending: true }),
-      db
-        .from("imports")
-        .select("id, file_name, status, success_rows, error_rows, created_at")
-        .eq("company_id", currentCompanyId)
-        .order("created_at", { ascending: false })
-        .limit(5),
-    ]);
-
-    const error = productsResult.error ?? categoriesResult.error ?? importsResult.error;
-
-    if (error) {
-      logAppError("Dashboard data error", error);
-      setPageError(error.message);
-    }
-
-    setProducts(((productsResult.data ?? []) as Product[]) ?? []);
-    setCategories(((categoriesResult.data ?? []) as Category[]) ?? []);
-    setImports(((importsResult.data ?? []) as ImportRow[]) ?? []);
+    setStats(result.data.stats);
+    setProducts(result.data.recentProducts);
+    setImports(result.data.recentImports);
     setIsLoading(false);
   }, []);
 
@@ -196,45 +160,40 @@ export default function DashboardPage() {
     void loadData();
   }, [loadData]);
 
-  const categoryMap = useMemo(
-    () => new Map(categories.map((category) => [category.id, category.name])),
-    [categories],
-  );
-
   const kpis = useMemo(
     () => [
       {
         label: "Всего товаров",
-        value: String(products.length),
+        value: String(stats.totalProducts),
         description: "В каталоге компании",
         icon: Boxes,
       },
       {
         label: "В наличии",
-        value: String(products.filter((product) => product.stock > 0).length),
+        value: String(stats.inStock),
         description: "Товары с остатком больше 0",
         icon: CheckCircle2,
       },
       {
         label: "Мало в наличии",
-        value: String(products.filter((product) => product.stock > 0 && product.stock <= 3).length),
+        value: String(stats.lowStock),
         description: "Остаток 1-3 шт.",
         icon: PackageMinus,
       },
       {
         label: "Нет в наличии",
-        value: String(products.filter((product) => product.stock === 0).length),
+        value: String(stats.outOfStock),
         description: "Нужно проверить остатки",
         icon: PackageX,
       },
       {
         label: "Последнее обновление",
-        value: products[0] ? formatDate(products[0].updated_at) : "Пока нет",
+        value: stats.lastUpdatedAt ? formatDate(stats.lastUpdatedAt) : "Пока нет",
         description: "Последнее изменение товара",
         icon: Clock3,
       },
     ],
-    [products],
+    [stats],
   );
 
   return (
@@ -416,7 +375,7 @@ export default function DashboardPage() {
                         <td className="px-4 py-3 font-mono text-xs text-muted-foreground">{product.sku}</td>
                         <td className="px-4 py-3 font-medium">{product.name}</td>
                         <td className="px-4 py-3">
-                          {product.category_id ? categoryMap.get(product.category_id) ?? "Без категории" : "Без категории"}
+                          {product.category_name ?? "Без категории"}
                         </td>
                         <td className="px-4 py-3">{formatPrice(product.price)} KGS</td>
                         <td className="px-4 py-3">{product.stock}</td>

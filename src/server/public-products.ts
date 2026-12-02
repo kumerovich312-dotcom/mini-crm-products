@@ -1,0 +1,171 @@
+import { getPool } from "@/lib/db/pool";
+import type { CustomFieldType, MediaType } from "@/types/database";
+
+// Read-only product catalog for the external AI bot (/api/public/products).
+// Only active products that are visible in the API and in stock are exposed.
+
+export type PublicProduct = {
+  id: string;
+  sku: string;
+  name: string;
+  category: { id: string; name: string; code: string } | null;
+  price: number;
+  stock: number;
+  status: string;
+  description: string | null;
+  keywords: string[];
+  custom_fields: Record<string, string | number | boolean | null>;
+  media: Array<{ type: MediaType; url: string; thumbnail_url: string | null }>;
+};
+
+export type PublicProductFilters = {
+  query?: string;
+  sku?: string;
+  category?: string;
+  categoryId?: string;
+  limit: number;
+};
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: string) {
+  return UUID_RE.test(value);
+}
+
+type ProductRow = {
+  id: string;
+  sku: string;
+  name: string;
+  price: number;
+  stock: number;
+  status: string;
+  description: string | null;
+  keywords: string[];
+  category_id: string | null;
+  category_name: string | null;
+  category_code: string | null;
+};
+
+const PRODUCT_COLUMNS = `
+  p.id, p.sku, p.name, p.price, p.stock, p.status, p.description, p.keywords,
+  c.id as category_id, c.name as category_name, c.code as category_code`;
+
+const VISIBLE = `p.company_id = $1 and p.status = 'active' and p.is_visible_in_api and p.stock > 0`;
+
+/** Media URLs are stored relative (/media/...); the external bot needs absolute ones. */
+function absoluteUrl(url: string | null) {
+  if (!url || !url.startsWith("/")) return url;
+  const base = (process.env.PUBLIC_APP_URL || "").replace(/\/$/, "");
+  return `${base}${url}`;
+}
+
+async function attachDetails(companyId: string, rows: ProductRow[]): Promise<PublicProduct[]> {
+  if (rows.length === 0) return [];
+  const ids = rows.map((row) => row.id);
+
+  const [media, values] = await Promise.all([
+    getPool().query<{ product_id: string; media_type: MediaType; url: string; thumbnail_url: string | null }>(
+      `select product_id, media_type, coalesce(processed_url, original_url) as url, thumbnail_url
+       from product_media
+       where company_id = $1 and product_id = any($2::uuid[])
+       order by sort_order asc, created_at asc`,
+      [companyId, ids],
+    ),
+    getPool().query<{
+      product_id: string;
+      key: string;
+      field_type: CustomFieldType;
+      value_text: string | null;
+      value_number: number | null;
+      value_boolean: boolean | null;
+    }>(
+      `select v.product_id, f.key, f.field_type, v.value_text, v.value_number, v.value_boolean
+       from product_custom_values v
+       join custom_fields f on f.id = v.custom_field_id and f.company_id = v.company_id
+       where v.company_id = $1 and v.product_id = any($2::uuid[]) and f.is_visible_in_api`,
+      [companyId, ids],
+    ),
+  ]);
+
+  return rows.map((row) => {
+    const customFields: PublicProduct["custom_fields"] = {};
+    for (const value of values.rows) {
+      if (value.product_id !== row.id) continue;
+      customFields[value.key] =
+        value.field_type === "number"
+          ? value.value_number
+          : value.field_type === "boolean"
+            ? value.value_boolean
+            : value.value_text;
+    }
+
+    return {
+      id: row.id,
+      sku: row.sku,
+      name: row.name,
+      category: row.category_id ? { id: row.category_id, name: row.category_name ?? "", code: row.category_code ?? "" } : null,
+      price: row.price,
+      stock: row.stock,
+      status: row.status,
+      description: row.description,
+      keywords: row.keywords,
+      custom_fields: customFields,
+      media: media.rows
+        .filter((item) => item.product_id === row.id)
+        .map((item) => ({
+          type: item.media_type,
+          url: absoluteUrl(item.url) ?? item.url,
+          thumbnail_url: absoluteUrl(item.thumbnail_url),
+        })),
+    };
+  });
+}
+
+export async function findPublicProducts(companyId: string, filters: PublicProductFilters): Promise<PublicProduct[]> {
+  const params: unknown[] = [companyId];
+  const where = [VISIBLE];
+  const add = (value: unknown) => {
+    params.push(value);
+    return `$${params.length}`;
+  };
+
+  if (filters.sku) where.push(`lower(p.sku) = ${add(filters.sku.toLowerCase())}`);
+  if (filters.categoryId) {
+    if (!isUuid(filters.categoryId)) return [];
+    where.push(`p.category_id = ${add(filters.categoryId)}`);
+  }
+  if (filters.category) {
+    const needle = add(filters.category.toLowerCase());
+    where.push(`(position(${needle} in lower(c.name)) > 0 or position(${needle} in lower(c.code)) > 0)`);
+  }
+  if (filters.query) {
+    const needle = add(filters.query.toLowerCase());
+    where.push(
+      `position(${needle} in lower(concat_ws(' ', p.name, p.sku, coalesce(p.description, ''), array_to_string(p.keywords, ' ')))) > 0`,
+    );
+  }
+
+  const result = await getPool().query<ProductRow>(
+    `select ${PRODUCT_COLUMNS}
+     from products p
+     left join categories c on c.id = p.category_id and c.company_id = p.company_id
+     where ${where.join(" and ")}
+     order by p.updated_at desc
+     limit ${add(filters.limit)}`,
+    params,
+  );
+  return attachDetails(companyId, result.rows);
+}
+
+export async function getPublicProduct(companyId: string, id: string): Promise<PublicProduct | null> {
+  if (!isUuid(id)) return null;
+  const result = await getPool().query<ProductRow>(
+    `select ${PRODUCT_COLUMNS}
+     from products p
+     left join categories c on c.id = p.category_id and c.company_id = p.company_id
+     where ${VISIBLE} and p.id = $2`,
+    [companyId, id],
+  );
+  const [product] = await attachDetails(companyId, result.rows);
+  return product ?? null;
+}

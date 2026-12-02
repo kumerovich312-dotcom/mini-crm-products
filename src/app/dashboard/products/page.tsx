@@ -29,11 +29,15 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
-import { getCurrentCompanyId } from "@/lib/auth/get-current-company";
-import { getErrorMessage, logAppError } from "@/lib/errors";
-import { db } from "@/lib/db/client";
 import { cn } from "@/lib/utils";
 import type { Category, CustomField, Product, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
+
+import {
+  deleteProduct as deleteProductAction,
+  loadProductsPage,
+  setProductApiVisibility,
+  setProductHidden,
+} from "./actions";
 
 const statusMap: Record<ProductStatus, { label: string; className: string }> = {
   active: {
@@ -136,7 +140,6 @@ function getRowClassName(product: Product) {
 
 export default function ProductsPage() {
   const router = useRouter();
-  const [companyId, setCompanyId] = useState<string | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [customFields, setCustomFields] = useState<CustomField[]>([]);
@@ -154,13 +157,11 @@ export default function ProductsPage() {
   const loadData = useCallback(async () => {
     setIsLoading(true);
     setPageError(null);
-    let currentCompanyId: string | null = null;
 
-    try {
-      currentCompanyId = await getCurrentCompanyId();
-    } catch (error) {
-      logAppError("Products profile error", error);
-      setPageError(getErrorMessage(error));
+    const result = await loadProductsPage();
+
+    if (!result.ok) {
+      setPageError(result.error);
       setProducts([]);
       setCategories([]);
       setCustomFields([]);
@@ -170,98 +171,19 @@ export default function ProductsPage() {
       return;
     }
 
-    if (!currentCompanyId) {
-      setPageError("Компания текущего пользователя не найдена. Войдите заново.");
-      setProducts([]);
-      setCategories([]);
-      setCustomFields([]);
-      setCustomValues([]);
-      setMediaByProductId(new Map());
-      setIsLoading(false);
-      return;
-    }
+    const nextMediaByProductId = new Map<string, ProductMedia[]>();
 
-    setCompanyId(currentCompanyId);
+    result.data.media.forEach((mediaItem) => {
+      const productMedia = nextMediaByProductId.get(mediaItem.product_id) ?? [];
+      productMedia.push(mediaItem);
+      nextMediaByProductId.set(mediaItem.product_id, productMedia);
+    });
 
-    const [productsResult, categoriesResult, customFieldsResult] = await Promise.all([
-      db
-        .from("products")
-        .select("*")
-        .eq("company_id", currentCompanyId)
-        .order("updated_at", { ascending: false }),
-      db
-        .from("categories")
-        .select("*")
-        .eq("company_id", currentCompanyId)
-        .order("sort_order", { ascending: true }),
-      db
-        .from("custom_fields")
-        .select("*")
-        .eq("company_id", currentCompanyId)
-        .order("sort_order", { ascending: true }),
-    ]);
-
-    if (productsResult.error) {
-      setPageError(productsResult.error.message);
-    }
-
-    if (categoriesResult.error) {
-      setPageError(categoriesResult.error.message);
-    }
-
-    if (customFieldsResult.error) {
-      setPageError(customFieldsResult.error.message);
-    }
-
-    const nextProducts = ((productsResult.data ?? []) as Product[]) ?? [];
-    setProducts(nextProducts);
-    setCategories(((categoriesResult.data ?? []) as Category[]) ?? []);
-    setCustomFields(((customFieldsResult.data ?? []) as CustomField[]) ?? []);
-
-    if (nextProducts.length > 0) {
-      const [mediaResult, customValuesResult] = await Promise.all([
-        db
-          .from("product_media")
-          .select("*")
-          .eq("company_id", currentCompanyId)
-          .in(
-            "product_id",
-            nextProducts.map((product) => product.id),
-          )
-          .order("sort_order", { ascending: true }),
-        db
-          .from("product_custom_values")
-          .select("*")
-          .eq("company_id", currentCompanyId)
-          .in(
-            "product_id",
-            nextProducts.map((product) => product.id),
-          ),
-      ]);
-
-      if (mediaResult.error) {
-        setPageError(mediaResult.error.message);
-      }
-
-      if (customValuesResult.error) {
-        setPageError(customValuesResult.error.message);
-      }
-
-      const nextMediaByProductId = new Map<string, ProductMedia[]>();
-
-      ((mediaResult.data ?? []) as ProductMedia[]).forEach((mediaItem) => {
-        const productMedia = nextMediaByProductId.get(mediaItem.product_id) ?? [];
-        productMedia.push(mediaItem);
-        nextMediaByProductId.set(mediaItem.product_id, productMedia);
-      });
-
-      setMediaByProductId(nextMediaByProductId);
-      setCustomValues(((customValuesResult.data ?? []) as ProductCustomValue[]) ?? []);
-    } else {
-      setMediaByProductId(new Map());
-      setCustomValues([]);
-    }
-
+    setProducts(result.data.products);
+    setCategories(result.data.categories);
+    setCustomFields(result.data.customFields);
+    setMediaByProductId(nextMediaByProductId);
+    setCustomValues(result.data.customValues);
     setIsLoading(false);
   }, []);
 
@@ -308,89 +230,52 @@ export default function ProductsPage() {
     });
   }, [categoryId, products, query, status, stockFilter]);
 
-  async function toggleProductVisibility(product: Product) {
-    if (!companyId) {
-      setPageError("Компания текущего пользователя не найдена.");
-      return;
-    }
+  function replaceProduct(updatedProduct: Product) {
+    setProducts((current) => current.map((item) => (item.id === updatedProduct.id ? updatedProduct : item)));
+  }
 
+  async function toggleProductVisibility(product: Product) {
     if (product.status !== "active" && product.status !== "hidden") {
       setPageError("Черновик или товар без наличия нельзя случайно перевести в активный статус через скрытие.");
       return;
     }
 
     setPageError(null);
-    const nextValues =
-      product.status === "hidden"
-        ? { status: "active" as ProductStatus }
-        : { status: "hidden" as ProductStatus, is_visible_in_api: false };
+    const result = await setProductHidden(product.id, product.status !== "hidden");
 
-    const { error } = await db
-      .from("products")
-      .update(nextValues)
-      .eq("id", product.id)
-      .eq("company_id", companyId);
-
-    if (error) {
-      setPageError(error.message);
+    if (!result.ok) {
+      setPageError(result.error);
       return;
     }
 
-    setProducts((current) =>
-      current.map((item) => (item.id === product.id ? { ...item, ...nextValues, updated_at: new Date().toISOString() } : item)),
-    );
+    replaceProduct(result.data);
   }
 
   async function toggleProductApiVisibility(product: Product) {
-    if (!companyId) {
-      setPageError("Компания текущего пользователя не найдена.");
-      return;
-    }
-
     if (product.status === "hidden" || product.status === "draft") {
       setPageError("Сначала активируйте товар");
       return;
     }
 
     setPageError(null);
-    const nextIsVisibleInApi = !product.is_visible_in_api;
-    const { error } = await db
-      .from("products")
-      .update({ is_visible_in_api: nextIsVisibleInApi })
-      .eq("id", product.id)
-      .eq("company_id", companyId);
+    const result = await setProductApiVisibility(product.id, !product.is_visible_in_api);
 
-    if (error) {
-      setPageError(error.message);
+    if (!result.ok) {
+      setPageError(result.error);
       return;
     }
 
-    setProducts((current) =>
-      current.map((item) =>
-        item.id === product.id
-          ? { ...item, is_visible_in_api: nextIsVisibleInApi, updated_at: new Date().toISOString() }
-          : item,
-      ),
-    );
+    replaceProduct(result.data);
   }
 
   async function deleteProduct(product: Product) {
-    if (!companyId) {
-      setPageError("Компания текущего пользователя не найдена.");
-      return;
-    }
-
     setIsDeletingProduct(true);
     setPageError(null);
 
-    const { error } = await db
-      .from("products")
-      .delete()
-      .eq("id", product.id)
-      .eq("company_id", companyId);
+    const result = await deleteProductAction(product.id);
 
-    if (error) {
-      setPageError(error.message);
+    if (!result.ok) {
+      setPageError(result.error);
       setIsDeletingProduct(false);
       return;
     }

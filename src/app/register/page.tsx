@@ -8,18 +8,8 @@ import { BarChart3, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { onboardCompany, signUp } from "@/lib/auth/client";
 import { getErrorMessage, logAppError } from "@/lib/errors";
-import { db } from "@/lib/db/client";
-
-async function getOnboardError(response: Response) {
-  try {
-    const data = (await response.json()) as { error?: unknown };
-
-    return getErrorMessage(data.error ?? data);
-  } catch (error) {
-    return getErrorMessage(error);
-  }
-}
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -49,45 +39,25 @@ export default function RegisterPage() {
 
     try {
       const trimmedEmail = email.trim();
-      const { data: authData, error: signUpError } = await db.auth.signUp({
+      const { user, error: signUpError } = await signUp({
         email: trimmedEmail,
         password,
       });
 
-      if (signUpError) {
+      if (signUpError || !user) {
         logAppError("Register auth error", signUpError);
-        setError(getErrorMessage(signUpError));
+        setError(signUpError ?? "Не удалось создать пользователя.");
         return;
       }
 
-      const user = authData.user;
-      const token = authData.session?.access_token ?? (await db.auth.getSession()).data.session?.access_token;
-
-      if (!user) {
-        setError("Пользователь создан, но PostgreSQL не вернул user.id. Проверьте email и войдите.");
-        return;
-      }
-
-      if (!token) {
-        setError("Аккаунт создан. Подтвердите email, войдите и завершите регистрацию компании.");
-        return;
-      }
-
-      const onboardResponse = await fetch("/api/auth/onboard-company", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          full_name: fullName.trim(),
-          company_name: companyName.trim(),
-          sku_prefix: skuPrefix.trim(),
-        }),
+      const { error: onboardError } = await onboardCompany({
+        full_name: fullName.trim(),
+        company_name: companyName.trim(),
+        sku_prefix: skuPrefix.trim(),
       });
 
-      if (!onboardResponse.ok) {
-        setError(await getOnboardError(onboardResponse));
+      if (onboardError) {
+        setError(onboardError);
         return;
       }
 

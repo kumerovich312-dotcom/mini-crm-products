@@ -8,8 +8,8 @@ import { BarChart3, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { signIn } from "@/lib/auth/client";
 import { logAppError } from "@/lib/errors";
-import { db } from "@/lib/db/client";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -23,7 +23,7 @@ export default function LoginPage() {
     setError(null);
     setIsLoading(true);
 
-    const { error: signInError } = await db.auth.signInWithPassword({
+    const { error: signInError } = await signIn({
       email: email.trim(),
       password,
     });
@@ -32,7 +32,7 @@ export default function LoginPage() {
 
     if (signInError) {
       logAppError("Login auth error", signInError);
-      setError(signInError.message);
+      setError(signInError);
       return;
     }
 

@@ -20,18 +20,20 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { selectClassName } from "@/components/ui/select-style";
-import { getCurrentCompanyId } from "@/lib/auth/get-current-company";
-import { getErrorMessage, logAppError } from "@/lib/errors";
-import { db } from "@/lib/db/client";
-import type { Category, CustomField, Product, ProductStatus } from "@/types/database";
+import { logAppError } from "@/lib/errors";
+import type { Category, CustomField } from "@/types/database";
+
+import {
+  finishImport as finishImportAction,
+  importProductsChunk,
+  loadImportReferenceData,
+  recordImportErrors,
+  startImport,
+  type ImportErrorItem,
+  type ImportProductRow,
+} from "./actions";
 
 type ImportRow = Record<string, string>;
-type ImportErrorItem = {
-  row: number;
-  field: string;
-  value: string;
-  error: string;
-};
 type ImportResult = {
   totalRows: number;
   successRows: number;
@@ -63,6 +65,12 @@ const standardFields = [
 const selectClass = selectClassName;
 const MAX_IMPORT_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 const MAX_IMPORT_ROWS = 5000;
+// Limits of one server action call (see ./actions.ts). Batches are also cut by size so a
+// request stays well under the 1 MB server action body limit.
+const MAX_PRODUCTS_PER_REQUEST = 200;
+const MAX_ERRORS_PER_REQUEST = 1000;
+const MAX_REQUEST_CHARS = 300_000;
+const MAX_ERROR_VALUE_LENGTH = 1000;
 
 function formatFileSize(size: number) {
   if (size < 1024 * 1024) {
@@ -80,19 +88,29 @@ function getCell(row: ImportRow, column: string | undefined) {
   return column ? String(row[column] ?? "").trim() : "";
 }
 
-function splitKeywords(value: string) {
-  return value
-    .split(/[,;]+/)
-    .map((keyword) => keyword.trim())
-    .filter(Boolean);
-}
+function chunkBySize<T>(items: T[], maxItems: number, maxChars: number) {
+  const chunks: T[][] = [];
+  let current: T[] = [];
+  let currentChars = 0;
 
-function generateSkuDigits(length: number) {
-  const max = 10 ** length;
+  for (const item of items) {
+    const itemChars = JSON.stringify(item).length;
 
-  return Math.floor(Math.random() * max)
-    .toString()
-    .padStart(length, "0");
+    if (current.length > 0 && (current.length >= maxItems || currentChars + itemChars > maxChars)) {
+      chunks.push(current);
+      current = [];
+      currentChars = 0;
+    }
+
+    current.push(item);
+    currentChars += itemChars;
+  }
+
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+
+  return chunks;
 }
 
 function cellToString(value: unknown) {
@@ -184,10 +202,6 @@ export default function ImportPage() {
   const [defaultCategoryId, setDefaultCategoryId] = useState("");
   const [categories, setCategories] = useState<Category[]>([]);
   const [customFields, setCustomFields] = useState<CustomField[]>([]);
-  const [companyId, setCompanyId] = useState<string | null>(null);
-  const [companyPrefix, setCompanyPrefix] = useState("JWL");
-  const [skuRandomDigits, setSkuRandomDigits] = useState(4);
-  const [existingProducts, setExistingProducts] = useState<Product[]>([]);
   const [validationErrors, setValidationErrors] = useState<ImportErrorItem[]>([]);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
@@ -225,49 +239,17 @@ export default function ImportPage() {
   }, [categoryColumn, categoryMapping, defaultCategoryId, fileCategories]);
 
   const loadReferenceData = useCallback(async () => {
-    let currentCompanyId: string | null = null;
+    const referenceResult = await loadImportReferenceData();
 
-    try {
-      currentCompanyId = await getCurrentCompanyId();
-    } catch (error) {
-      logAppError("Import profile error", error);
-      setPageError(getErrorMessage(error));
+    if (!referenceResult.ok) {
+      setPageError(referenceResult.error);
       setCategories([]);
       setCustomFields([]);
-      setExistingProducts([]);
       return;
     }
 
-    if (!currentCompanyId) {
-      setPageError("Компания текущего пользователя не найдена. Войдите заново.");
-      setCategories([]);
-      setCustomFields([]);
-      setExistingProducts([]);
-      return;
-    }
-
-    setCompanyId(currentCompanyId);
-
-    const [companyResult, categoriesResult, customFieldsResult, productsResult] = await Promise.all([
-      db.from("companies").select("sku_prefix, sku_random_digits").eq("id", currentCompanyId).maybeSingle(),
-      db.from("categories").select("*").eq("company_id", currentCompanyId).order("sort_order", { ascending: true }),
-      db.from("custom_fields").select("*").eq("company_id", currentCompanyId).order("sort_order", { ascending: true }),
-      db.from("products").select("*").eq("company_id", currentCompanyId),
-    ]);
-
-    const error = companyResult.error ?? categoriesResult.error ?? customFieldsResult.error ?? productsResult.error;
-
-    if (error) {
-      logAppError("Import reference data error", error);
-      setPageError(error.message);
-      return;
-    }
-
-    setCompanyPrefix(companyResult.data?.sku_prefix ?? "JWL");
-    setSkuRandomDigits(companyResult.data?.sku_random_digits ?? 4);
-    setCategories(((categoriesResult.data ?? []) as Category[]) ?? []);
-    setCustomFields(((customFieldsResult.data ?? []) as CustomField[]) ?? []);
-    setExistingProducts(((productsResult.data ?? []) as Product[]) ?? []);
+    setCategories(referenceResult.data.categories);
+    setCustomFields(referenceResult.data.customFields);
   }, []);
 
   useEffect(() => {
@@ -335,25 +317,6 @@ export default function ImportPage() {
     }
   }
 
-  async function refreshExistingProducts() {
-    if (!companyId) {
-      setPageError("Компания текущего пользователя не найдена.");
-      return existingProducts;
-    }
-
-    const { data, error } = await db.from("products").select("*").eq("company_id", companyId);
-
-    if (error) {
-      logAppError("Import products refresh error", error);
-      setPageError(error.message);
-      return existingProducts;
-    }
-
-    const products = ((data ?? []) as Product[]) ?? [];
-    setExistingProducts(products);
-    return products;
-  }
-
   function validateRows() {
     const errors: ImportErrorItem[] = [];
     const nameColumn = findMappedColumn(mapping, "name");
@@ -419,89 +382,17 @@ export default function ImportPage() {
     return errors;
   }
 
-  async function runValidation() {
+  function runValidation() {
     if (hasUnmappedCategories) {
       alert("Есть несопоставленные категории. Выберите категорию в системе для каждой категории из файла.");
     }
 
-    setIsBusy(true);
     setPageError(null);
-
-    await refreshExistingProducts();
     validateRows();
     setStep(3);
-    setIsBusy(false);
-  }
-
-  async function buildUniqueSku(categoryCode: string, usedSkus: Set<string>) {
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      const sku = `${companyPrefix}-${categoryCode}-${generateSkuDigits(skuRandomDigits)}`.toUpperCase();
-
-      if (!usedSkus.has(sku)) {
-        usedSkus.add(sku);
-        return sku;
-      }
-    }
-
-    return null;
-  }
-
-  async function saveCustomValues(productId: string, row: ImportRow) {
-    if (!companyId) {
-      throw new Error("Компания текущего пользователя не найдена.");
-    }
-
-    for (const field of customFields) {
-      const column = findMappedColumn(mapping, `custom_field:${field.key}`);
-      const rawValue = getCell(row, column);
-
-      if (!column || !rawValue) {
-        continue;
-      }
-
-      const payload = {
-        company_id: companyId,
-        product_id: productId,
-        custom_field_id: field.id,
-        value_text: field.field_type === "text" || field.field_type === "select" ? rawValue : null,
-        value_number: field.field_type === "number" ? Number(rawValue) : null,
-        value_boolean: field.field_type === "boolean" ? ["true", "1", "yes", "да"].includes(normalize(rawValue)) : null,
-        value_date: null,
-      };
-      const { data: existingValue, error: existingError } = await db
-        .from("product_custom_values")
-        .select("id")
-        .eq("company_id", companyId)
-        .eq("product_id", productId)
-        .eq("custom_field_id", field.id)
-        .maybeSingle();
-
-      if (existingError) {
-        logAppError("Import custom value lookup error", existingError);
-        throw new Error(getErrorMessage(existingError));
-      }
-
-      const result = existingValue
-        ? await db
-            .from("product_custom_values")
-            .update(payload)
-            .eq("id", existingValue.id)
-            .eq("company_id", companyId)
-        : await db.from("product_custom_values").insert(payload);
-
-      if (result.error) {
-        logAppError("Import custom value save error", result.error);
-        throw new Error(getErrorMessage(result.error));
-      }
-    }
   }
 
   async function runImport() {
-    if (!companyId) {
-      setPageError("Компания текущего пользователя не найдена.");
-      return;
-    }
-
     if (hasUnmappedCategories) {
       alert("Есть несопоставленные категории. Выберите категорию в системе для каждой категории из файла.");
       return;
@@ -510,7 +401,6 @@ export default function ImportPage() {
     setIsBusy(true);
     setPageError(null);
 
-    const products = await refreshExistingProducts();
     const errors = validateRows();
     const invalidRows = new Set(errors.map((error) => error.row));
     const nameColumn = findMappedColumn(mapping, "name");
@@ -520,137 +410,124 @@ export default function ImportPage() {
     const descriptionColumn = findMappedColumn(mapping, "description");
     const keywordsColumn = findMappedColumn(mapping, "keywords");
     const statusColumn = findMappedColumn(mapping, "status");
-    const productBySku = new Map(products.map((product) => [product.sku.toUpperCase(), product]));
-    const usedSkus = new Set(products.map((product) => product.sku.toUpperCase()));
-    let createdRows = 0;
-    let updatedRows = 0;
-    const importResult = await db
-      .from("imports")
-      .insert({
-        company_id: companyId,
-        file_name: selectedFile?.name ?? "import",
-        status: "validating",
-        total_rows: rows.length,
-        success_rows: 0,
-        error_rows: errors.length,
-      })
-      .select("id")
-      .single();
+    const customFieldColumns = customFields.map((field) => ({
+      field,
+      column: findMappedColumn(mapping, `custom_field:${field.key}`),
+    }));
+    const productRows: ImportProductRow[] = [];
+    const processingErrors: ImportErrorItem[] = [];
 
-    if (importResult.error) {
-      logAppError("Import create error", importResult.error);
-      setPageError(importResult.error.message);
-      setIsBusy(false);
-      return;
-    }
-
-    const importId = importResult.data.id as string;
-
-    for (const row of rows) {
-      const rowNumber = rows.indexOf(row) + 2;
+    rows.forEach((row, index) => {
+      const rowNumber = index + 2;
 
       if (invalidRows.has(rowNumber)) {
-        continue;
+        return;
       }
 
       const categoryName = getCell(row, categoryColumn);
       const mappedCategoryId = categoryColumn ? categoryMapping[categoryName] : defaultCategoryId;
-      const category = categories.find((item) => item.id === mappedCategoryId) ?? null;
-      const categoryCode = category?.code ?? "000";
-      const skuFromFile = getCell(row, skuColumn).toUpperCase();
-      const generatedSku = skuFromFile ? null : await buildUniqueSku(categoryCode, usedSkus);
-      const sku = skuFromFile || generatedSku;
+      const productRow: ImportProductRow = {
+        rowNumber,
+        name: getCell(row, nameColumn),
+        sku: getCell(row, skuColumn),
+        categoryId: mappedCategoryId || null,
+        price: getCell(row, priceColumn),
+        stock: getCell(row, stockColumn),
+        status: getCell(row, statusColumn),
+        description: getCell(row, descriptionColumn),
+        keywords: getCell(row, keywordsColumn),
+        customValues: customFieldColumns.flatMap(({ field, column }) => {
+          const value = getCell(row, column);
+          return column && value ? [{ fieldId: field.id, value }] : [];
+        }),
+      };
 
-      if (!sku) {
-        errors.push({
+      if (JSON.stringify(productRow).length > MAX_REQUEST_CHARS) {
+        processingErrors.push({
           row: rowNumber,
-          field: "sku",
-          value: "",
-          error: "Не удалось сгенерировать уникальный артикул, попробуйте ещё раз",
+          field: "product",
+          value: productRow.sku,
+          error: "Строка слишком большая для импорта.",
         });
         invalidRows.add(rowNumber);
-        continue;
+        return;
       }
 
-      if (skuFromFile) {
-        usedSkus.add(skuFromFile);
+      productRows.push(productRow);
+    });
+
+    // Rows with an SKU from the file are saved first, so SKUs generated for the other rows
+    // never collide with an SKU that appears later in the file.
+    const orderedRows = [...productRows.filter((row) => row.sku), ...productRows.filter((row) => !row.sku)];
+    let importId: string | null = null;
+    let createdRows = 0;
+    let updatedRows = 0;
+
+    function stopImport(message: string) {
+      setPageError(message);
+
+      if (importId) {
+        void finishImportAction(importId, true);
       }
 
-      const existingProduct = productBySku.get(sku);
-      const rawStatus = getCell(row, statusColumn) as ProductStatus;
-      const status: ProductStatus = ["active", "hidden", "out_of_stock", "draft"].includes(rawStatus)
-        ? rawStatus
-        : "active";
-      const payload = {
-        company_id: companyId,
-        category_id: category?.id ?? null,
-        name: getCell(row, nameColumn),
-        sku,
-        price: Number(getCell(row, priceColumn)) || 0,
-        stock: Number(getCell(row, stockColumn)) || 0,
-        status,
-        description: getCell(row, descriptionColumn) || null,
-        keywords: splitKeywords(getCell(row, keywordsColumn)),
-        is_visible_in_api: status === "active" || status === "out_of_stock",
-      };
-      const saveResult = existingProduct
-        ? await db
-            .from("products")
-            .update(payload)
-            .eq("id", existingProduct.id)
-            .eq("company_id", companyId)
-            .select("id, sku")
-            .single()
-        : await db.from("products").insert(payload).select("id, sku").single();
-
-      if (saveResult.error) {
-        errors.push({ row: rowNumber, field: "product", value: sku, error: saveResult.error.message });
-        invalidRows.add(rowNumber);
-        continue;
-      }
-
-      try {
-        await saveCustomValues(saveResult.data.id as string, row);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Не удалось сохранить пользовательские поля.";
-        errors.push({ row: rowNumber, field: "custom_fields", value: sku, error: message });
-        invalidRows.add(rowNumber);
-        continue;
-      }
-
-      if (existingProduct) {
-        updatedRows += 1;
-      } else {
-        createdRows += 1;
-      }
+      setIsBusy(false);
     }
 
-    if (errors.length > 0) {
-      await db.from("import_errors").insert(
-        errors.map((error) => ({
-          company_id: companyId,
-          import_id: importId,
-          row_number: error.row,
-          field_name: error.field,
-          raw_value: error.value,
-          error_message: error.error,
-        })),
-      );
+    try {
+      const started = await startImport({ fileName: selectedFile?.name ?? "import", totalRows: rows.length });
+
+      if (!started.ok) {
+        stopImport(started.error);
+        return;
+      }
+
+      importId = started.data.importId;
+
+      const errorPayload = [...errors, ...processingErrors].map((error) => ({
+        ...error,
+        value: error.value.slice(0, MAX_ERROR_VALUE_LENGTH),
+      }));
+
+      for (const batch of chunkBySize(errorPayload, MAX_ERRORS_PER_REQUEST, MAX_REQUEST_CHARS)) {
+        const recorded = await recordImportErrors(importId, batch);
+
+        if (!recorded.ok) {
+          stopImport(recorded.error);
+          return;
+        }
+      }
+
+      for (const batch of chunkBySize(orderedRows, MAX_PRODUCTS_PER_REQUEST, MAX_REQUEST_CHARS)) {
+        const saved = await importProductsChunk(importId, batch);
+
+        if (!saved.ok) {
+          stopImport(saved.error);
+          return;
+        }
+
+        createdRows += saved.data.created;
+        updatedRows += saved.data.updated;
+        saved.data.errors.forEach((error) => {
+          processingErrors.push(error);
+          invalidRows.add(error.row);
+        });
+      }
+
+      const finished = await finishImportAction(importId, false);
+
+      if (!finished.ok) {
+        setPageError(finished.error);
+      }
+    } catch (error) {
+      logAppError("Import run error", error);
+      stopImport("Не удалось выполнить импорт. Попробуйте ещё раз.");
+      return;
     }
+
+    processingErrors.sort((first, second) => first.row - second.row);
+    errors.push(...processingErrors);
 
     const successRows = rows.length - invalidRows.size;
-
-    await db
-      .from("imports")
-      .update({
-        status: errors.length > 0 ? "failed" : "completed",
-        success_rows: successRows,
-        error_rows: errors.length,
-        created_products: createdRows,
-        updated_products: updatedRows,
-      })
-      .eq("id", importId)
-      .eq("company_id", companyId);
 
     setResult({
       totalRows: rows.length,
@@ -1003,7 +880,7 @@ export default function ImportPage() {
             </Button>
           ) : null}
           {step === 2 ? (
-            <Button onClick={() => void runValidation()} disabled={isBusy}>
+            <Button onClick={runValidation} disabled={isBusy}>
               {isBusy ? <Loader2 className="animate-spin" /> : <AlertTriangle />}
               Запустить проверку
             </Button>

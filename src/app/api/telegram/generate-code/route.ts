@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
 import { getPool } from "@/lib/db/pool";
 import { checkRateLimit, getRequestIp, rateLimitHeaders } from "@/lib/rate-limit";
+import { MANAGERS, type Role } from "@/server/context";
 
 const LIMIT = 5;
 const WINDOW_MS = 10 * 60_000;
@@ -21,6 +22,9 @@ export async function POST(request: Request) {
 
   const session = await getSession();
   if (!session?.companyId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!MANAGERS.includes(session.role as Role)) {
+    return NextResponse.json({ error: "Недостаточно прав для этого действия." }, { status: 403 });
+  }
 
   for (let attempt = 0; attempt < 20; attempt += 1) {
     try {
