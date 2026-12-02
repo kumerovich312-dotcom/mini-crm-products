@@ -110,6 +110,7 @@ export type ProductStockData = {
   variants: ProductStockVariant[];
   /** Average cost over all points; null when unknown or hidden. */
   avgCost: number | null;
+  currency: string;
   recent: ProductStockDocument[];
   canAdjust: boolean;
   canDraft: boolean;
@@ -122,7 +123,7 @@ export async function loadProductStock(productId: string): Promise<ActionResult<
     if (typeof productId !== "string" || !UUID_PATTERN.test(productId)) throw new ActionError("Товар не найден.", 404);
     const canSeeCost = has(context, "stock.cost");
     const pool = getPool();
-    const [variants, balances, recent, warehouses, axes] = await Promise.all([
+    const [variants, balances, recent, warehouses, axes, company] = await Promise.all([
       pool.query<{ id: string; options: VariantOptions; sku: string; is_active: boolean }>(
         `select id, options, sku, is_active from product_variants
          where company_id = $1 and product_id = $2 order by sort_order, sku`,
@@ -162,6 +163,7 @@ export async function loadProductStock(productId: string): Promise<ActionResult<
       ),
       listWarehouses(context.companyId),
       variantAxisOrder(context.companyId),
+      getCompany(context.companyId),
     ]);
     if (variants.rows.length === 0) throw new ActionError("Товар не найден.", 404);
 
@@ -205,6 +207,7 @@ export async function loadProductStock(productId: string): Promise<ActionResult<
         };
       }),
       avgCost: canSeeCost && known > 0 ? Math.round((value / known) * 100) / 100 : null,
+      currency: company.currency,
       recent: recent.rows.map((row) => ({
         id: row.id,
         label: documentNumber(row.kind, row.number),

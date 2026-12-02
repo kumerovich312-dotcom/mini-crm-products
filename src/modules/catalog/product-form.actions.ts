@@ -20,10 +20,12 @@ import { has } from "@/server/permissions";
 import {
   barcodeProblem,
   cleanBarcode,
+  formatQuantity,
   parseMoney,
   parseQuantity,
   type ProductVariantsInput,
 } from "@/modules/catalog/variant-helpers";
+import { postInitialStock } from "@/modules/stock/catalog-stock";
 import {
   addMissingOptionValues,
   assertBarcodesFree,
@@ -70,6 +72,11 @@ export type ProductFormData = {
   companyName: string;
   /** "Написать с ИИ": ready, shown as not connected (no OpenAI key on the server), or hidden (no right). */
   ai: "ready" | "not_configured" | null;
+  /**
+   * Warehouse rights in the card: see stock by point, fix it («Поправить»),
+   * type the initial stock of a new product or variant (posted as «Оприходование»).
+   */
+  stock: { view: boolean; adjust: boolean; initial: boolean };
 };
 
 export type ProductEditData = {
@@ -437,6 +444,11 @@ export async function getProductFormData(): Promise<ActionResult<ProductFormData
       currency: company.rows[0]?.currency ?? "KGS",
       companyName: company.rows[0]?.name ?? "",
       ai: has(context, "catalog.ai") ? (isAiConfigured() ? "ready" : "not_configured") : null,
+      stock: {
+        view: has(context, "stock.view"),
+        adjust: has(context, "stock.adjust"),
+        initial: has(context, "stock.post"),
+      },
       ...skuRule,
     };
   });
@@ -493,7 +505,7 @@ function rawVariantAxes(raw: unknown): string[] {
  */
 export async function saveProduct(
   input: ProductSaveInput,
-): Promise<ActionResult<{ id: string; sku: string; slug: string }>> {
+): Promise<ActionResult<{ id: string; sku: string; slug: string; notes: string[] }>> {
   return runAction("Product save error", async () => {
     const context = await requirePermission("catalog.edit");
     const { companyId } = context;
@@ -676,7 +688,32 @@ export async function saveProduct(
         .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "ru"))
         .map((field) => field.id);
       const change = await replaceProductVariants(client, companyId, productId, desired, fieldOrder);
-      const totalStock = Math.round(desired.reduce((sum, row) => sum + row.stock, 0) * 1000) / 1000;
+
+      // Stock typed for a new product or new variants comes in by «Оприходование» on the main point.
+      const productIsNew = !value.productId;
+      // When the product's old stock went to the first variant, nothing more is posted: it would count twice.
+      const initial = (change.movedStock ? [] : change.rows)
+        .filter((row) => (row.created || productIsNew) && row.requested > 0)
+        .map((row) => ({ variantId: row.id, quantity: row.requested }));
+      const posted = await postInitialStock(
+        client,
+        context,
+        initial,
+        productIsNew ? "Начальный остаток при создании товара" : "Начальный остаток новых вариантов",
+      );
+      const notes: string[] = [];
+      if (posted) notes.push(`Начальный остаток оприходован на основную точку: ${posted}.`);
+      if (change.movedStock) {
+        notes.push(
+          `Остаток ${formatQuantity(change.movedStock.quantity)} шт перешёл к варианту «${change.movedStock.to}». ` +
+            "Разнесите его по вариантам инвентаризацией.",
+        );
+      }
+      const stockRow = await client.query<{ stock: number }>("select stock from products where id = $1 and company_id = $2", [
+        productId,
+        companyId,
+      ]);
+      const totalStock = Number(stockRow.rows[0]?.stock ?? 0);
 
       const after: AuditedProductFields = {
         name: value.name,
@@ -701,7 +738,7 @@ export async function saveProduct(
         client,
       );
 
-      return { id: productId, sku, slug };
+      return { id: productId, sku, slug, notes };
     });
   });
 }

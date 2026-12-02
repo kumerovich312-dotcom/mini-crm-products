@@ -157,15 +157,24 @@ export function variantsProblem(state: VariantsState, fields: CustomField[]): st
   return null;
 }
 
-export function variantsTotalStock(state: VariantsState): number {
-  const total = variantRows(state).reduce((sum, row) => sum + (parseQuantity(row.data.stock) ?? 0), 0);
+/**
+ * Stock of a row: a saved variant has what the warehouse says now (`live`, by variant id),
+ * a new one — the initial stock typed for it.
+ */
+export function variantRowStock(data: VariantRowData, live?: Record<string, number>): number {
+  if (data.id && live && data.id in live) return live[data.id];
+  return parseQuantity(data.stock) ?? 0;
+}
+
+export function variantsTotalStock(state: VariantsState, live?: Record<string, number>): number {
+  const total = variantRows(state).reduce((sum, row) => sum + variantRowStock(row.data, live), 0);
   return Math.round(total * 1000) / 1000;
 }
 
-function rowsWithStock(rows: VariantRow[], axes: string[]) {
+function rowsWithStock(rows: VariantRow[], axes: string[], live?: Record<string, number>) {
   return rows
-    .filter((row) => (parseQuantity(row.data.stock) ?? 0) > 0)
-    .map((row) => `${variantLabel(row.options, axes)} — ${formatQuantity(parseQuantity(row.data.stock) ?? 0)}`);
+    .filter((row) => variantRowStock(row.data, live) > 0)
+    .map((row) => `${variantLabel(row.options, axes)} — ${formatQuantity(variantRowStock(row.data, live))}`);
 }
 
 function confirmLoss(lines: string[], question: string) {
@@ -189,6 +198,8 @@ export function ProductVariantsCard({
   basePrice,
   simpleStock,
   canAddValues,
+  liveStock,
+  canSetInitialStock,
   disabled,
   className,
 }: {
@@ -205,6 +216,10 @@ export function ProductVariantsCard({
   /** Stock of the product before it got variants, to remind the user to spread it. */
   simpleStock: string;
   canAddValues: boolean;
+  /** Stock of saved variants now, by variant id (it changes only by warehouse documents). */
+  liveStock?: Record<string, number>;
+  /** May type the initial stock of new variants (posted as «Оприходование» on the main point). */
+  canSetInitialStock: boolean;
   disabled?: boolean;
   /** Extra classes of the card, e.g. no border inside the product card's tab. */
   className?: string;
@@ -213,17 +228,19 @@ export function ProductVariantsCard({
   const selectFields = fields.filter((field) => field.field_type === "select");
   const fieldById = new Map(fields.map((field) => [field.id, field]));
   const rows = variantRows(state);
-  const total = variantsTotalStock(state);
+  const total = variantsTotalStock(state, liveStock);
   const freeFields = selectFields.filter((field) => !state.axes.includes(field.id));
   const pendingAxis = state.axes.find((axis) => (state.values[axis] ?? []).length === 0);
   const leftoverStock = parseQuantity(simpleStock) ?? 0;
+  // A saved product with stock gets variants: its stock (and history) goes to the first one.
+  const stockMovesToFirst = leftoverStock > 0 && rows.length > 0 && Object.values(state.data).every((row) => !row.id);
 
   function turnOn() {
     onChange({ ...state, enabled: true });
   }
 
   function turnOff() {
-    const lost = rowsWithStock(rows, state.axes);
+    const lost = rowsWithStock(rows, state.axes, liveStock);
     if (lost.length > 0 && !confirmLoss(lost, `Убрать варианты? У товара останется общий остаток ${formatQuantity(total)}.`)) return;
     onChange(emptyVariantsState());
     onTurnOff(total);
@@ -466,9 +483,11 @@ export function ProductVariantsCard({
             </p>
           ) : null}
 
-          {leftoverStock > 0 && rows.length > 0 && Object.values(state.data).every((row) => !row.id) ? (
+          {stockMovesToFirst ? (
             <p className="rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800">
-              Сейчас у товара остаток {formatQuantity(leftoverStock)} — распределите его по вариантам.
+              Сейчас у товара остаток {formatQuantity(leftoverStock)} шт. При сохранении он перейдёт к первому варианту
+              {rows[0] ? ` («${variantLabel(rows[0].options, state.axes)}»)` : ""} — потом разнесите его по вариантам
+              инвентаризацией на вкладке «Склад» или в «Документах».
             </p>
           ) : null}
 
@@ -491,7 +510,7 @@ export function ProductVariantsCard({
                   {rows.map((row) => {
                     const label = variantLabel(row.options, state.axes);
                     const autoSku = autoSkus.get(row.key) ?? "";
-                    const stockInvalid = parseQuantity(row.data.stock) === null;
+                    const stockInvalid = !row.data.id && parseQuantity(row.data.stock) === null;
                     const barcodeInvalid = barcodeProblem(cleanBarcode(row.data.barcode)) !== null;
                     return (
                       <tr key={row.key} className={cn("border-t", !row.data.isActive && "bg-slate-50 text-muted-foreground")}>
@@ -527,13 +546,23 @@ export function ProductVariantsCard({
                           />
                         </td>
                         <td className="px-2 py-1.5">
-                          <Input
-                            className={cn("h-8", stockInvalid && "border-red-300 focus-visible:ring-red-300")}
-                            inputMode="decimal"
-                            value={row.data.stock}
-                            aria-label={`Остаток варианта ${label}`}
-                            onChange={(event) => updateRow(row, { stock: event.target.value })}
-                          />
+                          {row.data.id ? (
+                            <span className="block px-1 text-right tabular-nums" title="Меняется документами склада">
+                              {formatQuantity(variantRowStock(row.data, liveStock))}
+                            </span>
+                          ) : canSetInitialStock && !stockMovesToFirst ? (
+                            <Input
+                              className={cn("h-8", stockInvalid && "border-red-300 focus-visible:ring-red-300")}
+                              inputMode="decimal"
+                              value={row.data.stock}
+                              placeholder="0"
+                              title="Начальный остаток: оприходуется на основную точку"
+                              aria-label={`Начальный остаток варианта ${label}`}
+                              onChange={(event) => updateRow(row, { stock: event.target.value })}
+                            />
+                          ) : (
+                            <span className="block px-1 text-right text-muted-foreground">—</span>
+                          )}
                         </td>
                         <td className="px-2 py-1.5 text-center">
                           <Switch

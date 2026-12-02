@@ -336,7 +336,7 @@ export function StockGrid({ data }: { data: StockPageData }) {
                       )}
                     </span>
                     <span className="min-w-0">
-                      <Link href={`/dashboard/products/${product.productId}?tab=stock`} className="font-semibold hover:text-primary">
+                      <Link href={`/dashboard/products/${product.productId}/edit?tab=stock`} className="font-semibold hover:text-primary">
                         {product.name}
                       </Link>
                       <span className="block font-mono text-[11.5px] text-muted-foreground">{product.sku}</span>

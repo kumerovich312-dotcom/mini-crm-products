@@ -740,7 +740,7 @@ function ProductCell({ line, fresh, linked }: { line: EditorLine; fresh: boolean
   return (
     <td className="min-w-56 px-3 py-2">
       {linked ? (
-        <Link href={`/dashboard/products/${line.productId}?tab=stock`} className="block hover:text-primary">
+        <Link href={`/dashboard/products/${line.productId}/edit?tab=stock`} className="block hover:text-primary">
           {name}
         </Link>
       ) : (

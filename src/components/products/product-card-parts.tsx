@@ -14,7 +14,7 @@ import type { ProductStatus } from "@/types/database";
 // Pieces of the product card (variant "passport + tabs"): the status switch, the completeness ring,
 // the description editor, the previews and the history list. State lives in product-card-form.tsx.
 
-export type CardTab = "main" | "variants" | "description" | "media" | "seo" | "preview" | "history";
+export type CardTab = "main" | "variants" | "stock" | "description" | "media" | "seo" | "preview" | "history";
 
 export function FieldLabel({ children, htmlFor }: { children: React.ReactNode; htmlFor?: string }) {
   return (

@@ -27,6 +27,7 @@ import {
 import { listCategories, listCustomFields } from "@/modules/catalog/queries";
 import { cleanBarcode } from "@/modules/catalog/variant-helpers";
 import { addMissingOptionValues } from "@/modules/catalog/variants";
+import { applyImportedStock, type ImportedStock } from "@/modules/stock/catalog-stock";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { recordAudit } from "@/server/audit";
 import { ActionError, requirePermission, type CompanyContext } from "@/server/context";
@@ -379,7 +380,7 @@ function productAssignments(plan: RowPlan, existing: ExistingProduct | null, def
 
   const categoryId = plan.categoryId ?? (existing ? null : defaultCategoryId);
   if (categoryId) assignments.set("category_id", categoryId);
-  if (plan.stock !== null) assignments.set("stock", plan.stock);
+  // «Остаток» is not a product column any more: it goes to the warehouse by a document (applyImportedStock).
   return assignments;
 }
 
@@ -706,6 +707,7 @@ export async function importProductsChunk(importId: string, input: ImportChunkIn
       }
 
       const savedIds: string[] = [];
+      const stockTargets: ImportedStock[] = [];
       for (const { plan, existing } of toSave) {
         const saved = await saveRow(client, companyId, plan, existing, defaultCategoryId);
         if (saved.error) {
@@ -713,8 +715,19 @@ export async function importProductsChunk(importId: string, input: ImportChunkIn
           continue;
         }
         savedIds.push(saved.productId);
+        if (plan.stock !== null) stockTargets.push({ productId: saved.productId, total: plan.stock, row: plan.rowNumber });
         if (existing) updated += 1;
         else created += 1;
+      }
+      if (stockTargets.length > 0) {
+        const file = await client.query<{ file_name: string }>("select file_name from imports where id = $1 and company_id = $2", [
+          id,
+          companyId,
+        ]);
+        const stock = await applyImportedStock(client, context, stockTargets, file.rows[0]?.file_name ?? "import");
+        for (const problem of stock.problems) {
+          errors.push(rowError(problem.row, "Остаток", String(problem.total), problem.message));
+        }
       }
       await client.query("set local catalog.defer_search_index = 'off'");
       await client.query("select catalog_index_products_now($1::uuid[])", [savedIds]);

@@ -19,6 +19,7 @@ import { categoryPathLabel, flattenCategoryTree } from "@/modules/catalog/catego
 import { cleanProductFilters } from "@/modules/catalog/product-filters";
 import { searchProductIds } from "@/modules/catalog/product-search";
 import { listCategories } from "@/modules/catalog/queries";
+import { namesList, productsWithStockHistory } from "@/modules/stock/catalog-stock";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { recordAuditMany, type AuditEntry } from "@/server/audit";
 import { ActionError, requirePermission, type CompanyContext } from "@/server/context";
@@ -426,6 +427,17 @@ export async function bulkDeleteProducts(selection: BulkSelection, confirmCount:
     bulkAction("catalog.delete", selection, async ({ context, client, products, bulkId }) => {
       if (Number(confirmCount) !== products.length) {
         throw new ActionError(`Впишите число выбранных товаров: ${products.length}.`);
+      }
+      const onWarehouse = await productsWithStockHistory(
+        client,
+        context.companyId,
+        products.map((product) => product.id),
+      );
+      if (onWarehouse.length > 0) {
+        throw new ActionError(
+          `Нельзя удалить: ${namesList(onWarehouse)} уже были на складе (есть документы). ` +
+            "Снимите их с выбора или скройте — статус «Скрыт». Ничего не удалено.",
+        );
       }
       const deleted = await client.query<{ id: string; name: string; sku: string; price: string; stock: string }>(
         `delete from products where company_id = $1 and id = any($2::uuid[])

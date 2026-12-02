@@ -48,6 +48,7 @@ import {
 import {
   ProductVariantsCard,
   emptyVariantsState,
+  variantRowStock,
   variantRows,
   variantsPayload,
   variantsProblem,
@@ -55,6 +56,7 @@ import {
   variantsTotalStock,
   type VariantsState,
 } from "@/components/products/product-variants-card";
+import { ProductStockTab } from "@/components/stock/product-stock-tab";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -347,6 +349,9 @@ export function ProductCardForm({
   const [mediaBusy, setMediaBusy] = useState(false);
   const [heroId, setHeroId] = useState<string | null>(null);
   const [variants, setVariants] = useState<VariantsState>(emptyVariantsState);
+  // Stock of the saved variants now, by variant id: it changes only by warehouse documents, so it is
+  // not part of what the card saves (and not of the unsaved-changes check).
+  const [liveStock, setLiveStock] = useState<Record<string, number>>({});
   const [visibility, setVisibility] = useState<VisibilityState>({ forBot: true, onSite: true });
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
   const [markClean, setMarkClean] = useState(false);
@@ -469,6 +474,7 @@ export function ProductCardForm({
       );
       setMedia(mediaRows.map(mapProductMedia));
       setVariants(variantsStateFromProduct(savedVariants, data.customFields));
+      setLiveStock(Object.fromEntries(savedVariants.map((variant) => [variant.id, Number(variant.stock)])));
       setMarkClean(true);
       setIsLoading(false);
     },
@@ -478,6 +484,12 @@ export function ProductCardForm({
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  // A link may open a tab: /dashboard/products/<id>/edit?tab=stock from «Остатки» and documents.
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get("tab");
+    if (wanted === "stock" || wanted === "variants" || wanted === "media" || wanted === "history") setTab(wanted);
+  }, []);
 
   // Arrows to the neighbours in the product list, and the message left by the previous page.
   useEffect(() => {
@@ -937,7 +949,7 @@ export function ProductCardForm({
         writeFlash(
           mediaError
             ? { error: `Товар сохранён, но не все файлы загрузились. ${mediaError}` }
-            : { notice: "Товар создан" },
+            : { notice: ["Товар создан.", ...saved.notes].join(" ") },
         );
         router.replace(`/dashboard/products/${saved.id}/edit`);
         return;
@@ -946,7 +958,7 @@ export function ProductCardForm({
       await loadData(true);
       invalidateHistory();
       setAiUndo(null);
-      showNotice("Сохранено");
+      showNotice(["Сохранено.", ...saved.notes].join(" "));
     } catch (error) {
       logAppError("Product card save error", error);
       setPageError(getErrorMessage(error));
@@ -981,7 +993,12 @@ export function ProductCardForm({
   const priceValue = form.price.trim() ? parseMoney(form.price) : null;
   const oldPriceValue = form.compareAtPrice.trim() ? parseMoney(form.compareAtPrice) : null;
   const discount = discountLabel(priceValue, oldPriceValue);
-  const totalStock = variants.enabled ? variantsTotalStock(variants) : (parseQuantity(form.stock) ?? 0);
+  const savedStock = Math.round(Object.values(liveStock).reduce((sum, value) => sum + value, 0) * 1000) / 1000;
+  const totalStock = variants.enabled
+    ? variantsTotalStock(variants, liveStock)
+    : isEdit
+      ? savedStock
+      : (parseQuantity(form.stock) ?? 0);
   const photos = media.filter((item) => item.type === "photo");
   const videoCount = media.length - photos.length;
   const mainId = mainPhotoId(media);
@@ -1075,6 +1092,7 @@ export function ProductCardForm({
   const tabs: Array<{ id: CardTab; label: string; count?: number; warn?: boolean }> = [
     { id: "main", label: "Основное", warn: Object.values(customFieldErrors).some(Boolean) },
     { id: "variants", label: "Варианты", count: variants.enabled ? rows.length : undefined },
+    ...(isEdit && meta?.stock.view ? [{ id: "stock" as const, label: "Склад" }] : []),
     { id: "description", label: "Описание", warn: !form.description.trim() },
     { id: "media", label: "Фото и видео", count: media.length || undefined, warn: photos.length === 0 },
     { id: "seo", label: "Сайт и SEO" },
@@ -1318,7 +1336,7 @@ export function ProductCardForm({
                   <span className="tabular-nums">{formatQuantity(totalStock)} шт</span>
                 </div>
                 {rows.slice(0, PASSPORT_VARIANT_ROWS).map((row) => {
-                  const stock = parseQuantity(row.data.stock) ?? 0;
+                  const stock = variantRowStock(row.data, liveStock);
                   return (
                     <div key={row.key} className="flex items-center gap-2 text-muted-foreground">
                       <span className="min-w-0 flex-1 truncate">{variantLabel(row.options, variants.axes)}</span>
@@ -1551,20 +1569,39 @@ export function ProductCardForm({
                     </p>
                   </div>
                   <div className="space-y-1.5">
-                    <FieldLabel htmlFor="stock">Остаток</FieldLabel>
-                    {variants.enabled ? (
+                    <FieldLabel htmlFor="stock">{isEdit || variants.enabled ? "Остаток" : "Начальный остаток"}</FieldLabel>
+                    {isEdit || variants.enabled ? (
                       <>
-                        <Input id="stock" value={`${formatQuantity(variantsTotalStock(variants))} шт`} disabled />
-                        <p className="text-xs text-muted-foreground">Сумма остатков вариантов.</p>
+                        <div className="flex gap-2">
+                          <Input id="stock" value={`${formatQuantity(totalStock)} шт`} disabled className="flex-1" />
+                          {isEdit && meta.stock.view ? (
+                            <Button type="button" variant="outline" onClick={() => setTab("stock")}>
+                              {meta.stock.adjust ? "Поправить" : "По точкам"}
+                            </Button>
+                          ) : null}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {variants.enabled && !isEdit
+                            ? "Сумма начальных остатков вариантов."
+                            : "Меняется документами склада: приёмка, списание, инвентаризация."}
+                        </p>
+                      </>
+                    ) : meta.stock.initial ? (
+                      <>
+                        <Input
+                          id="stock"
+                          inputMode="decimal"
+                          value={form.stock}
+                          placeholder="0"
+                          onChange={(event) => updateForm("stock", event.target.value)}
+                        />
+                        <p className="text-xs text-muted-foreground">Оприходуется на основную точку при сохранении.</p>
                       </>
                     ) : (
-                      <Input
-                        id="stock"
-                        inputMode="decimal"
-                        value={form.stock}
-                        placeholder="0"
-                        onChange={(event) => updateForm("stock", event.target.value)}
-                      />
+                      <>
+                        <Input id="stock" value="0 шт" disabled />
+                        <p className="text-xs text-muted-foreground">Остаток внесут документом склада после сохранения.</p>
+                      </>
                     )}
                   </div>
                 </div>
@@ -1753,9 +1790,22 @@ export function ProductCardForm({
                 baseSku={form.sku || meta.nextSku}
                 variantSkuMode={meta.variantSkuMode}
                 basePrice={form.price}
-                simpleStock={form.stock}
+                simpleStock={isEdit ? String(savedStock) : "0"}
                 canAddValues={meta.canAddOptionValues}
+                liveStock={liveStock}
+                canSetInitialStock={meta.stock.initial}
                 disabled={isSaving}
+              />
+            ) : null}
+
+            {tab === "stock" && isEdit && productId ? (
+              <ProductStockTab
+                productId={productId}
+                onChanged={(stockVariants, text) => {
+                  setLiveStock(Object.fromEntries(stockVariants.map((variant) => [variant.variantId, variant.total])));
+                  invalidateHistory();
+                  showNotice(text);
+                }}
               />
             ) : null}
 

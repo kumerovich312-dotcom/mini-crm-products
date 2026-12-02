@@ -11,6 +11,7 @@ import { listCategories, listCustomFields } from "@/modules/catalog/queries";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
 import { has } from "@/server/permissions";
 import { variantLabel } from "@/modules/catalog/variant-helpers";
+import { productsWithStockHistory } from "@/modules/stock/catalog-stock";
 import type {
   Category,
   CustomField,
@@ -344,6 +345,11 @@ export async function deleteProduct(productId: string): Promise<ActionResult<nul
     const id = cleanProductId(productId);
 
     await withTransaction(async (client) => {
+      if ((await productsWithStockHistory(client, context.companyId, [id])).length > 0) {
+        throw new ActionError(
+          "Товар уже был на складе (есть документы) — удалить его нельзя: история остатков должна сохраниться. Скройте товар — статус «Скрыт».",
+        );
+      }
       const result = await client.query<{ name: string; sku: string; price: number; stock: number }>(
         "delete from products where id = $1 and company_id = $2 returning name, sku, price, stock",
         [id, context.companyId],

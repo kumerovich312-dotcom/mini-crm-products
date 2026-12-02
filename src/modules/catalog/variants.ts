@@ -3,6 +3,7 @@
 
 import type { PoolClient } from "pg";
 
+import { variantsWithStockHistory } from "@/modules/stock/catalog-stock";
 import { recordAudit } from "@/server/audit";
 import { ActionError, type CompanyContext } from "@/server/context";
 import {
@@ -29,6 +30,7 @@ export type CleanVariantRow = {
   /** Empty until prepareVariantSkus() fills it. */
   sku: string;
   price: number | null;
+  /** Initial stock of a new variant (posted as «Оприходование»); ignored for existing ones. */
   stock: number;
   isActive: boolean;
   /**
@@ -323,9 +325,20 @@ function describeVariants(rows: ExistingVariant[], axisIds: string[]): string {
 
 type Change = { from: string; to: string } | null;
 
+export type SavedVariantRow = {
+  id: string;
+  /** A row inserted now (not kept from before). */
+  created: boolean;
+  /** The stock typed for the row: the initial stock of a created one. */
+  requested: number;
+};
+
 /**
  * Makes the product's variants exactly `desired` (the product row must already be locked or new).
  * Existing variants are kept by id, or by the same options, so their history stays with them.
+ * Stock is never written here: it changes only by warehouse documents (the caller posts the initial
+ * stock of created rows). A variant that was on the warehouse is not deleted; when a product that was
+ * on the warehouse without variants gets them, its only variant becomes the first new one.
  * Returns the log text before and after for the variants and for their barcodes when they changed;
  * `labelOrder` orders the values in it.
  */
@@ -335,7 +348,12 @@ export async function replaceProductVariants(
   productId: string,
   desired: CleanVariantRow[],
   labelOrder: string[],
-): Promise<{ variants: Change; barcodes: Change }> {
+): Promise<{
+  variants: Change;
+  barcodes: Change;
+  rows: SavedVariantRow[];
+  movedStock: { quantity: number; to: string } | null;
+}> {
   const existingResult = await client.query<ExistingVariant>(
     `select id, sku, options, price, stock, is_active, sort_order, barcode
      from product_variants
@@ -361,7 +379,44 @@ export async function replaceProductVariants(
     return { row, match, sortOrder: index };
   });
 
-  const removed = existing.filter((row) => !used.has(row.id));
+  let removed = existing.filter((row) => !used.has(row.id));
+  const history = await variantsWithStockHistory(
+    client,
+    companyId,
+    removed.map((row) => row.id),
+  );
+  // Variants are switched on for a product that was on the warehouse: its only variant, with its stock
+  // and history, becomes the first new one — nothing appears or disappears on the warehouse.
+  let movedStock: { quantity: number; to: string } | null = null;
+  const simple = removed.length === 1 && Object.keys(removed[0].options).length === 0 ? removed[0] : null;
+  const firstNew = plan.find((item) => !item.match);
+  if (simple && history.has(simple.id) && firstNew) {
+    firstNew.match = simple;
+    used.add(simple.id);
+    removed = [];
+    const quantity = history.get(simple.id)?.quantity ?? 0;
+    if (quantity > 0) movedStock = { quantity, to: variantLabel(firstNew.row.options, labelOrder) };
+  }
+  const blocked = removed.filter((row) => history.has(row.id));
+  if (blocked.length > 0) {
+    const names = blocked
+      .slice(0, 3)
+      .map((row) => `«${variantLabel(row.options, labelOrder)}»`)
+      .join(", ");
+    const more = blocked.length > 3 ? ` и ещё ${blocked.length - 3}` : "";
+    const onHand = blocked.reduce((sum, row) => sum + (history.get(row.id)?.quantity ?? 0), 0);
+    const turningOff = desired.length === 1 && Object.keys(desired[0].options).length === 0;
+    if (turningOff) {
+      throw new ActionError(
+        `Варианты ${names}${more} уже были на складе — убрать варианты у товара нельзя. Выключите лишние варианты: они перестанут продаваться.`,
+      );
+    }
+    throw new ActionError(
+      onHand > 0
+        ? `Вариант ${names}${more} есть на складе (${formatQuantity(onHand)} шт) — удалить его нельзя. Спишите или переместите остаток документом либо выключите вариант.`
+        : `Вариант ${names}${more} уже был в складских документах — удалить его нельзя, только выключить (он перестанет продаваться).`,
+    );
+  }
   if (removed.length > 0) {
     await client.query("delete from product_variants where company_id = $1 and id = any($2::uuid[])", [
       companyId,
@@ -379,7 +434,6 @@ export async function replaceProductVariants(
       match.sku === row.sku &&
       variantOptionsKey(match.options) === variantOptionsKey(row.options) &&
       match.price === row.price &&
-      match.stock === row.stock &&
       match.is_active === row.isActive &&
       match.sort_order === sortOrder &&
       match.barcode === barcode;
@@ -389,23 +443,25 @@ export async function replaceProductVariants(
     }
     const updated = await client.query<{ barcode: string }>(
       `update product_variants
-       set sku = $3, options = $4::jsonb, price = $5, stock = $6, is_active = $7, sort_order = $8, barcode = $9
+       set sku = $3, options = $4::jsonb, price = $5, is_active = $6, sort_order = $7, barcode = $8
        where id = $1 and company_id = $2
        returning barcode`,
-      [match.id, companyId, row.sku, JSON.stringify(row.options), row.price, row.stock, row.isActive, sortOrder, barcode],
+      [match.id, companyId, row.sku, JSON.stringify(row.options), row.price, row.isActive, sortOrder, barcode],
     );
     finalBarcodes.set(sortOrder, updated.rows[0].barcode);
   }
 
+  const createdIds = new Map<number, string>();
   for (const { row, match, sortOrder } of plan) {
     if (match) continue;
-    const inserted = await client.query<{ barcode: string }>(
+    const inserted = await client.query<{ id: string; barcode: string }>(
       `insert into product_variants (company_id, product_id, sku, options, price, stock, is_active, sort_order, barcode)
-       values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9)
-       returning barcode`,
-      [companyId, productId, row.sku, JSON.stringify(row.options), row.price, row.stock, row.isActive, sortOrder, row.barcode || null],
+       values ($1, $2, $3, $4::jsonb, $5, 0, $6, $7, $8)
+       returning id, barcode`,
+      [companyId, productId, row.sku, JSON.stringify(row.options), row.price, row.isActive, sortOrder, row.barcode || null],
     );
     finalBarcodes.set(sortOrder, inserted.rows[0].barcode);
+    createdIds.set(sortOrder, inserted.rows[0].id);
   }
 
   const after: ExistingVariant[] = plan.map(({ row, match, sortOrder }) => ({
@@ -413,7 +469,7 @@ export async function replaceProductVariants(
     sku: row.sku,
     options: row.options,
     price: row.price,
-    stock: row.stock,
+    stock: match ? match.stock : row.stock,
     is_active: row.isActive,
     sort_order: sortOrder,
     barcode: finalBarcodes.get(sortOrder) ?? "",
@@ -425,6 +481,12 @@ export async function replaceProductVariants(
   return {
     variants: variantsFrom === variantsTo ? null : { from: variantsFrom, to: variantsTo },
     barcodes: barcodesFrom === barcodesTo ? null : { from: barcodesFrom, to: barcodesTo },
+    rows: plan.map(({ row, match, sortOrder }) => ({
+      id: match?.id ?? createdIds.get(sortOrder) ?? "",
+      created: !match,
+      requested: row.stock,
+    })),
+    movedStock,
   };
 }
 
