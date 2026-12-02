@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 
 import { LabelPrintView } from "@/components/labels/label-print-view";
 import { getSession } from "@/lib/auth/session";
-import { MAX_LABEL_PRODUCTS } from "@/modules/catalog/label-formats";
+import { MAX_LABEL_PRODUCTS } from "@/modules/catalog/label-templates";
 
 export const dynamic = "force-dynamic";
 

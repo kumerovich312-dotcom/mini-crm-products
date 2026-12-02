@@ -32,7 +32,7 @@ import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { cn } from "@/lib/utils";
 import { categorySelectOptions, categoryWithDescendants } from "@/modules/catalog/category-tree";
-import { MAX_LABEL_PRODUCTS } from "@/modules/catalog/label-formats";
+import { MAX_LABEL_PRODUCTS } from "@/modules/catalog/label-templates";
 import { formatQuantity } from "@/modules/catalog/variant-helpers";
 import type { Category, CustomField, Product, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 

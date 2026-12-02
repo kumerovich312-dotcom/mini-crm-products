@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   Settings,
   SlidersHorizontal,
+  Tag,
   type LucideIcon,
 } from "lucide-react";
 
@@ -59,6 +60,8 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       { id: "categories", href: "/dashboard/categories", label: "Категории", icon: FolderTree },
       { id: "fields", href: "/dashboard/custom-fields", label: "Характеристики", icon: SlidersHorizontal },
+      // Printing is open to everyone; the menu item is for those who set the labels up.
+      { id: "labels", href: "/dashboard/labels", label: "Этикетки", icon: Tag, permission: "labels.manage" },
       {
         id: "import",
         href: "/dashboard/import",

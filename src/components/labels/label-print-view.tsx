@@ -2,172 +2,30 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Loader2, Printer } from "lucide-react";
+import { ArrowLeft, Loader2, Printer, Settings2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
-import { Switch } from "@/components/ui/switch";
-import { barRuns, barcodePattern } from "@/lib/barcode";
 import { getErrorMessage, logAppError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
+import { LabelPrintPages, LabelView, labelPrintCss, type LabelShop } from "@/components/labels/label-view";
 import {
-  LABEL_FORMATS,
   MAX_LABELS,
-  labelFormat,
-  type LabelFormat,
-  type LabelFormatId,
-} from "@/modules/catalog/label-formats";
+  labelCountText,
+  labelSizeText,
+  newLabelTemplateSettings,
+  sheetLayout,
+  type LabelTemplateSettings,
+} from "@/modules/catalog/label-templates";
 import { loadLabelData, type LabelData, type LabelItem } from "@/modules/catalog/labels.actions";
 import { formatQuantity } from "@/modules/catalog/variant-helpers";
 
-const FORMAT_STORAGE_KEY = "labels:format";
+const TEMPLATE_STORAGE_KEY = "labels:template";
 const PREVIEW_LIMIT = 40;
-const CURRENCY_LABELS: Record<string, string> = { KGS: "сом", KZT: "₸", USD: "$", EUR: "€" };
 
 const moneyFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
-
-// ---------------------------------------------------------------------------
-// One label
-// ---------------------------------------------------------------------------
-
-function BarcodeBars({ code, heightMm }: { code: string; heightMm: number }) {
-  const pattern = barcodePattern(code);
-  if (!pattern) {
-    return (
-      <div className="flex items-center justify-center border border-dashed text-center" style={{ height: `${heightMm}mm` }}>
-        Неверный штрих-код
-      </div>
-    );
-  }
-  const width = pattern.quietLeft + pattern.modules.length + pattern.quietRight;
-  return (
-    <>
-      <svg
-        viewBox={`0 0 ${width} 1`}
-        preserveAspectRatio="none"
-        shapeRendering="crispEdges"
-        style={{ display: "block", width: "100%", height: `${heightMm}mm` }}
-        role="img"
-        aria-label={`Штрих-код ${pattern.text}`}
-      >
-        {barRuns(pattern).map(([x, w]) => (
-          <rect key={x} x={x} y={0} width={w} height={1} fill="#000" />
-        ))}
-      </svg>
-      <div className="text-center font-mono leading-none" style={{ letterSpacing: "0.08em", marginTop: "0.4mm" }}>
-        {pattern.text}
-      </div>
-    </>
-  );
-}
-
-type LabelOptions = { showPrice: boolean; showCompany: boolean; companyName: string; currency: string };
-
-function Label({ item, format, options }: { item: LabelItem; format: LabelFormat; options: LabelOptions }) {
-  const padding = format.widthMm <= 30 ? 1 : format.widthMm <= 40 ? 1.2 : 1.5;
-  return (
-    <div
-      className="flex flex-col overflow-hidden bg-white text-black"
-      style={{
-        width: `${format.widthMm}mm`,
-        height: `${format.heightMm}mm`,
-        padding: `${padding}mm`,
-        fontSize: `${format.fontPt}pt`,
-        lineHeight: 1.15,
-      }}
-    >
-      {options.showCompany ? (
-        <div className="truncate font-semibold uppercase" style={{ fontSize: `${format.fontPt * 0.85}pt` }}>
-          {options.companyName}
-        </div>
-      ) : null}
-      <div
-        className="font-medium"
-        style={{
-          display: "-webkit-box",
-          WebkitLineClamp: format.nameLines,
-          WebkitBoxOrient: "vertical",
-          overflow: "hidden",
-          wordBreak: "break-word",
-        }}
-      >
-        {item.productName}
-      </div>
-      <div className="flex items-baseline justify-between gap-1">
-        <span className="min-w-0 truncate">{item.variantTitle}</span>
-        {options.showPrice ? (
-          <span className="shrink-0 whitespace-nowrap font-bold" style={{ fontSize: `${format.pricePt}pt` }}>
-            {moneyFormat.format(item.price)} {CURRENCY_LABELS[options.currency] ?? options.currency}
-          </span>
-        ) : null}
-      </div>
-      {format.showSku ? (
-        <div className="truncate font-mono" style={{ fontSize: `${format.fontPt * 0.9}pt` }}>
-          {item.sku}
-        </div>
-      ) : null}
-      <div className="mt-auto">
-        <BarcodeBars code={item.barcode} heightMm={format.barcodeHeightMm} />
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Print layout: one label per page on a label printer, 24 per A4 sheet otherwise
-// ---------------------------------------------------------------------------
-
-function printCss(format: LabelFormat) {
-  const page = format.sheet ? "A4 portrait" : `${format.widthMm}mm ${format.heightMm}mm`;
-  return `
-@page { size: ${page}; margin: 0; }
-@media print {
-  html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
-  .label-page { break-after: page; page-break-after: always; overflow: hidden; }
-  .label-page:last-child { break-after: auto; page-break-after: auto; }
-}`;
-}
-
-function PrintPages({ labels, format, options }: { labels: LabelItem[]; format: LabelFormat; options: LabelOptions }) {
-  if (!format.sheet) {
-    return (
-      <>
-        {labels.map((item, index) => (
-          <div key={index} className="label-page" style={{ width: `${format.widthMm}mm`, height: `${format.heightMm}mm` }}>
-            <Label item={item} format={format} options={options} />
-          </div>
-        ))}
-      </>
-    );
-  }
-  const perSheet = format.sheet.columns * format.sheet.rows;
-  const sheets: LabelItem[][] = [];
-  for (let start = 0; start < labels.length; start += perSheet) sheets.push(labels.slice(start, start + perSheet));
-  return (
-    <>
-      {sheets.map((sheet, index) => (
-        <div
-          key={index}
-          className="label-page"
-          style={{
-            width: "210mm",
-            height: "296mm",
-            paddingTop: `${format.sheet?.topMm ?? 0}mm`,
-            display: "grid",
-            gridTemplateColumns: `repeat(${format.sheet?.columns ?? 1}, ${format.widthMm}mm)`,
-            gridAutoRows: `${format.heightMm}mm`,
-          }}
-        >
-          {sheet.map((item, cell) => (
-            <Label key={cell} item={item} format={format} options={options} />
-          ))}
-        </div>
-      ))}
-    </>
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Page
@@ -187,14 +45,7 @@ export function LabelPrintView({ productIds }: { productIds: string[] }) {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [quantities, setQuantities] = useState<Record<string, string>>({});
-  const [formatId, setFormatId] = useState<LabelFormatId>("58x40");
-  const [showPrice, setShowPrice] = useState(true);
-  const [showCompany, setShowCompany] = useState(false);
-
-  useEffect(() => {
-    const saved = window.localStorage.getItem(FORMAT_STORAGE_KEY);
-    if (saved && LABEL_FORMATS.some((format) => format.id === saved)) setFormatId(saved as LabelFormatId);
-  }, []);
+  const [templateId, setTemplateId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -209,6 +60,10 @@ export function LabelPrintView({ productIds }: { productIds: string[] }) {
           return;
         }
         setData(result.data);
+        // The template this computer printed with last time, while it exists; otherwise the default one.
+        const saved = window.localStorage.getItem(TEMPLATE_STORAGE_KEY);
+        const templates = result.data.templates;
+        setTemplateId((templates.find((template) => template.id === saved) ?? templates[0])?.id ?? null);
         setQuantities(Object.fromEntries(result.data.items.map((item) => [item.variantId, defaultQuantity(item)])));
       } catch (loadError) {
         logAppError("Label page load error", loadError);
@@ -223,23 +78,20 @@ export function LabelPrintView({ productIds }: { productIds: string[] }) {
     };
   }, [productIds]);
 
-  const format = labelFormat(formatId);
+  const template: LabelTemplateSettings =
+    data?.templates.find((item) => item.id === templateId) ?? data?.templates[0] ?? newLabelTemplateSettings();
   const items = useMemo(() => data?.items ?? [], [data]);
   const labels = useMemo(
     () => items.flatMap((item) => Array.from({ length: quantityOf(quantities[item.variantId]) }, () => item)),
     [items, quantities],
   );
   const tooMany = labels.length > MAX_LABELS;
-  const options: LabelOptions = {
-    showPrice,
-    showCompany,
-    companyName: data?.companyName ?? "",
-    currency: data?.currency ?? "KGS",
-  };
+  const shop: LabelShop = { companyName: data?.companyName ?? "", currency: data?.currency ?? "KGS" };
+  const layout = template.paper === "a4" ? sheetLayout(template) : null;
 
-  function changeFormat(id: LabelFormatId) {
-    setFormatId(id);
-    window.localStorage.setItem(FORMAT_STORAGE_KEY, id);
+  function changeTemplate(id: string) {
+    setTemplateId(id);
+    window.localStorage.setItem(TEMPLATE_STORAGE_KEY, id);
   }
 
   function setAll(pick: (item: LabelItem) => number) {
@@ -248,7 +100,7 @@ export function LabelPrintView({ productIds }: { productIds: string[] }) {
 
   return (
     <>
-      <style>{printCss(format)}</style>
+      <style>{labelPrintCss(template)}</style>
 
       <main className="mx-auto max-w-6xl space-y-6 p-4 md:p-8 print:hidden">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -287,35 +139,34 @@ export function LabelPrintView({ productIds }: { productIds: string[] }) {
             <Card>
               <CardHeader>
                 <CardTitle>Этикетка</CardTitle>
-                <CardDescription>Размер запоминается на этом компьютере.</CardDescription>
+                <CardDescription>Шаблон запоминается на этом компьютере.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <select
                     className={cn(selectClassName, "w-auto min-w-72")}
-                    value={formatId}
-                    aria-label="Размер этикетки"
-                    onChange={(event) => changeFormat(event.target.value as LabelFormatId)}
+                    value={templateId ?? ""}
+                    aria-label="Шаблон этикетки"
+                    onChange={(event) => changeTemplate(event.target.value)}
                   >
-                    {LABEL_FORMATS.map((item) => (
+                    {data.templates.map((item) => (
                       <option key={item.id} value={item.id}>
-                        {item.name} — {item.hint}
+                        {item.name} — {labelSizeText(item)}
+                        {item.isDefault ? " (основной)" : ""}
                       </option>
                     ))}
                   </select>
-                  <label className="flex items-center gap-2 text-sm">
-                    <Switch checked={showPrice} onCheckedChange={setShowPrice} />
-                    Цена
-                  </label>
-                  <label className="flex items-center gap-2 text-sm">
-                    <Switch checked={showCompany} onCheckedChange={setShowCompany} />
-                    Название магазина
-                  </label>
+                  <Button variant="outline" asChild>
+                    <Link href={templateId ? `/dashboard/labels?template=${templateId}` : "/dashboard/labels"}>
+                      <Settings2 />
+                      Настроить этикетки
+                    </Link>
+                  </Button>
                 </div>
                 <p className="rounded-lg border bg-slate-50 px-4 py-3 text-sm text-muted-foreground">
-                  {format.sheet
-                    ? "В окне печати: бумага A4, масштаб 100 %, поля — нет, колонтитулы выключить. Лист — самоклеящийся, 24 этикетки 70 × 37 мм."
-                    : `В окне печати: принтер этикеток, размер бумаги ${format.widthMm} × ${format.heightMm} мм, масштаб 100 %, поля — нет.`}
+                  {layout
+                    ? `В окне печати: бумага A4, масштаб 100 %, поля — нет, колонтитулы выключить. Лист — самоклеящийся, ${labelCountText(layout.perSheet)} ${labelSizeText({ ...template, paper: "roll" })}.`
+                    : `В окне печати: принтер этикеток, размер бумаги ${labelSizeText(template)}, масштаб 100 %, поля — нет.`}
                 </p>
               </CardContent>
             </Card>
@@ -413,7 +264,7 @@ export function LabelPrintView({ productIds }: { productIds: string[] }) {
                   <div className="flex flex-wrap gap-3 rounded-lg bg-slate-100 p-4">
                     {labels.slice(0, PREVIEW_LIMIT).map((item, index) => (
                       <div key={index} className="shadow-sm ring-1 ring-slate-300">
-                        <Label item={item} format={format} options={options} />
+                        <LabelView item={item} template={template} shop={shop} />
                       </div>
                     ))}
                   </div>
@@ -426,7 +277,7 @@ export function LabelPrintView({ productIds }: { productIds: string[] }) {
 
       {/* Only this part is printed. */}
       <div className="hidden print:block">
-        {!tooMany ? <PrintPages labels={labels} format={format} options={options} /> : null}
+        {!tooMany ? <LabelPrintPages labels={labels} template={template} shop={shop} /> : null}
       </div>
     </>
   );

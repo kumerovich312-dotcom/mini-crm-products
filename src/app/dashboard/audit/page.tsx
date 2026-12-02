@@ -19,6 +19,7 @@ const ENTITY_LABELS: Record<string, string> = {
   custom_field: "Поле",
   import: "Импорт",
   company: "Компания",
+  label_template: "Этикетка",
 };
 
 const FIELD_LABELS: Record<string, string> = {
@@ -52,6 +53,23 @@ const FIELD_LABELS: Record<string, string> = {
   sku_next_number: "Следующий номер артикула",
   variant_sku_mode: "Артикулы вариантов",
   barcodes: "Штрих-коды",
+  paper: "Бумага",
+  widthMm: "Ширина, мм",
+  heightMm: "Высота, мм",
+  paddingMm: "Отступ, мм",
+  align: "Выравнивание",
+  showCompany: "Название магазина",
+  showName: "Название товара",
+  nameLines: "Строк названия",
+  showVariant: "Вариант",
+  showPrice: "Цена",
+  showSku: "Артикул",
+  showBarcode: "Штрих-код",
+  showBarcodeDigits: "Цифры штрих-кода",
+  fontPt: "Шрифт, пт",
+  pricePt: "Шрифт цены, пт",
+  barcodeHeightMm: "Высота штрих-кода, мм",
+  isDefault: "Основной",
   currency: "Валюта",
 };
 

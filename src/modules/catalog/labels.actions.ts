@@ -3,7 +3,8 @@
 import { getPool } from "@/lib/db/pool";
 import { runAction, type ActionResult } from "@/server/action";
 import { ActionError, requireCompany } from "@/server/context";
-import { MAX_LABEL_PRODUCTS } from "@/modules/catalog/label-formats";
+import { MAX_LABEL_PRODUCTS, type LabelTemplate } from "@/modules/catalog/label-templates";
+import { listLabelTemplates } from "@/modules/catalog/queries";
 import { variantLabel } from "@/modules/catalog/variant-helpers";
 import type { VariantOptions } from "@/types/database";
 
@@ -26,6 +27,8 @@ export type LabelData = {
   companyName: string;
   currency: string;
   items: LabelItem[];
+  /** The company's label templates, the default one first. */
+  templates: LabelTemplate[];
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -45,7 +48,7 @@ export async function loadLabelData(productIds: string[]): Promise<ActionResult<
     }
 
     const pool = getPool();
-    const [company, variants, fields] = await Promise.all([
+    const [company, variants, fields, templates] = await Promise.all([
       pool.query<{ name: string; currency: string }>("select name, currency from companies where id = $1", [companyId]),
       pool.query<{
         id: string;
@@ -69,6 +72,7 @@ export async function loadLabelData(productIds: string[]): Promise<ActionResult<
       pool.query<{ id: string }>("select id from custom_fields where company_id = $1 order by sort_order, name", [
         companyId,
       ]),
+      listLabelTemplates(companyId),
     ]);
     if (!company.rows[0]) throw new ActionError("Компания текущего пользователя не найдена.", 404);
 
@@ -76,6 +80,7 @@ export async function loadLabelData(productIds: string[]): Promise<ActionResult<
     return {
       companyName: company.rows[0].name,
       currency: company.rows[0].currency,
+      templates,
       items: variants.rows.map((row) => ({
         variantId: row.id,
         productId: row.product_id,

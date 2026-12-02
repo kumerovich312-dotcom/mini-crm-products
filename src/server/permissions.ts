@@ -26,6 +26,8 @@ const PERMISSIONS = {
   "catalog.structure": ["owner", "admin"],
   /** Bulk import from Excel/CSV. */
   "catalog.import": ["owner", "admin"],
+  /** Label templates: size and what is printed. Printing labels is open to every role. */
+  "labels.manage": ["owner", "admin", "manager", "storekeeper"],
   /** Company settings, Telegram connection, API access. */
   "settings.manage": ["owner", "admin"],
   /** Read the action log. */
