@@ -130,6 +130,7 @@ export default function CategoriesPage() {
     <>
       <PageHeader
         title="Категории"
+        back={{ href: "/dashboard/products", label: "Товары" }}
         description="До трёх уровней: например, Обувь › Женская › Кроссовки. Перенос товара в другую категорию артикул не меняет."
         action={
           <Button onClick={() => setDialog({ open: true, editing: null, parentId: null })} disabled={isLoading}>

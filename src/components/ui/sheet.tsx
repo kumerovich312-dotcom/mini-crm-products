@@ -14,8 +14,8 @@ const SheetTitle = DialogPrimitive.Title;
 
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { closeLabel?: string }
+>(({ className, children, closeLabel = "Закрыть меню", ...props }, ref) => (
   <DialogPrimitive.Portal>
     <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-slate-900/40 animate-[fade-in_150ms_ease-out]" />
     <DialogPrimitive.Content
@@ -30,7 +30,7 @@ const SheetContent = React.forwardRef<
       {children}
       <DialogPrimitive.Close
         className="absolute right-3 top-4 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label="Закрыть меню"
+        aria-label={closeLabel}
       >
         <X className="size-4" />
       </DialogPrimitive.Close>

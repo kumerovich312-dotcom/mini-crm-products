@@ -3,7 +3,6 @@ import {
   Bot,
   Boxes,
   FileSpreadsheet,
-  FolderTree,
   History,
   LayoutDashboard,
   Settings,
@@ -24,6 +23,8 @@ export type NavItem = {
   icon: LucideIcon;
   /** Active only on exactly this path (otherwise also on its sub-pages). */
   exact?: boolean;
+  /** Pages without their own menu item that belong here, e.g. the category settings under "Products". */
+  alsoActiveOn?: string[];
   /** Shown only to roles with this permission. Pages check permissions again on the server. */
   permission?: Permission;
   /** Small number on the right, e.g. how many products there are. */
@@ -58,8 +59,9 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Boxes,
         counter: "products",
         quickAdd: { href: "/dashboard/products/new", label: "Новый товар", permission: "catalog.edit" },
+        // The category tree lives in the products list; its settings open from there (the gear).
+        alsoActiveOn: ["/dashboard/categories"],
       },
-      { id: "categories", href: "/dashboard/categories", label: "Категории", icon: FolderTree },
       { id: "fields", href: "/dashboard/custom-fields", label: "Характеристики", icon: SlidersHorizontal },
       {
         id: "synonyms",
@@ -96,7 +98,9 @@ export const NAV_GROUPS: NavGroup[] = [
 ];
 
 export function isNavItemActive(item: NavItem, pathname: string) {
-  return item.exact ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`);
+  const matches = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+  if (item.exact) return pathname === item.href;
+  return matches(item.href) || (item.alsoActiveOn ?? []).some(matches);
 }
 
 /** Cookies that keep the menu as the user left it, read by the dashboard layout on the server. */

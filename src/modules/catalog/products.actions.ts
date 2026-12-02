@@ -11,8 +11,10 @@ import {
   type ProductStockFilter,
 } from "@/modules/catalog/product-search";
 import { MAX_SEARCH_QUERY_LENGTH, PRODUCTS_PAGE_SIZE } from "@/modules/catalog/search-limits";
+import { NO_CATEGORY } from "@/modules/catalog/category-tree";
 import { listCategories, listCustomFields } from "@/modules/catalog/queries";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
+import { can } from "@/server/permissions";
 import { variantLabel } from "@/modules/catalog/variant-helpers";
 import type {
   Category,
@@ -39,11 +41,18 @@ export type ProductsCatalogData = {
   customFields: CustomField[];
   /** All products of the company, whatever the filters. */
   productCount: number;
+  /** Products directly in each category (without its subcategories), by category id. */
+  categoryCounts: Record<string, number>;
+  /** Products without a category. */
+  uncategorizedCount: number;
+  /** May change the category tree (the gear next to it). */
+  canManageCategories: boolean;
 };
 
 /** Filters of the products list, as the page sends them. */
 export type ProductsListFilters = {
   query?: string;
+  /** A category id (with its subcategories), or NO_CATEGORY for products without one. */
   categoryId?: string;
   status?: string;
   /** in_stock: more than 3; low_stock: 1–3; out_of_stock: none. */
@@ -92,7 +101,9 @@ function cleanPrice(value: unknown) {
 /** The page's filters, checked: they come from the browser. */
 function cleanFilters(input: ProductsListFilters | undefined): ProductSearchFilters {
   const filters = input ?? {};
-  const categoryId = String(filters.categoryId ?? "").trim();
+  const rawCategoryId = String(filters.categoryId ?? "").trim();
+  const withoutCategory = rawCategoryId === NO_CATEGORY;
+  const categoryId = withoutCategory ? "" : rawCategoryId;
   if (categoryId && !UUID_PATTERN.test(categoryId)) throw new ActionError("Категория не найдена.");
   const status = String(filters.status ?? "");
   const stock = String(filters.stock ?? "");
@@ -101,6 +112,7 @@ function cleanFilters(input: ProductsListFilters | undefined): ProductSearchFilt
   return {
     query: String(filters.query ?? "").slice(0, MAX_SEARCH_QUERY_LENGTH),
     categoryId: categoryId || null,
+    withoutCategory,
     statuses: STATUSES.includes(status as ProductStatus) ? [status as ProductStatus] : null,
     stock: STOCK_FILTERS[stock] ?? null,
     priceMin: cleanPrice(filters.priceMin),
@@ -164,16 +176,34 @@ async function variantSummaries(companyId: string, ids: string[]): Promise<Produ
   return [...summaries.values()];
 }
 
-/** Categories and characteristics for the filters of the products list. */
+/** Categories with their product counts and characteristics for the filters of the products list. */
 export async function loadProductsCatalog(): Promise<ActionResult<ProductsCatalogData>> {
   return runAction("Products catalog error", async () => {
-    const { companyId } = await requireCompany();
-    const [categories, customFields, count] = await Promise.all([
+    const { companyId, role } = await requireCompany();
+    const [categories, customFields, counts] = await Promise.all([
       listCategories(companyId),
       listCustomFields(companyId),
-      getPool().query<{ count: number }>("select count(*)::int as count from products where company_id = $1", [companyId]),
+      getPool().query<{ category_id: string | null; count: number }>(
+        "select category_id, count(*)::int as count from products where company_id = $1 group by category_id",
+        [companyId],
+      ),
     ]);
-    return { categories, customFields, productCount: count.rows[0]?.count ?? 0 };
+    const categoryCounts: Record<string, number> = {};
+    let productCount = 0;
+    let uncategorizedCount = 0;
+    for (const row of counts.rows) {
+      productCount += row.count;
+      if (row.category_id) categoryCounts[row.category_id] = row.count;
+      else uncategorizedCount = row.count;
+    }
+    return {
+      categories,
+      customFields,
+      productCount,
+      categoryCounts,
+      uncategorizedCount,
+      canManageCategories: can(role, "catalog.structure"),
+    };
   });
 }
 

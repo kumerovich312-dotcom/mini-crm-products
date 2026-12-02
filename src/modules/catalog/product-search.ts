@@ -21,6 +21,8 @@ export type ProductSearchFilters = {
   query?: string | null;
   /** The category with its subcategories. */
   categoryId?: string | null;
+  /** Only products without a category (their category was deleted, or none was set). */
+  withoutCategory?: boolean;
   /** Categories whose name or code contains this text, with their subcategories (API and bot). */
   categoryText?: string | null;
   statuses?: ProductStatus[] | null;
@@ -87,6 +89,7 @@ export async function searchProductIds(
     if (!UUID_RE.test(filters.categoryId)) return { ids: [], total: 0, partial: false };
     where.push(`p.category_id in (select catalog_category_subtree($1, array[${add(filters.categoryId)}::uuid]))`);
   }
+  if (filters.withoutCategory) where.push("p.category_id is null");
   const categoryText = normalizeSearchText(filters.categoryText ?? "");
   if (categoryText) {
     where.push(

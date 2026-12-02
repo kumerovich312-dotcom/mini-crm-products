@@ -5,6 +5,9 @@ export const MAX_CATEGORY_DEPTH = 3;
 
 export const SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
+/** Category filter value of the products list for products without a category. */
+export const NO_CATEGORY = "none";
+
 type TreeNode = { id: string; parent_id: string | null; name: string; sort_order: number };
 
 export type CategoryTreeRow<T> = T & {
