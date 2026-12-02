@@ -114,6 +114,7 @@ export default function SynonymsPage() {
     <>
       <PageHeader
         title="Синонимы поиска"
+        back={{ href: "/dashboard/products", label: "Товары" }}
         description="Слова, которые покупатели пишут по-разному. Поиск в панели, боты и API находят товар по любому слову группы."
       />
 

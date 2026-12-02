@@ -1,15 +1,4 @@
-import {
-  ArrowLeftRight,
-  Bot,
-  Boxes,
-  FileSpreadsheet,
-  History,
-  LayoutDashboard,
-  Settings,
-  SlidersHorizontal,
-  Tag,
-  type LucideIcon,
-} from "lucide-react";
+import { Bot, Boxes, History, LayoutDashboard, Settings, type LucideIcon } from "lucide-react";
 
 import type { Permission, Role } from "@/server/permissions";
 
@@ -59,25 +48,15 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Boxes,
         counter: "products",
         quickAdd: { href: "/dashboard/products/new", label: "Новый товар", permission: "catalog.edit" },
-        // The category tree lives in the products list; its settings open from there (the gear).
-        alsoActiveOn: ["/dashboard/categories"],
-      },
-      { id: "fields", href: "/dashboard/custom-fields", label: "Характеристики", icon: SlidersHorizontal },
-      {
-        id: "synonyms",
-        href: "/dashboard/synonyms",
-        label: "Синонимы",
-        icon: ArrowLeftRight,
-        permission: "catalog.structure",
-      },
-      // Printing is open to everyone; the menu item is for those who set the labels up.
-      { id: "labels", href: "/dashboard/labels", label: "Этикетки", icon: Tag, permission: "labels.manage" },
-      {
-        id: "import",
-        href: "/dashboard/import",
-        label: "Импорт",
-        icon: FileSpreadsheet,
-        permission: "catalog.import",
+        // Catalog settings, import and export open from the products page ("Импорт и экспорт", "⋯"),
+        // so the menu stays short; those pages keep "Товары" lit.
+        alsoActiveOn: [
+          "/dashboard/categories",
+          "/dashboard/custom-fields",
+          "/dashboard/synonyms",
+          "/dashboard/labels",
+          "/dashboard/import",
+        ],
       },
     ],
   },

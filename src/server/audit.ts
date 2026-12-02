@@ -35,6 +35,34 @@ export async function recordAudit(context: CompanyContext, entry: AuditEntry, ru
   );
 }
 
+/**
+ * Many rows at once, e.g. one per product of a bulk action: one insert instead of thousands.
+ * Same rules as recordAudit(): pass the transaction client.
+ */
+export async function recordAuditMany(
+  context: CompanyContext,
+  entries: AuditEntry[],
+  runner: Pool | PoolClient = getPool(),
+) {
+  if (entries.length === 0) return;
+  await runner.query(
+    `insert into audit_log (company_id, actor_user_id, actor_name, action, entity_type, entity_id, summary, details)
+     select $1, $2, $3, e.action, e.entity_type, e.entity_id, e.summary, e.details
+     from unnest($4::text[], $5::text[], $6::text[], $7::text[], $8::jsonb[])
+       as e(action, entity_type, entity_id, summary, details)`,
+    [
+      context.companyId,
+      context.userId,
+      context.fullName?.trim() || context.email,
+      entries.map((entry) => entry.action),
+      entries.map((entry) => entry.entityType),
+      entries.map((entry) => entry.entityId ?? null),
+      entries.map((entry) => entry.summary.slice(0, 500)),
+      entries.map((entry) => JSON.stringify(entry.details ?? {})),
+    ],
+  );
+}
+
 type Changes = Record<string, { from: unknown; to: unknown }>;
 
 /** Field-by-field difference between two plain records, for `details.changes`. */

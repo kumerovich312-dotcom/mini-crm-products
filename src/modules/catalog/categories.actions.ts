@@ -13,6 +13,7 @@ import {
   flattenCategoryTree,
   categoryPathLabel,
   nextFreeCategoryCode,
+  normalizeCategorySearchWords,
   slugify,
 } from "@/modules/catalog/category-tree";
 import { IMPORT_CATEGORY_PATHS_PER_REQUEST, normalizeHeader } from "@/modules/catalog/import-columns";
@@ -36,6 +37,8 @@ export type CategoryInput = {
   imagePath: string | null;
   seoTitle: string;
   seoDescription: string;
+  /** "Как ещё ищут". Left out: the words stay as they are. */
+  searchWords?: string[];
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -79,7 +82,14 @@ function cleanInput(input: CategoryInput) {
     imagePath: input.imagePath ? String(input.imagePath) : null,
     seoTitle: optionalText(input.seoTitle, 120, "SEO-заголовок"),
     seoDescription: optionalText(input.seoDescription, 300, "SEO-описание"),
+    searchWords: input.searchWords === undefined ? null : cleanSearchWords(input.searchWords),
   };
+}
+
+function cleanSearchWords(raw: unknown): string[] {
+  const { words, error } = normalizeCategorySearchWords(Array.isArray(raw) ? raw : []);
+  if (error) throw new ActionError(error);
+  return words;
 }
 
 type CleanInput = ReturnType<typeof cleanInput>;
@@ -197,8 +207,8 @@ async function insertCategory(
   const result = await client.query<Category>(
     `insert into categories
        (company_id, parent_id, name, code, slug, sort_order, is_active,
-        description, image_path, seo_title, seo_description)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        description, image_path, seo_title, seo_description, search_words)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, coalesce($12::text[], '{}'))
      returning *`,
     [
       context.companyId,
@@ -212,6 +222,7 @@ async function insertCategory(
       imagePath,
       value.seoTitle,
       value.seoDescription,
+      value.searchWords,
     ],
   );
   const category = result.rows[0];
@@ -356,7 +367,8 @@ export async function updateCategory(id: string, input: CategoryInput): Promise<
       const result = await client.query<Category>(
         `update categories
          set parent_id = $3, name = $4, code = $5, slug = $6, sort_order = $7, is_active = $8,
-             description = $9, image_path = $10, seo_title = $11, seo_description = $12
+             description = $9, image_path = $10, seo_title = $11, seo_description = $12,
+             search_words = coalesce($13::text[], search_words)
          where id = $1 and company_id = $2
          returning *`,
         [
@@ -372,6 +384,7 @@ export async function updateCategory(id: string, input: CategoryInput): Promise<
           imagePath,
           value.seoTitle,
           value.seoDescription,
+          value.searchWords,
         ],
       );
       const category = result.rows[0];
@@ -388,6 +401,7 @@ export async function updateCategory(id: string, input: CategoryInput): Promise<
             image_path: old.image_path,
             seo_title: old.seo_title,
             seo_description: old.seo_description,
+            search_words: old.search_words,
           },
           {
             parent: parentLabel(tree, category.parent_id),
@@ -400,6 +414,7 @@ export async function updateCategory(id: string, input: CategoryInput): Promise<
             image_path: category.image_path,
             seo_title: category.seo_title,
             seo_description: category.seo_description,
+            search_words: category.search_words,
           },
         ),
       );
@@ -417,6 +432,45 @@ export async function updateCategory(id: string, input: CategoryInput): Promise<
         );
       }
       return category;
+    });
+  });
+}
+
+/** "Как ещё ищут" of a category, from the products list. Products are found by the new words at once. */
+export async function setCategorySearchWords(id: string, words: string[]): Promise<ActionResult<Category>> {
+  return runAction("Category search words error", async () => {
+    const context = await requirePermission("catalog.structure");
+    const categoryId = String(id ?? "");
+    if (!UUID_PATTERN.test(categoryId)) throw new ActionError("Категория не найдена.", 404);
+    const next = cleanSearchWords(words);
+    return withTransaction(async (client) => {
+      const before = await client.query<Category>(
+        "select * from categories where id = $1 and company_id = $2 for update",
+        [categoryId, context.companyId],
+      );
+      const old = before.rows[0];
+      if (!old) throw new ActionError("Категория не найдена.", 404);
+      if (JSON.stringify(old.search_words) === JSON.stringify(next)) return old;
+      const result = await client.query<Category>(
+        "update categories set search_words = $3 where id = $1 and company_id = $2 returning *",
+        [categoryId, context.companyId, next],
+      );
+      const tree = await client.query<TreeRow>(
+        "select id, parent_id, name, code, slug, sort_order, image_path from categories where company_id = $1",
+        [context.companyId],
+      );
+      await recordAudit(
+        context,
+        {
+          action: "category.update",
+          entityType: "category",
+          entityId: categoryId,
+          summary: `Изменено «Как ещё ищут» у категории «${pathOf(tree.rows, old.parent_id, old.name)}»`,
+          details: { changes: { search_words: { from: old.search_words, to: next } } },
+        },
+        client,
+      );
+      return result.rows[0];
     });
   });
 }

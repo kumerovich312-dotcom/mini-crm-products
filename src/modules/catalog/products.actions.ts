@@ -4,14 +4,9 @@ import { getPool } from "@/lib/db/pool";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { recordAudit } from "@/server/audit";
 import { MAX_LABEL_PRODUCTS } from "@/modules/catalog/label-templates";
-import {
-  searchProductIds,
-  type ProductFieldFilter,
-  type ProductSearchFilters,
-  type ProductStockFilter,
-} from "@/modules/catalog/product-search";
-import { MAX_SEARCH_QUERY_LENGTH, PRODUCTS_PAGE_SIZE } from "@/modules/catalog/search-limits";
-import { NO_CATEGORY } from "@/modules/catalog/category-tree";
+import { cleanProductFilters, type ProductsListFilters } from "@/modules/catalog/product-filters";
+import { searchProductIds } from "@/modules/catalog/product-search";
+import { PRODUCTS_PAGE_SIZE } from "@/modules/catalog/search-limits";
 import { listCategories, listCustomFields } from "@/modules/catalog/queries";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
 import { can } from "@/server/permissions";
@@ -22,9 +17,10 @@ import type {
   Product,
   ProductCustomValue,
   ProductMedia,
-  ProductStatus,
   VariantOptions,
 } from "@/types/database";
+
+export type { ProductsListFilters };
 
 /** Variants of a product: how many sizes, colours… and which ones. */
 export type ProductVariantSummary = {
@@ -47,20 +43,19 @@ export type ProductsCatalogData = {
   uncategorizedCount: number;
   /** May change the category tree (the gear next to it). */
   canManageCategories: boolean;
+  /** What the signed-in role may do in the list: bulk actions, menus. The server checks again. */
+  permissions: ProductsListPermissions;
 };
 
-/** Filters of the products list, as the page sends them. */
-export type ProductsListFilters = {
-  query?: string;
-  /** A category id (with its subcategories), or NO_CATEGORY for products without one. */
-  categoryId?: string;
-  status?: string;
-  /** in_stock: more than 3; low_stock: 1–3; out_of_stock: none. */
-  stock?: string;
-  priceMin?: number | null;
-  priceMax?: number | null;
-  /** Characteristic values (sizes, colours…): one of the values per characteristic. */
-  fields?: ProductFieldFilter[];
+export type ProductsListPermissions = {
+  edit: boolean;
+  delete: boolean;
+  bulkPrice: boolean;
+  /** Categories, characteristics, synonyms. */
+  structure: boolean;
+  import: boolean;
+  labelTemplates: boolean;
+  audit: boolean;
 };
 
 export type ProductsListPage = {
@@ -86,48 +81,11 @@ const MAX_EXPORT_PRODUCTS = 50_000;
 const EXPORT_BATCH = 2000;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const STATUSES: ProductStatus[] = ["active", "hidden", "out_of_stock", "draft"];
-const STOCK_FILTERS: Record<string, ProductStockFilter> = { in_stock: "plenty", low_stock: "low", out_of_stock: "none" };
 
 function cleanProductId(value: unknown) {
   const id = String(value ?? "").trim();
   if (!UUID_PATTERN.test(id)) throw new ActionError("Товар не найден.", 404);
   return id;
-}
-
-function cleanPrice(value: unknown) {
-  if (value === null || value === undefined || value === "") return null;
-  const price = Number(value);
-  if (!Number.isFinite(price) || price < 0) throw new ActionError("Цена в фильтре должна быть числом не меньше нуля.");
-  return price;
-}
-
-/** The page's filters, checked: they come from the browser. */
-function cleanFilters(input: ProductsListFilters | undefined): ProductSearchFilters {
-  const filters = input ?? {};
-  const rawCategoryId = String(filters.categoryId ?? "").trim();
-  const withoutCategory = rawCategoryId === NO_CATEGORY;
-  const categoryId = withoutCategory ? "" : rawCategoryId;
-  if (categoryId && !UUID_PATTERN.test(categoryId)) throw new ActionError("Категория не найдена.");
-  const status = String(filters.status ?? "");
-  const stock = String(filters.stock ?? "");
-  const fields = Array.isArray(filters.fields) ? filters.fields.slice(0, 10) : [];
-
-  return {
-    query: String(filters.query ?? "").slice(0, MAX_SEARCH_QUERY_LENGTH),
-    categoryId: categoryId || null,
-    withoutCategory,
-    statuses: STATUSES.includes(status as ProductStatus) ? [status as ProductStatus] : null,
-    stock: STOCK_FILTERS[stock] ?? null,
-    priceMin: cleanPrice(filters.priceMin),
-    priceMax: cleanPrice(filters.priceMax),
-    fields: fields.map((field) => {
-      const fieldId = String(field?.fieldId ?? "");
-      if (!UUID_PATTERN.test(fieldId)) throw new ActionError("Характеристика не найдена.");
-      const values = Array.isArray(field.values) ? field.values : [];
-      return { fieldId, values: values.slice(0, 50).map((value) => String(value).slice(0, 200)) };
-    }),
-  };
 }
 
 async function productExists(id: string, companyId: string) {
@@ -207,6 +165,15 @@ export async function loadProductsCatalog(): Promise<ActionResult<ProductsCatalo
       categoryCounts,
       uncategorizedCount,
       canManageCategories: can(role, "catalog.structure"),
+      permissions: {
+        edit: can(role, "catalog.edit"),
+        delete: can(role, "catalog.delete"),
+        bulkPrice: can(role, "catalog.bulk_price"),
+        structure: can(role, "catalog.structure"),
+        import: can(role, "catalog.import"),
+        labelTemplates: can(role, "labels.manage"),
+        audit: can(role, "audit.view"),
+      },
     };
   });
 }
@@ -218,7 +185,7 @@ export async function searchProductsList(
 ): Promise<ActionResult<ProductsListPage>> {
   return runAction("Products list error", async () => {
     const { companyId } = await requireCompany();
-    const filters = cleanFilters(input);
+    const filters = cleanProductFilters(input);
     const pageNumber = Number.isInteger(page) && page > 0 ? Math.min(page, 100_000) : 1;
 
     const found = await searchProductIds(companyId, filters, {
@@ -240,7 +207,7 @@ export async function listProductIdsForLabels(
 ): Promise<ActionResult<{ ids: string[]; total: number }>> {
   return runAction("Products labels list error", async () => {
     const { companyId } = await requireCompany();
-    const found = await searchProductIds(companyId, cleanFilters(input), { limit: MAX_LABEL_PRODUCTS });
+    const found = await searchProductIds(companyId, cleanProductFilters(input), { limit: MAX_LABEL_PRODUCTS });
     return { ids: found.ids, total: found.total };
   });
 }
@@ -251,7 +218,7 @@ export async function listProductIdsForExport(
 ): Promise<ActionResult<{ ids: string[]; batchSize: number }>> {
   return runAction("Products export list error", async () => {
     const { companyId } = await requireCompany();
-    const found = await searchProductIds(companyId, cleanFilters(input), { limit: MAX_EXPORT_PRODUCTS });
+    const found = await searchProductIds(companyId, cleanProductFilters(input), { limit: MAX_EXPORT_PRODUCTS });
     if (found.total > MAX_EXPORT_PRODUCTS) {
       throw new ActionError(
         `В списке ${found.total.toLocaleString("ru-RU")} товаров, за раз выгружается не больше ` +

@@ -22,6 +22,8 @@ const PERMISSIONS = {
   "catalog.edit": ["owner", "admin", "manager", "storekeeper"],
   /** Delete products. */
   "catalog.delete": ["owner", "admin"],
+  /** Change the price of many products at once (+10%, −200 сом). One product's price is catalog.edit. */
+  "catalog.bulk_price": ["owner", "admin"],
   /** Categories and custom fields. */
   "catalog.structure": ["owner", "admin"],
   /** Bulk import from Excel/CSV. */

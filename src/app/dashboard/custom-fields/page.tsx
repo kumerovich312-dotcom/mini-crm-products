@@ -311,6 +311,7 @@ export default function CustomFieldsPage() {
     <>
       <PageHeader
         title="Характеристики товаров"
+        back={{ href: "/dashboard/products", label: "Товары" }}
         description="Дополнительные поля карточки товара: размер, материал, цвет и другие."
         hint={
           <p>

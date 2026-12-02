@@ -52,6 +52,8 @@ export interface Category {
   seo_description: string | null;
   sort_order: number;
   is_active: boolean;
+  /** "Как ещё ищут": words that find every product of the category and its subcategories. */
+  search_words: string[];
   created_at: string;
   updated_at: string;
 }

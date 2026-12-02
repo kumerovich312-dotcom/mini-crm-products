@@ -27,6 +27,7 @@ import {
   categoryWithDescendants,
   flattenCategoryTree,
   nextFreeCategoryCode,
+  normalizeCategorySearchWords,
   slugify,
 } from "@/modules/catalog/category-tree";
 
@@ -43,9 +44,11 @@ type FormState = {
   imagePath: string | null;
   seoTitle: string;
   seoDescription: string;
+  /** "Как ещё ищут", comma separated. */
+  searchWords: string;
 };
 
-type FieldErrors = Partial<Record<"name" | "code" | "slug", string>>;
+type FieldErrors = Partial<Record<"name" | "code" | "slug" | "searchWords", string>>;
 
 function initialForm(editing: CategoryItem | null, parentId: string | null, categories: CategoryItem[]): FormState {
   if (editing) {
@@ -59,6 +62,7 @@ function initialForm(editing: CategoryItem | null, parentId: string | null, cate
       imagePath: editing.image_path,
       seoTitle: editing.seo_title ?? "",
       seoDescription: editing.seo_description ?? "",
+      searchWords: editing.search_words.join(", "),
     };
   }
   return {
@@ -71,6 +75,7 @@ function initialForm(editing: CategoryItem | null, parentId: string | null, cate
     imagePath: null,
     seoTitle: "",
     seoDescription: "",
+    searchWords: "",
   };
 }
 
@@ -135,7 +140,9 @@ export function CategoryDialog({
 
   function update<K extends keyof FormState>(field: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [field]: value }));
-    if (field === "name" || field === "code" || field === "slug") setErrors((current) => ({ ...current, [field]: undefined }));
+    if (field === "name" || field === "code" || field === "slug" || field === "searchWords") {
+      setErrors((current) => ({ ...current, [field]: undefined }));
+    }
   }
 
   function validate() {
@@ -150,6 +157,8 @@ export function CategoryDialog({
       if (sameCode) next.code = "Категорию только что создали в другом окне. Закройте окно и откройте снова.";
     }
     if (slug && !SLUG_PATTERN.test(slug)) next.slug = "Только латинские буквы, цифры и дефис.";
+    const words = normalizeCategorySearchWords(form.searchWords.split(","));
+    if (words.error) next.searchWords = words.error;
     setErrors(next);
     return Object.keys(next).length === 0;
   }
@@ -204,6 +213,7 @@ export function CategoryDialog({
       imagePath: form.imagePath,
       seoTitle: form.seoTitle,
       seoDescription: form.seoDescription,
+      searchWords: normalizeCategorySearchWords(form.searchWords.split(",")).words,
     };
 
     const result = editing ? await updateCategory(editing.id, payload) : await createCategory(payload);
@@ -266,6 +276,25 @@ export function CategoryDialog({
             </div>
           </div>
           {errors.code ? <p className="-mt-2 text-xs text-red-600">{errors.code}</p> : null}
+
+          <div className="space-y-1.5">
+            <label className="text-sm font-medium" htmlFor="category-search-words">
+              Как ещё ищут
+            </label>
+            <Input
+              id="category-search-words"
+              value={form.searchWords}
+              placeholder="Например: кеды, сникерсы, krossovki"
+              onChange={(event) => update("searchWords", event.target.value)}
+            />
+            {errors.searchWords ? (
+              <p className="text-xs text-red-600">{errors.searchWords}</p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Через запятую. По этим словам поиск и боты найдут все товары категории и её подкатегорий.
+              </p>
+            )}
+          </div>
 
           <label className="flex cursor-pointer items-center gap-3 text-sm">
             <input

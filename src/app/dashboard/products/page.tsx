@@ -5,12 +5,18 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { unparse } from "papaparse";
 import {
+  ArrowLeftRight,
   Bot,
+  CheckCircle2,
+  ChevronDown,
   Download,
   Eye,
   EyeOff,
   FileSpreadsheet,
+  FolderTree,
+  History,
   ImageIcon,
+  Images,
   Loader2,
   MoreHorizontal,
   PackageOpen,
@@ -19,7 +25,10 @@ import {
   Printer,
   RotateCcw,
   Search,
+  SlidersHorizontal,
+  Tag,
   Trash2,
+  X,
 } from "lucide-react";
 
 import { CategoryPicker } from "@/components/catalog/category-picker";
@@ -33,6 +42,8 @@ import {
 } from "@/components/import/import-files";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { BulkActionsBar, type BulkMessage } from "@/components/products/bulk-actions";
+import { CategoryStrip } from "@/components/products/category-strip";
 import { PRODUCT_LIST_IDS_KEY } from "@/components/products/list-navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,6 +58,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { cn } from "@/lib/utils";
+import type { BulkSelection } from "@/modules/catalog/bulk";
 import { NO_CATEGORY, categorySelectOptions, fieldAppliesToCategory } from "@/modules/catalog/category-tree";
 import { MAX_LABEL_PRODUCTS } from "@/modules/catalog/label-templates";
 import { MAX_SEARCH_QUERY_LENGTH, PRODUCTS_PAGE_SIZE } from "@/modules/catalog/search-limits";
@@ -63,6 +75,7 @@ import {
   setProductApiVisibility,
   setProductHidden,
   type ProductsListFilters,
+  type ProductsListPermissions,
   type ProductVariantSummary,
 } from "@/modules/catalog/products.actions";
 
@@ -88,6 +101,19 @@ const statusMap: Record<ProductStatus, { label: string; className: string }> = {
 const filterSelectClass = selectClassName;
 
 type ExportFormat = "csv" | "xlsx";
+
+const NO_PERMISSIONS: ProductsListPermissions = {
+  edit: false,
+  delete: false,
+  bulkPrice: false,
+  structure: false,
+  import: false,
+  labelTemplates: false,
+  audit: false,
+};
+
+/** Ticked rows of one list (filters); "all" is every product the filters find, on every page. */
+type Chosen = { filtersKey: string; ids: Set<string>; all: boolean };
 
 function formatPrice(price: number) {
   return new Intl.NumberFormat("ru-RU", {
@@ -159,6 +185,9 @@ export default function ProductsPage() {
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({});
   const [uncategorizedCount, setUncategorizedCount] = useState(0);
   const [canManageCategories, setCanManageCategories] = useState(false);
+  const [permissions, setPermissions] = useState<ProductsListPermissions>(NO_PERMISSIONS);
+  const [chosenState, setChosenState] = useState<Chosen>({ filtersKey: "", ids: new Set(), all: false });
+  const [bulkMessage, setBulkMessage] = useState<BulkMessage | null>(null);
   const [customFields, setCustomFields] = useState<CustomField[]>([]);
   const [mediaByProductId, setMediaByProductId] = useState<Map<string, ProductMedia[]>>(new Map());
   const [variantsByProductId, setVariantsByProductId] = useState<Map<string, ProductVariantSummary>>(new Map());
@@ -191,6 +220,7 @@ export default function ProductsPage() {
       setCategoryCounts(result.data.categoryCounts);
       setUncategorizedCount(result.data.uncategorizedCount);
       setCanManageCategories(result.data.canManageCategories);
+      setPermissions(result.data.permissions);
     } else {
       setPageError(result.error);
     }
@@ -244,6 +274,12 @@ export default function ProductsPage() {
     Boolean(query.trim() || categoryId || status || stockFilter || priceMin || priceMax) ||
     filterFields.some((field) => fieldFilters[field.id]);
 
+  // Another filter is another list: the ticks start again.
+  const chosen = useMemo<Chosen>(
+    () => (chosenState.filtersKey === filtersKey ? chosenState : { filtersKey, ids: new Set(), all: false }),
+    [chosenState, filtersKey],
+  );
+
   const loadList = useCallback(async () => {
     const request = ++lastRequest.current;
     setIsLoading(true);
@@ -287,6 +323,51 @@ export default function ProductsPage() {
   useEffect(() => {
     void loadList();
   }, [loadList, reloadCount]);
+
+  const pageIds = products.map((product) => product.id);
+  const pageChosenCount = chosen.all ? pageIds.length : pageIds.filter((id) => chosen.ids.has(id)).length;
+  const allPageChosen = pageIds.length > 0 && pageChosenCount === pageIds.length;
+  const chosenCount = chosen.all ? total : chosen.ids.size;
+  const bulkSelection: BulkSelection = chosen.all
+    ? { kind: "filter", filters, expected: total }
+    : { kind: "ids", ids: [...chosen.ids] };
+
+  function toggleRow(id: string) {
+    const ids = new Set(chosen.all ? pageIds : chosen.ids);
+    if (ids.has(id)) ids.delete(id);
+    else ids.add(id);
+    setChosenState({ filtersKey, ids, all: false });
+  }
+
+  function togglePage() {
+    if (allPageChosen) {
+      const ids = new Set(chosen.all ? [] : chosen.ids);
+      pageIds.forEach((id) => ids.delete(id));
+      setChosenState({ filtersKey, ids, all: false });
+    } else {
+      setChosenState({ filtersKey, ids: new Set([...chosen.ids, ...pageIds]), all: chosen.all });
+    }
+  }
+
+  function clearChosen() {
+    setChosenState({ filtersKey, ids: new Set(), all: false });
+  }
+
+  function finishBulk(message: BulkMessage) {
+    setBulkMessage(message);
+    if (message.tone === "error") return;
+    clearChosen();
+    setReloadCount((current) => current + 1);
+    void loadCatalog(true);
+  }
+
+  function printChosenLabels() {
+    if (chosen.all) {
+      void printFilteredLabels(filters);
+      return;
+    }
+    window.open(`/print/labels?products=${[...chosen.ids].join(",")}`, "_blank", "noopener");
+  }
 
   function goToPage(nextPage: number) {
     setPageState({ filtersKey, page: Math.min(Math.max(1, nextPage), pageCount) });
@@ -370,7 +451,7 @@ export default function ProductsPage() {
   }
 
   /** Opens the label page for the products in the list as filtered now (every page of it). */
-  async function printFilteredLabels() {
+  async function printFilteredLabels(listFilters: ProductsListFilters = currentFilters()) {
     setPageError(null);
     if (total > MAX_LABEL_PRODUCTS) {
       setPageError(
@@ -387,7 +468,7 @@ export default function ProductsPage() {
 
     // Opened at once, while the click still counts, so that the browser doesn't block it.
     const labelsWindow = window.open("about:blank", "_blank");
-    const result = await listProductIdsForLabels(currentFilters());
+    const result = await listProductIdsForLabels(listFilters);
     if (!result.ok || result.data.total > MAX_LABEL_PRODUCTS || result.data.ids.length === 0) {
       labelsWindow?.close();
       setPageError(
@@ -409,11 +490,13 @@ export default function ProductsPage() {
   }
 
   /** The listed products (with the filters on screen) in the import's columns, loaded in batches. */
-  async function exportProducts(format: ExportFormat) {
+  async function exportProducts(format: ExportFormat, chosenIds?: string[]) {
     setPageError(null);
     setIsExporting(true);
     try {
-      const listed = await listProductIdsForExport(currentFilters());
+      const listed = chosenIds
+        ? ({ ok: true, data: { ids: chosenIds, batchSize: 2000 } } as const)
+        : await listProductIdsForExport(currentFilters());
       if (!listed.ok) {
         setPageError(listed.error);
         return;
@@ -468,7 +551,7 @@ export default function ProductsPage() {
   const showCategoryColumn =
     categoryId === "" ||
     (selectedCategory !== null && categories.some((category) => category.parent_id === selectedCategory.id));
-  const columnCount = showCategoryColumn ? 8 : 7;
+  const columnCount = showCategoryColumn ? 9 : 8;
   const selectedPath = selectedCategory ? categoryMap.get(selectedCategory.id) : undefined;
   const categoryText = (id: string | null) => {
     const path = id ? categoryMap.get(id) : undefined;
@@ -493,25 +576,45 @@ export default function ProductsPage() {
                 Добавить товар
               </Link>
             </Button>
-            <Button asChild variant="outline">
-              <Link href="/dashboard/import">
-                <FileSpreadsheet />
-                Импорт
-              </Link>
-            </Button>
-            <Button variant="outline" disabled={isExporting} onClick={() => void exportProducts("csv")}>
-              {isExporting ? <Loader2 className="animate-spin" /> : <Download />}
-              Экспорт CSV
-            </Button>
-            <Button
-              variant="outline"
-              disabled={isExporting}
-              title="Колонки как в импорте: выгрузите, поправьте в Excel и загрузите обратно"
-              onClick={() => void exportProducts("xlsx")}
-            >
-              {isExporting ? <Loader2 className="animate-spin" /> : <Download />}
-              {isExporting && exportProgress ? `Выгружаем… ${exportProgress}%` : "Экспорт Excel"}
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" disabled={isExporting}>
+                  {isExporting ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />}
+                  {isExporting ? (exportProgress ? `Выгружаем… ${exportProgress}%` : "Выгружаем…") : "Импорт и экспорт"}
+                  <ChevronDown />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-64">
+                {permissions.import ? (
+                  <>
+                    <DropdownMenuItem asChild>
+                      <Link href="/dashboard/import">
+                        <FileSpreadsheet />
+                        Импорт из Excel или CSV
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem asChild>
+                      <Link href="/dashboard/import?photos=1">
+                        <Images />
+                        Фото архивом ZIP
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                  </>
+                ) : null}
+                <DropdownMenuItem
+                  title="Колонки как в импорте: выгрузите, поправьте в Excel и загрузите обратно"
+                  onSelect={() => void exportProducts("xlsx")}
+                >
+                  <Download />
+                  Экспорт в Excel
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void exportProducts("csv")}>
+                  <Download />
+                  Экспорт в CSV
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button
               variant="outline"
               disabled={isLoading || total === 0}
@@ -521,6 +624,59 @@ export default function ProductsPage() {
               <Printer />
               Этикетки
             </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" aria-label="Настройка каталога" title="Настройка каталога">
+                  <MoreHorizontal />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-60">
+                <p className="px-2 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  Настройка каталога
+                </p>
+                {permissions.structure ? (
+                  <DropdownMenuItem asChild>
+                    <Link href="/dashboard/categories">
+                      <FolderTree />
+                      Категории
+                    </Link>
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuItem asChild>
+                  <Link href="/dashboard/custom-fields">
+                    <SlidersHorizontal />
+                    Характеристики
+                  </Link>
+                </DropdownMenuItem>
+                {permissions.structure ? (
+                  <DropdownMenuItem asChild>
+                    <Link href="/dashboard/synonyms">
+                      <ArrowLeftRight />
+                      Синонимы поиска
+                    </Link>
+                  </DropdownMenuItem>
+                ) : null}
+                {permissions.labelTemplates ? (
+                  <DropdownMenuItem asChild>
+                    <Link href="/dashboard/labels">
+                      <Tag />
+                      Шаблоны этикеток
+                    </Link>
+                  </DropdownMenuItem>
+                ) : null}
+                {permissions.audit ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem asChild>
+                      <Link href="/dashboard/audit">
+                        <History />
+                        Журнал действий
+                      </Link>
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         }
       />
@@ -529,6 +685,35 @@ export default function ProductsPage() {
         <Card className="mb-6 border-red-100 bg-red-50">
           <CardContent className="p-5 text-sm text-red-700">{pageError}</CardContent>
         </Card>
+      ) : null}
+
+      {bulkMessage ? (
+        <div
+          role="status"
+          className={cn(
+            "mb-4 flex items-start gap-3 rounded-lg border px-4 py-3 text-sm",
+            bulkMessage.tone === "success" ? "border-emerald-200 bg-emerald-50 text-emerald-950" : "border-red-100 bg-red-50 text-red-700",
+          )}
+        >
+          {bulkMessage.tone === "success" ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" /> : null}
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className="font-medium">{bulkMessage.text}</p>
+            {bulkMessage.skipped.map((item) => (
+              <p key={item.reason} className="text-amber-800">
+                Не изменено {item.count.toLocaleString("ru-RU")} — {item.reason}
+                {item.examples.length > 0 ? `: ${item.examples.join(", ")}${item.count > item.examples.length ? "…" : ""}` : ""}
+              </p>
+            ))}
+          </div>
+          <button
+            type="button"
+            aria-label="Закрыть"
+            className="rounded p-0.5 text-muted-foreground hover:bg-black/5 hover:text-foreground"
+            onClick={() => setBulkMessage(null)}
+          >
+            <X className="size-4" />
+          </button>
+        </div>
       ) : null}
 
       <Card>
@@ -624,6 +809,26 @@ export default function ProductsPage() {
             </Button>
           </div>
 
+          {selectedCategory ? (
+            <CategoryStrip
+              category={selectedCategory}
+              categories={categories}
+              customFields={customFields}
+              canManage={permissions.structure}
+              onCategoryUpdated={(updated) => {
+                setCategories((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+                setReloadCount((current) => current + 1);
+              }}
+              onFieldSaved={(field) =>
+                setCustomFields((current) =>
+                  current.some((item) => item.id === field.id)
+                    ? current.map((item) => (item.id === field.id ? field : item))
+                    : [...current, field],
+                )
+              }
+            />
+          ) : null}
+
           {isPartial && total > 0 ? (
             <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
               Товаров, где есть все слова запроса, нет. Показаны товары, где совпала часть слов.
@@ -636,6 +841,19 @@ export default function ProductsPage() {
               <table className="w-full min-w-[690px] table-fixed border-collapse bg-white text-sm">
                 <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">
                   <tr>
+                    <th className="w-10 py-2.5 pl-3 pr-0">
+                      <input
+                        type="checkbox"
+                        className="size-4 cursor-pointer align-middle accent-blue-600"
+                        aria-label="Выбрать все товары на странице"
+                        disabled={products.length === 0}
+                        checked={allPageChosen}
+                        ref={(element) => {
+                          if (element) element.indeterminate = pageChosenCount > 0 && !allPageChosen;
+                        }}
+                        onChange={togglePage}
+                      />
+                    </th>
                     <th className="w-[68px] px-3 py-2.5 font-medium">Фото</th>
                     <th className="px-3 py-2.5 font-medium">Товар</th>
                     {showCategoryColumn ? (
@@ -687,9 +905,22 @@ export default function ProductsPage() {
                         return (
                           <tr
                             key={product.id}
-                            className={cn("cursor-pointer border-t align-middle transition-colors", getRowClassName(product))}
+                            className={cn(
+                              "cursor-pointer border-t align-middle transition-colors",
+                              getRowClassName(product),
+                              (chosen.all || chosen.ids.has(product.id)) && "bg-blue-50/70 hover:bg-blue-50",
+                            )}
                             onClick={() => router.push(`/dashboard/products/${product.id}/edit`)}
                           >
+                            <td className="cursor-default py-2.5 pl-3 pr-0" onClick={(event) => event.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                className="size-4 cursor-pointer align-middle accent-blue-600"
+                                aria-label={`Выбрать «${product.name}»`}
+                                checked={chosen.all || chosen.ids.has(product.id)}
+                                onChange={() => toggleRow(product.id)}
+                              />
+                            </td>
                             <td className="px-3 py-2.5">
                               <div className="relative flex size-11 items-center justify-center overflow-hidden rounded-md bg-blue-50 text-blue-700">
                                 {firstPhotoUrl ? (
@@ -887,6 +1118,29 @@ export default function ProductsPage() {
           </div>
         </CardContent>
       </Card>
+
+      {chosenCount > 0 ? (
+        <BulkActionsBar
+          count={chosenCount}
+          total={total}
+          allMatching={chosen.all}
+          selection={bulkSelection}
+          samples={products.filter((product) => chosen.all || chosen.ids.has(product.id))}
+          categories={categories}
+          customFields={customFields}
+          permissions={permissions}
+          isExporting={isExporting}
+          onSelectAll={() => setChosenState({ filtersKey, ids: new Set(chosen.ids), all: true })}
+          onClear={clearChosen}
+          onPrintLabels={printChosenLabels}
+          onExport={() => void exportProducts("xlsx", chosen.all ? undefined : [...chosen.ids])}
+          onCategoryCreated={(category) => {
+            setCategories((current) => [...current, category]);
+            void loadCatalog(true);
+          }}
+          onDone={finishBulk}
+        />
+      ) : null}
 
       {productPendingDelete ? (
         <div

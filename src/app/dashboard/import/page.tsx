@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -193,10 +193,12 @@ function fileCategoriesOf(parsed: ParsedFile | null, index: number, categories: 
   return [...found.values()].sort((a, b) => Number(Boolean(a.matchId)) - Number(Boolean(b.matchId)) || b.rows - a.rows);
 }
 
-export default function ImportPage() {
+export default function ImportPage({ searchParams }: { searchParams: Promise<{ photos?: string }> }) {
+  // "Фото архивом ZIP" in the products page menu opens straight on the photos step.
+  const { photos } = use(searchParams);
   const inputRef = useRef<HTMLInputElement>(null);
   const stopRef = useRef(false);
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(photos ? PHOTO_STEP : 0);
   const [categories, setCategories] = useState<Category[]>([]);
   const [fields, setFields] = useState<CustomField[]>([]);
   const [canCreateCategories, setCanCreateCategories] = useState(false);
@@ -604,6 +606,7 @@ export default function ImportPage() {
     <>
       <PageHeader
         title="Импорт товаров"
+        back={{ href: "/dashboard/products", label: "Товары" }}
         description="Товары, цены, остатки и характеристики из Excel или CSV, фото — архивом ZIP."
         hint={
           <>

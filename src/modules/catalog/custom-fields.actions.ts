@@ -4,8 +4,9 @@ import type { PoolClient } from "pg";
 
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { diffFields, recordAudit } from "@/server/audit";
+import { categoryPathLabel, flattenCategoryTree, slugify } from "@/modules/catalog/category-tree";
 import { CUSTOM_FIELD_COLUMNS, listCategories, listCustomFields } from "@/modules/catalog/queries";
-import { ActionError, requireCompany, requirePermission } from "@/server/context";
+import { ActionError, requireCompany, requirePermission, type CompanyContext } from "@/server/context";
 import type { Category, CustomField, CustomFieldType } from "@/types/database";
 
 export type CustomFieldInput = {
@@ -153,40 +154,128 @@ export async function loadCustomFieldsPage(): Promise<ActionResult<CustomFieldsP
   });
 }
 
+async function insertField(client: PoolClient, context: CompanyContext, value: ReturnType<typeof cleanInput>) {
+  const result = await client
+    .query<CustomField>(
+      `insert into custom_fields
+         (company_id, name, key, field_type, unit, options, is_required, is_visible_in_api, sort_order)
+       values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
+       returning id`,
+      [
+        context.companyId,
+        value.name,
+        value.key,
+        value.fieldType,
+        value.unit,
+        JSON.stringify(value.options),
+        value.isRequired,
+        value.isVisibleInApi,
+        value.sortOrder,
+      ],
+    )
+    .catch(translateUniqueViolation);
+  const names = await categoryNames(client, context.companyId, value.categoryIds);
+  await setFieldCategories(client, context.companyId, result.rows[0].id, value.categoryIds);
+  const field = await loadField(client, context.companyId, result.rows[0].id);
+  await recordAudit(
+    context,
+    {
+      action: "custom_field.create",
+      entityType: "custom_field",
+      entityId: field.id,
+      summary: `Создано поле «${field.name}» (${field.key}) — ${categoriesText(names)}`,
+    },
+    client,
+  );
+  return field;
+}
+
 export async function createCustomField(input: CustomFieldInput): Promise<ActionResult<CustomField>> {
   return runAction("Custom field create error", async () => {
     const context = await requirePermission("catalog.structure");
     const value = cleanInput(input);
+    return withTransaction((client) => insertField(client, context, value));
+  });
+}
+
+export type CategoryFieldInput = {
+  /** The category the characteristic is for (with its subcategories); null: every product. */
+  categoryId: string | null;
+  name: string;
+  fieldType: CustomFieldType;
+  unit: string | null;
+  options: string[];
+  isRequired: boolean;
+  isVisibleInApi: boolean;
+};
+
+/**
+ * A characteristic made from the products list for the chosen category. The technical key and
+ * the position are chosen here: the key from the name in Latin letters, the position last.
+ */
+export async function createFieldForCategory(input: CategoryFieldInput): Promise<ActionResult<CustomField>> {
+  return runAction("Category field create error", async () => {
+    const context = await requirePermission("catalog.structure");
+    const categoryId = input.categoryId ? String(input.categoryId) : null;
     return withTransaction(async (client) => {
-      const result = await client
-        .query<CustomField>(
-          `insert into custom_fields
-             (company_id, name, key, field_type, unit, options, is_required, is_visible_in_api, sort_order)
-           values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
-           returning id`,
-          [
-            context.companyId,
-            value.name,
-            value.key,
-            value.fieldType,
-            value.unit,
-            JSON.stringify(value.options),
-            value.isRequired,
-            value.isVisibleInApi,
-            value.sortOrder,
-          ],
-        )
-        .catch(translateUniqueViolation);
-      const names = await categoryNames(client, context.companyId, value.categoryIds);
-      await setFieldCategories(client, context.companyId, result.rows[0].id, value.categoryIds);
-      const field = await loadField(client, context.companyId, result.rows[0].id);
+      // One new characteristic at a time per company, so two people don't pick the same key.
+      await client.query("select pg_advisory_xact_lock(7310003, hashtext($1::text))", [context.companyId]);
+      const taken = await client.query<{ key: string; sort_order: number }>(
+        "select key, sort_order from custom_fields where company_id = $1",
+        [context.companyId],
+      );
+      const keys = new Set(taken.rows.map((row) => row.key));
+      const base = slugify(String(input.name ?? "")).replaceAll("-", "_").slice(0, 50) || "field";
+      let key = base;
+      for (let suffix = 2; keys.has(key); suffix += 1) key = `${base}_${suffix}`;
+      const sortOrder = Math.max(0, ...taken.rows.map((row) => row.sort_order)) + 1;
+      const value = cleanInput({
+        name: input.name,
+        key,
+        fieldType: input.fieldType,
+        unit: input.fieldType === "number" ? input.unit : null,
+        options: input.options,
+        isRequired: input.isRequired,
+        isVisibleInApi: input.isVisibleInApi,
+        sortOrder,
+        categoryIds: categoryId ? [categoryId] : [],
+      });
+      return insertField(client, context, value);
+    });
+  });
+}
+
+/** Adds a category to a characteristic that already exists ("Мощность" for "Инструменты" too). */
+export async function addFieldToCategory(fieldId: string, categoryId: string): Promise<ActionResult<CustomField>> {
+  return runAction("Field category add error", async () => {
+    const context = await requirePermission("catalog.structure");
+    const id = String(fieldId ?? "");
+    const category = String(categoryId ?? "");
+    if (!UUID_PATTERN.test(id)) throw new ActionError("Поле не найдено.", 404);
+    if (!UUID_PATTERN.test(category)) throw new ActionError("Категория не найдена. Обновите страницу.");
+    return withTransaction(async (client) => {
+      const locked = await client.query("select 1 from custom_fields where id = $1 and company_id = $2 for update", [
+        id,
+        context.companyId,
+      ]);
+      if (locked.rowCount !== 1) throw new ActionError("Поле не найдено.", 404);
+      const before = await loadField(client, context.companyId, id);
+      if (before.category_ids.length === 0) throw new ActionError(`«${before.name}» уже есть у всех товаров.`);
+      if (before.category_ids.includes(category)) return before;
+      const beforeNames = await categoryNames(client, context.companyId, before.category_ids);
+      const [categoryName] = await categoryNames(client, context.companyId, [category]);
+      await setFieldCategories(client, context.companyId, id, [...before.category_ids, category]);
+      const field = await loadField(client, context.companyId, id);
+      const tree = flattenCategoryTree(await listCategories(context.companyId));
+      const path = tree.find((row) => row.id === category);
       await recordAudit(
         context,
         {
-          action: "custom_field.create",
+          action: "custom_field.update",
           entityType: "custom_field",
-          entityId: field.id,
-          summary: `Создано поле «${field.name}» (${field.key}) — ${categoriesText(names)}`,
+          entityId: id,
+          summary: `Поле «${field.name}» добавлено в категорию «${path ? categoryPathLabel(path) : categoryName}»`,
+          details: { changes: { categories: { from: categoriesText(beforeNames), to: categoriesText([...beforeNames, categoryName]) } } },
         },
         client,
       );

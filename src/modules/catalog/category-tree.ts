@@ -175,3 +175,27 @@ export function fieldAppliesToCategory(
   const chain = categoryWithAncestors(categories, categoryId);
   return field.category_ids.some((id) => chain.has(id));
 }
+
+/** "Как ещё ищут" of a category: limits of the database check (migration 0012). */
+export const MAX_CATEGORY_SEARCH_WORDS = 30;
+export const MAX_CATEGORY_SEARCH_WORD_LENGTH = 60;
+
+/**
+ * Search words of a category as saved: lower case, single spaces, no repeats.
+ * Phrases are fine ("кеды для бега"). `error` is a message for the user when something doesn't fit.
+ */
+export function normalizeCategorySearchWords(raw: unknown[]): { words: string[]; error: string | null } {
+  const words: string[] = [];
+  for (const item of raw) {
+    const word = String(item ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!word || words.includes(word)) continue;
+    if (word.length > MAX_CATEGORY_SEARCH_WORD_LENGTH) {
+      return { words, error: `«${word.slice(0, 20)}…» — не длиннее ${MAX_CATEGORY_SEARCH_WORD_LENGTH} знаков.` };
+    }
+    words.push(word);
+  }
+  if (words.length > MAX_CATEGORY_SEARCH_WORDS) {
+    return { words, error: `Не больше ${MAX_CATEGORY_SEARCH_WORDS} слов у одной категории.` };
+  }
+  return { words, error: null };
+}

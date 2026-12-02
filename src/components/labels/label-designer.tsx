@@ -459,7 +459,8 @@ export function LabelDesigner() {
   return (
     <>
       <PageHeader
-        title="Этикетки"
+        title="Шаблоны этикеток"
+        back={{ href: "/dashboard/products", label: "Товары" }}
         description="Шаблоны под разные товары: размер, что печатать и крупность шрифта. При печати выбираете шаблон."
         action={
           data?.canManage ? (
