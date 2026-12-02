@@ -3,6 +3,7 @@
 import { forwardRef } from "react";
 
 import { barRuns, barcodePattern } from "@/lib/barcode";
+import { formatMoney } from "@/lib/money";
 import { sheetLayout, type LabelTemplateSettings } from "@/modules/catalog/label-templates";
 
 // One label drawn from a template, in millimetres: the same markup is shown in the designer and printed.
@@ -18,11 +19,8 @@ export type LabelContent = {
 
 export type LabelShop = { companyName: string; currency: string };
 
-const CURRENCY_LABELS: Record<string, string> = { KGS: "сом", KZT: "₸", USD: "$", EUR: "€" };
-const moneyFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
-
 export function formatLabelPrice(price: number, currency: string) {
-  return `${moneyFormat.format(price)} ${CURRENCY_LABELS[currency] ?? currency}`;
+  return formatMoney(price, currency);
 }
 
 function BarcodeBars({ code, heightMm, showDigits }: { code: string; heightMm: number; showDigits: boolean }) {

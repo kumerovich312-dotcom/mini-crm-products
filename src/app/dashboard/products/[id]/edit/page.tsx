@@ -3,18 +3,11 @@
 import { useParams } from "next/navigation";
 
 import { ProductCardForm } from "@/components/products/product-card-form";
-import { PageHeader } from "@/components/page-header";
 
 export default function EditProductPage() {
   const params = useParams<{ id: string }>();
 
-  return (
-    <>
-      <PageHeader
-        back={{ href: "/dashboard/products", label: "Товары" }}
-        title="Редактирование товара"
-      />
-      <ProductCardForm mode="edit" productId={params.id} />
-    </>
-  );
+  // The card draws its own bar (name, status, Save). key: the ‹ › arrows and "Дублировать"
+  // open another product on the same route, and it starts from a clean card.
+  return <ProductCardForm key={params.id} mode="edit" productId={params.id} />;
 }

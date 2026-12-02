@@ -25,6 +25,7 @@ import {
 
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { PRODUCT_LIST_IDS_KEY } from "@/components/products/list-navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -286,6 +287,12 @@ export default function ProductsPage() {
 
     setPageError(null);
     setProducts(result.data.products);
+    // The card's ‹ › arrows walk through this page of the list.
+    try {
+      sessionStorage.setItem(PRODUCT_LIST_IDS_KEY, JSON.stringify(result.data.products.map((product) => product.id)));
+    } catch {
+      // Private mode or a full storage: the card simply shows no arrows.
+    }
     setTotal(result.data.total);
     setIsPartial(result.data.partial);
     setMediaByProductId(nextMediaByProductId);

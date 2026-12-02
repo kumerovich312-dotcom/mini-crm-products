@@ -190,6 +190,7 @@ export function ProductVariantsCard({
   simpleStock,
   canAddValues,
   disabled,
+  className,
 }: {
   fields: CustomField[];
   state: VariantsState;
@@ -205,6 +206,8 @@ export function ProductVariantsCard({
   simpleStock: string;
   canAddValues: boolean;
   disabled?: boolean;
+  /** Extra classes of the card, e.g. no border inside the product card's tab. */
+  className?: string;
 }) {
   const [newValues, setNewValues] = useState<Record<string, string>>({});
   const selectFields = fields.filter((field) => field.field_type === "select");
@@ -333,7 +336,7 @@ export function ProductVariantsCard({
     : 0;
 
   return (
-    <Card>
+    <Card className={className}>
       <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
         <div className="space-y-1.5">
           <CardTitle>Размеры и варианты</CardTitle>

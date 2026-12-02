@@ -3,35 +3,43 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { LucideIcon } from "lucide-react";
-import {
-  CheckCircle2,
-  CircleDashed,
-  FileVideo,
-  ImageIcon,
-  Loader2,
-  Play,
-  Plus,
-  Printer,
-  Save,
-  Trash2,
-  UploadCloud,
-  X,
-  XCircle,
-} from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Copy, ImageIcon, Loader2, Play, Plus, Printer, Save, X } from "lucide-react";
 
+import { productListNeighbours } from "@/components/products/list-navigation";
+import {
+  CheckFlag,
+  ClientPreview,
+  CompletenessCard,
+  FieldLabel,
+  HistoryList,
+  RichTextEditor,
+  SeoSnippet,
+  StatusSegment,
+  discountLabel,
+  plural,
+  type CardTab,
+  type ClientPreviewData,
+  type CompletenessItem,
+} from "@/components/products/product-card-parts";
+import {
+  ProductMediaTab,
+  mainPhotoId,
+  type CardMediaItem,
+  type CardMediaType,
+  type MediaVariantChoice,
+} from "@/components/products/product-media-tab";
 import {
   ProductVariantsCard,
   emptyVariantsState,
+  variantRows,
   variantsPayload,
   variantsProblem,
   variantsStateFromProduct,
   variantsTotalStock,
   type VariantsState,
 } from "@/components/products/product-variants-card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { Switch } from "@/components/ui/switch";
@@ -39,46 +47,70 @@ import { Textarea } from "@/components/ui/textarea";
 import { createId } from "@/lib/create-id";
 import { getErrorMessage, logAppError } from "@/lib/errors";
 import { uploadMediaFile as storeMediaFile } from "@/lib/media-client";
+import { currencyLabel, formatAmount, formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils";
-import { categorySelectOptions, fieldAppliesToCategory } from "@/modules/catalog/category-tree";
-import { barcodeProblem, cleanBarcode, formatQuantity } from "@/modules/catalog/variant-helpers";
+import {
+  SLUG_PATTERN,
+  categorySelectOptions,
+  fieldAppliesToCategory,
+  flattenCategoryTree,
+  slugify,
+} from "@/modules/catalog/category-tree";
+import {
+  MAX_DESCRIPTION_LENGTH,
+  MAX_SHORT_DESCRIPTION_LENGTH,
+  renderRichText,
+  richTextToPlain,
+} from "@/modules/catalog/rich-text";
+import {
+  barcodeProblem,
+  cleanBarcode,
+  formatQuantity,
+  parseMoney,
+  parseQuantity,
+  variantLabel,
+} from "@/modules/catalog/variant-helpers";
 import { getCurrentAccount } from "@/modules/company/account.actions";
-import type { Category, CustomField, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
+import type { CustomField, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 
+import {
+  duplicateProduct,
+  getProductHistory,
+  reorderProductMedia,
+  setProductMediaOption,
+  type ProductHistoryEntry,
+} from "@/modules/catalog/product-card.actions";
 import {
   addProductMedia,
   getProductForEdit,
   getProductFormData,
   removeProductMedia,
   saveProduct,
+  type ProductFormData,
 } from "@/modules/catalog/product-form.actions";
 
-const MEDIA_BUCKET = "product-media";
+// The product card, variant "passport + tabs": a sticky bar with the status and Save (Ctrl+S),
+// the passport on the left (photo, price, stock, completeness, where it is shown) and one topic
+// per tab on the right.
+
 const MAX_PHOTO_SIZE = 20 * 1024 * 1024;
 const MAX_VIDEO_SIZE = 300 * 1024 * 1024;
 const MAX_PHOTOS = 10;
 const MAX_VIDEOS = 3;
-const PHOTO_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
+// No HEIC: the iPhone then sends a JPEG copy, which every browser and messenger shows.
+const PHOTO_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const VIDEO_MIME_TYPES = ["video/mp4", "video/quicktime"];
-const PHOTO_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp", ".heic"];
+const PHOTO_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
 const VIDEO_EXTENSIONS = [".mp4", ".mov"];
+const MAX_SEO_TITLE_LENGTH = 120;
+const MAX_SEO_DESCRIPTION_LENGTH = 300;
+const MAX_SLUG_LENGTH = 100;
+const MIN_KEYWORDS = 3;
+const PASSPORT_VARIANT_ROWS = 6;
+const FLASH_KEY = "product-card-flash";
+const LEAVE_MESSAGE = "Есть несохранённые изменения. Уйти без сохранения?";
 
 type ProductFormMode = "new" | "edit";
-type MediaStatus = "uploaded" | "processing" | "ready" | "failed";
-type MediaType = "photo" | "video";
-
-type MediaItem = {
-  id: string;
-  name: string;
-  type: MediaType;
-  size: string;
-  status: MediaStatus;
-  source: "existing" | "pending";
-  error?: string;
-  file?: File;
-  previewUrl?: string;
-  originalUrl?: string;
-};
 
 type ProductFormState = {
   name: string;
@@ -87,221 +119,165 @@ type ProductFormState = {
   barcode: string;
   categoryId: string;
   price: string;
+  /** Crossed-out price; empty for none. */
+  compareAtPrice: string;
   stock: string;
   status: ProductStatus;
+  shortDescription: string;
   description: string;
+  slug: string;
+  seoTitle: string;
+  seoDescription: string;
 };
 
 type CustomFieldValue = string | boolean;
 type CustomFieldValuesState = Record<string, CustomFieldValue>;
 
 type VisibilityState = {
-  showInApi: boolean;
+  /** The owner's choice; the bot sees the product only while it is active or out of stock. */
+  forBot: boolean;
+  onSite: boolean;
 };
 
-const statusView: Record<MediaStatus, { label: string; className: string; icon: LucideIcon }> = {
-  uploaded: {
-    label: "uploaded",
-    className: "bg-blue-50 text-blue-700",
-    icon: CircleDashed,
-  },
-  processing: {
-    label: "processing",
-    className: "bg-amber-50 text-amber-700",
-    icon: Loader2,
-  },
-  ready: {
-    label: "ready",
-    className: "bg-emerald-50 text-emerald-700",
-    icon: CheckCircle2,
-  },
-  failed: {
-    label: "failed",
-    className: "bg-red-50 text-red-700",
-    icon: XCircle,
-  },
-};
+type HistoryState = { entries: ProductHistoryEntry[]; loading: boolean; error: string | null; loaded: boolean };
 
-const selectClass = selectClassName;
+type Flash = { notice?: string; error?: string };
+
+function emptyForm(status: ProductStatus): ProductFormState {
+  return {
+    name: "",
+    sku: "",
+    barcode: "",
+    categoryId: "",
+    price: "",
+    compareAtPrice: "",
+    stock: "0",
+    status,
+    shortDescription: "",
+    description: "",
+    slug: "",
+    seoTitle: "",
+    seoDescription: "",
+  };
+}
+
+function botAllowed(status: ProductStatus) {
+  return status === "active" || status === "out_of_stock";
+}
+
+function writeFlash(flash: Flash) {
+  try {
+    sessionStorage.setItem(FLASH_KEY, JSON.stringify(flash));
+  } catch {
+    // Storage unavailable: the message is simply not shown on the next page.
+  }
+}
+
+function readFlash(): Flash | null {
+  try {
+    const raw = sessionStorage.getItem(FLASH_KEY);
+    if (!raw) return null;
+    sessionStorage.removeItem(FLASH_KEY);
+    return JSON.parse(raw) as Flash;
+  } catch {
+    return null;
+  }
+}
 
 function formatFileSize(size: number) {
-  if (size < 1024 * 1024) {
-    return `${Math.max(1, Math.round(size / 1024))} KB`;
-  }
-
-  return `${(size / 1024 / 1024).toFixed(1)} MB`;
+  if (size < 1024 * 1024) return `${Math.max(1, Math.round(size / 1024))} КБ`;
+  return `${(size / 1024 / 1024).toFixed(1)} МБ`;
 }
 
 function getFileExtension(fileName: string) {
   const dotIndex = fileName.lastIndexOf(".");
-
   return dotIndex === -1 ? "" : fileName.slice(dotIndex).toLowerCase();
 }
 
-function sanitizeStorageBase(value: string) {
-  return value
-    .trim()
-    .replace(/\s+/g, "-")
-    .replace(/[^a-zA-Z0-9_-]/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "")
-    .toUpperCase();
-}
-
-function createShortId() {
-  const id = createId().replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
-
-  return (id || Math.random().toString(36).slice(2)).slice(0, 6);
-}
-
-function createMediaStorageFileName(file: File, sku?: string) {
+function createMediaStorageFileName(file: File, sku: string) {
   const extension = getFileExtension(file.name) || (file.type === "image/png" ? ".png" : ".jpg");
-  const base = sanitizeStorageBase(sku ?? "") || "media";
-
-  return `${base}-${createShortId()}${extension}`;
+  const base =
+    sku
+      .trim()
+      .replace(/\s+/g, "-")
+      .replace(/[^a-zA-Z0-9_-]/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "")
+      .toUpperCase() || "MEDIA";
+  const shortId = createId().replace(/[^a-zA-Z0-9]/g, "").toLowerCase().slice(0, 6);
+  return `${base}-${shortId}${extension}`;
 }
 
-function isSupportedFile(file: File, type: MediaType) {
+function getFileLimitError(file: File, type: CardMediaType) {
   const extension = getFileExtension(file.name);
-
-  if (type === "photo") {
-    return PHOTO_MIME_TYPES.includes(file.type) || PHOTO_EXTENSIONS.includes(extension);
-  }
-
-  return VIDEO_MIME_TYPES.includes(file.type) || VIDEO_EXTENSIONS.includes(extension);
-}
-
-function getFileLimitError(file: File, type: MediaType) {
-  if (!isSupportedFile(file, type)) {
+  const supported =
+    type === "photo"
+      ? PHOTO_MIME_TYPES.includes(file.type) || PHOTO_EXTENSIONS.includes(extension)
+      : VIDEO_MIME_TYPES.includes(file.type) || VIDEO_EXTENSIONS.includes(extension);
+  if (!supported) {
     return type === "photo"
-      ? "Формат фото не поддерживается. Разрешены jpg, jpeg, png, webp, heic."
-      : "Формат видео не поддерживается. Разрешены mp4 и mov.";
+      ? `«${file.name}»: формат фото не поддерживается. Подойдут JPG, PNG и WebP.`
+      : `«${file.name}»: формат видео не поддерживается. Подойдут MP4 и MOV.`;
   }
-
-  if (type === "photo" && file.size > MAX_PHOTO_SIZE) {
-    return "Фото слишком большое. Максимальный размер фото — 20 MB.";
-  }
-
-  if (type === "video" && file.size > MAX_VIDEO_SIZE) {
-    return "Видео слишком большое. Максимальный размер видео — 300 MB.";
-  }
-
+  if (type === "photo" && file.size > MAX_PHOTO_SIZE) return `«${file.name}»: фото больше 20 МБ.`;
+  if (type === "video" && file.size > MAX_VIDEO_SIZE) return `«${file.name}»: видео больше 300 МБ.`;
   return null;
 }
 
-function getErrorField(error: unknown, field: "details" | "statusCode") {
-  if (typeof error === "object" && error !== null && field in error) {
-    return (error as Record<string, unknown>)[field];
-  }
-
-  return undefined;
-}
-
-function logMediaError({
-  stage,
-  file,
-  path,
-  error,
-}: {
-  stage: "storage_upload" | "product_media_insert";
-  file: File;
-  path: string;
-  error: unknown;
-}) {
-  console.error("Product media upload error", {
-    stage,
-    fileName: file.name,
-    fileSize: file.size,
-    bucket: MEDIA_BUCKET,
-    path,
-    errorMessage: getErrorMessage(error),
-    errorDetails: getErrorField(error, "details"),
-    errorStatusCode: getErrorField(error, "statusCode"),
-  });
-}
-
-function FieldLabel({ children, htmlFor }: { children: React.ReactNode; htmlFor?: string }) {
-  return (
-    <label className="text-sm font-medium text-foreground" htmlFor={htmlFor}>
-      {children}
-    </label>
-  );
-}
-
-function ToggleRow({
-  title,
-  description,
-  checked,
-  disabled = false,
-  onChange,
-}: {
-  title: string;
-  description: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <label
-      className={cn(
-        "flex cursor-pointer items-start justify-between gap-4 rounded-lg border bg-white p-4",
-        disabled && "cursor-not-allowed bg-slate-50 text-muted-foreground opacity-70",
-      )}
-    >
-      <span>
-        <span className="block text-sm font-medium">{title}</span>
-        <span className="mt-1 block text-sm text-muted-foreground">{description}</span>
-      </span>
-      <Switch checked={checked} className="mt-1" disabled={disabled} onCheckedChange={onChange} />
-    </label>
-  );
-}
-
 function getFieldOptions(field: CustomField) {
-  if (!Array.isArray(field.options)) {
-    return [];
-  }
-
+  if (!Array.isArray(field.options)) return [];
   return field.options.filter((option): option is string => typeof option === "string");
 }
 
-function getCustomFieldInputId(field: CustomField) {
-  return `custom-field-${field.id}`;
-}
-
 function isEmptyCustomFieldValue(field: CustomField, value: CustomFieldValue | undefined) {
-  if (field.field_type === "boolean") {
-    return value === undefined;
-  }
-
+  if (field.field_type === "boolean") return value === undefined;
   return String(value ?? "").trim() === "";
 }
 
 function getProductCustomValue(field: CustomField, row: ProductCustomValue): CustomFieldValue {
-  if (field.field_type === "number") {
-    return row.value_number === null ? "" : String(row.value_number);
-  }
-
-  if (field.field_type === "boolean") {
-    return Boolean(row.value_boolean);
-  }
-
+  if (field.field_type === "number") return row.value_number === null ? "" : String(row.value_number);
+  if (field.field_type === "boolean") return Boolean(row.value_boolean);
   return row.value_text ?? "";
 }
 
-function mapProductMedia(row: ProductMedia): MediaItem {
-  const mediaUrl = row.processed_url ?? row.original_url;
-
+function mapProductMedia(row: ProductMedia): CardMediaItem {
+  const fullUrl = row.processed_url ?? row.original_url;
   return {
     id: row.id,
-    name: row.file_name ?? "media",
+    name: row.file_name ?? "файл",
     type: row.media_type,
-    size: row.file_size_bytes ? formatFileSize(row.file_size_bytes) : "unknown",
+    size: row.file_size_bytes ? formatFileSize(row.file_size_bytes) : "",
     status: row.status,
     source: "existing",
-    previewUrl: row.thumbnail_url ?? mediaUrl,
-    originalUrl: row.original_url,
+    previewUrl: row.thumbnail_url ?? fullUrl,
+    fullUrl,
+    optionFieldId: row.option_field_id,
+    optionValue: row.option_value,
   };
+}
+
+/** The tab where the field from a server error lives. */
+function tabForError(message: string): CardTab | undefined {
+  const text = message.toLowerCase();
+  if (text.includes("адрес страницы") || text.includes("seo")) return "seo";
+  if (text.includes("полное описание")) return "description";
+  if (text.includes("вариант")) return "variants";
+  if (
+    ["характеристик", "краткое описание", "цена", "артикул", "штрих-код", "название", "категори", "остаток"].some(
+      (word) => text.includes(word),
+    )
+  ) {
+    return "main";
+  }
+  return undefined;
+}
+
+function LengthCounter({ length, max }: { length: number; max: number }) {
+  return (
+    <span className={cn("text-xs font-normal text-muted-foreground", length > max && "font-medium text-red-600")}>
+      {length} / {max}
+    </span>
+  );
 }
 
 export function ProductCardForm({
@@ -316,43 +292,46 @@ export function ProductCardForm({
 }) {
   const router = useRouter();
   const isEdit = mode === "edit";
-  const photoInputRef = useRef<HTMLInputElement>(null);
-  const videoInputRef = useRef<HTMLInputElement>(null);
   const previewUrlsRef = useRef<Set<string>>(new Set());
-  const [categories, setCategories] = useState<Category[]>([]);
-  const categoryOptions = useMemo(() => categorySelectOptions(categories), [categories]);
-  const [companyId, setCompanyId] = useState<string | null>(null);
+  const noticeTimerRef = useRef<number | undefined>(undefined);
+  const saveRef = useRef<() => void>(() => undefined);
+
+  const [meta, setMeta] = useState<ProductFormData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [notFound, setNotFound] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
-  const [keywordInput, setKeywordInput] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [tab, setTab] = useState<CardTab>("main");
+  const [form, setForm] = useState<ProductFormState>(() => emptyForm(isEdit ? "active" : "draft"));
   const [keywords, setKeywords] = useState<string[]>([]);
-  const [customFieldDefinitions, setCustomFieldDefinitions] = useState<CustomField[]>([]);
+  const [keywordInput, setKeywordInput] = useState("");
   const [customFieldValues, setCustomFieldValues] = useState<CustomFieldValuesState>({});
   const [customFieldErrors, setCustomFieldErrors] = useState<Record<string, string>>({});
-  const [media, setMedia] = useState<MediaItem[]>([]);
+  const [media, setMedia] = useState<CardMediaItem[]>([]);
+  const [mediaBusy, setMediaBusy] = useState(false);
+  const [heroId, setHeroId] = useState<string | null>(null);
   const [variants, setVariants] = useState<VariantsState>(emptyVariantsState);
-  const [canAddOptionValues, setCanAddOptionValues] = useState(false);
-  // The SKU a new product will get (a hint: the server gives the real one on save).
-  const [nextSku, setNextSku] = useState("");
-  const [variantSkuMode, setVariantSkuMode] = useState<"values" | "number">("values");
+  const [visibility, setVisibility] = useState<VisibilityState>({ forBot: true, onSite: true });
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
+  const [markClean, setMarkClean] = useState(false);
+  const [neighbours, setNeighbours] = useState<{ previousId: string | null; nextId: string | null }>({
+    previousId: null,
+    nextId: null,
+  });
+  const [duplicating, setDuplicating] = useState(false);
+  const [history, setHistory] = useState<HistoryState>({ entries: [], loading: false, error: null, loaded: false });
+
+  const categories = useMemo(() => meta?.categories ?? [], [meta]);
+  const customFieldDefinitions = useMemo(() => meta?.customFields ?? [], [meta]);
+  const categoryOptions = useMemo(() => categorySelectOptions(categories), [categories]);
+  const currency = meta?.currency ?? "KGS";
+  const canViewHistory = isEdit && Boolean(meta?.canViewHistory);
   // Characteristics the variants differ by have no value of their own on the product.
   const axisIds = useMemo(() => new Set(variants.enabled ? variants.axes : []), [variants]);
-  const [isEditableProduct, setIsEditableProduct] = useState(!isEdit);
-  const [form, setForm] = useState<ProductFormState>({
-    name: "",
-    sku: "",
-    barcode: "",
-    categoryId: "",
-    price: "",
-    stock: "0",
-    status: isEdit ? "active" : "draft",
-    description: "",
-  });
   // Only the characteristics of the chosen category; values of others stay saved but hidden.
   const categoryFields = useMemo(
-    () =>
-      customFieldDefinitions.filter((field) => fieldAppliesToCategory(field, form.categoryId || null, categories)),
+    () => customFieldDefinitions.filter((field) => fieldAppliesToCategory(field, form.categoryId || null, categories)),
     [categories, customFieldDefinitions, form.categoryId],
   );
   // Variants may keep an axis the new category doesn't have: the server then says what to fix.
@@ -360,131 +339,216 @@ export function ProductCardForm({
     () => customFieldDefinitions.filter((field) => categoryFields.includes(field) || axisIds.has(field.id)),
     [axisIds, categoryFields, customFieldDefinitions],
   );
-  const [visibility, setVisibility] = useState<VisibilityState>({
-    showInApi: isEdit,
-  });
+  const ownFields = useMemo(() => categoryFields.filter((field) => !axisIds.has(field.id)), [axisIds, categoryFields]);
+  const rows = useMemo(() => variantRows(variants), [variants]);
+  const categoryPath = useMemo(
+    () => flattenCategoryTree(categories).find((row) => row.id === form.categoryId)?.path ?? [],
+    [categories, form.categoryId],
+  );
 
-  const loadData = useCallback(async () => {
-    setIsLoading(true);
-    setPageError(null);
-    setIsEditableProduct(!isEdit);
+  // ---------------------------------------------------------------------------
+  // Loading, dirty state, leaving the page
+  // ---------------------------------------------------------------------------
 
-    const formDataResult = await getProductFormData();
+  const showNotice = useCallback((text: string) => {
+    setNotice(text);
+    window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => setNotice(null), 6000);
+  }, []);
 
-    if (!formDataResult.ok) {
-      setPageError(formDataResult.error);
-      setIsLoading(false);
-      return;
-    }
+  /** quiet: after a save, without the loading state. */
+  const loadData = useCallback(
+    async (quiet = false) => {
+      if (!quiet) setIsLoading(true);
 
-    const {
-      companyId: currentCompanyId,
-      categories: nextCategories,
-      customFields: nextCustomFields,
-      canAddOptionValues: nextCanAddOptionValues,
-      nextSku: nextSkuHint,
-      variantSkuMode: nextVariantSkuMode,
-    } = formDataResult.data;
-    const defaultCustomValues = nextCustomFields.reduce<CustomFieldValuesState>((acc, field) => {
-      if (field.field_type === "boolean") {
-        acc[field.id] = false;
+      const formDataResult = await getProductFormData();
+      if (!formDataResult.ok) {
+        setPageError(formDataResult.error);
+        setIsLoading(false);
+        return;
+      }
+      const data = formDataResult.data;
+      const defaults = data.customFields.reduce<CustomFieldValuesState>((acc, field) => {
+        if (field.field_type === "boolean") acc[field.id] = false;
+        return acc;
+      }, {});
+      setMeta(data);
+
+      if (!isEdit || !productId) {
+        const category = data.categories.find((item) => item.id === initialCategoryId) ?? data.categories[0];
+        setForm((current) => ({ ...current, categoryId: category?.id ?? "" }));
+        setCustomFieldValues(defaults);
+        setMarkClean(true);
+        setIsLoading(false);
+        return;
       }
 
-      return acc;
-    }, {});
-
-    setCompanyId(currentCompanyId);
-    setCategories(nextCategories);
-    setCustomFieldDefinitions(nextCustomFields);
-    setCustomFieldValues(defaultCustomValues);
-    setCanAddOptionValues(nextCanAddOptionValues);
-    setNextSku(nextSkuHint);
-    setVariantSkuMode(nextVariantSkuMode);
-    setVariants(emptyVariantsState());
-
-    if (isEdit && productId) {
       const productResult = await getProductForEdit(productId);
-
       if (!productResult.ok) {
         setPageError(productResult.error);
+        setIsLoading(false);
+        return;
+      }
+      const { product, customValues, media: mediaRows, variants: savedVariants } = productResult.data;
+      if (!product) {
+        setNotFound(true);
+        setIsLoading(false);
+        return;
       }
 
-      const product = productResult.ok ? productResult.data.product : null;
-
-      if (product) {
-        setIsEditableProduct(true);
-
-        // A product without variants has one variant without options: its barcode is the product's.
-        const simpleVariant = productResult.ok
-          ? productResult.data.variants.find((variant) => Object.keys(variant.options).length === 0)
-          : undefined;
-        setForm({
-          name: product.name,
-          sku: product.sku,
-          barcode: simpleVariant?.barcode ?? "",
-          categoryId: product.category_id ?? "",
-          price: String(product.price),
-          stock: String(product.stock),
-          status: product.status,
-          description: product.description ?? "",
-        });
-        setKeywords(product.keywords);
-        setVisibility({
-          showInApi: product.status === "hidden" || product.status === "draft" ? false : product.is_visible_in_api,
-        });
-      } else if (productResult.ok) {
-        setIsEditableProduct(false);
-        setPageError("Товар не найден в текущей компании.");
-      }
-
-      if (productResult.ok) {
-        const nextValues = productResult.data.customValues.reduce<CustomFieldValuesState>((acc, row) => {
-          const field = nextCustomFields.find((item) => item.id === row.custom_field_id);
-
-          if (field) {
-            acc[field.id] = getProductCustomValue(field, row);
-          }
-
-          return acc;
-        }, { ...defaultCustomValues });
-
-        setCustomFieldValues(nextValues);
-        setMedia(productResult.data.media.map(mapProductMedia));
-        setVariants(variantsStateFromProduct(productResult.data.variants, nextCustomFields));
-      }
-    }
-
-    if (!isEdit && nextCategories[0]) {
-      const category = nextCategories.find((item) => item.id === initialCategoryId) ?? nextCategories[0];
-      setForm((current) => ({ ...current, categoryId: category.id }));
-    }
-
-    setIsLoading(false);
-  }, [isEdit, productId, initialCategoryId]);
+      // A product without variants has one variant without options: its barcode is the product's.
+      const simpleVariant = savedVariants.find((variant) => Object.keys(variant.options).length === 0);
+      setNotFound(false);
+      setForm({
+        name: product.name,
+        sku: product.sku,
+        barcode: simpleVariant?.barcode ?? "",
+        categoryId: product.category_id ?? "",
+        price: String(product.price),
+        compareAtPrice: product.compare_at_price === null ? "" : String(product.compare_at_price),
+        stock: String(product.stock),
+        status: product.status,
+        shortDescription: product.short_description ?? "",
+        description: product.description ?? "",
+        slug: product.slug,
+        seoTitle: product.seo_title ?? "",
+        seoDescription: product.seo_description ?? "",
+      });
+      setKeywords(product.keywords);
+      // A draft or hidden product is saved without the bot; once it is active again the bot sees it.
+      setVisibility({
+        forBot: botAllowed(product.status) ? product.is_visible_in_api : true,
+        onSite: product.show_on_site,
+      });
+      setCustomFieldValues(
+        customValues.reduce<CustomFieldValuesState>(
+          (acc, row) => {
+            const field = data.customFields.find((item) => item.id === row.custom_field_id);
+            if (field) acc[field.id] = getProductCustomValue(field, row);
+            return acc;
+          },
+          { ...defaults },
+        ),
+      );
+      setMedia(mediaRows.map(mapProductMedia));
+      setVariants(variantsStateFromProduct(savedVariants, data.customFields));
+      setMarkClean(true);
+      setIsLoading(false);
+    },
+    [isEdit, productId, initialCategoryId],
+  );
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
+  // Arrows to the neighbours in the product list, and the message left by the previous page.
+  useEffect(() => {
+    if (isEdit && productId) setNeighbours(productListNeighbours(productId));
+    const flash = readFlash();
+    if (flash?.error) setPageError(flash.error);
+    if (flash?.notice) showNotice(flash.notice);
+  }, [isEdit, productId, showNotice]);
+
   useEffect(() => {
     const previewUrls = previewUrlsRef.current;
-
+    const timer = noticeTimerRef;
     return () => {
       previewUrls.forEach((url) => URL.revokeObjectURL(url));
       previewUrls.clear();
+      window.clearTimeout(timer.current);
     };
   }, []);
 
-  function updateForm(field: keyof ProductFormState, value: string) {
+  const snapshot = useMemo(
+    () => JSON.stringify({ form, keywords, customFieldValues, variants, visibility }),
+    [customFieldValues, form, keywords, variants, visibility],
+  );
+
+  // After a load or a save: what is on screen now is what the database has.
+  useEffect(() => {
+    if (!markClean) return;
+    setSavedSnapshot(snapshot);
+    setMarkClean(false);
+  }, [markClean, snapshot]);
+
+  const hasPendingMedia = !isEdit && media.some((item) => item.source === "pending");
+  const isDirty =
+    !isLoading && !markClean && savedSnapshot !== null && (snapshot !== savedSnapshot || hasPendingMedia);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    // Links inside the panel (menu, crumbs) change the page without unloading it.
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      if (!(anchor instanceof HTMLAnchorElement) || anchor.target === "_blank" || anchor.hasAttribute("download")) return;
+      const url = new URL(anchor.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      if (!window.confirm(LEAVE_MESSAGE)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    window.addEventListener("click", onClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      window.removeEventListener("click", onClick, true);
+    };
+  }, [isDirty]);
+
+  // Ctrl+S (Cmd+S) saves, on any keyboard layout.
+  useEffect(() => {
+    saveRef.current = () => void handleSave();
+  });
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.code === "KeyS") {
+        event.preventDefault();
+        saveRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // The history tab loads when opened and again after each change.
+  useEffect(() => {
+    if (tab !== "history" || !canViewHistory || !productId || history.loaded || history.loading) return;
+    setHistory((current) => ({ ...current, loading: true, error: null }));
+    void getProductHistory(productId).then((result) =>
+      setHistory(
+        result.ok
+          ? { entries: result.data, loading: false, error: null, loaded: true }
+          : { entries: [], loading: false, error: result.error, loaded: true },
+      ),
+    );
+  }, [tab, canViewHistory, productId, history.loaded, history.loading]);
+
+  function invalidateHistory() {
+    setHistory((current) => ({ ...current, loaded: false }));
+  }
+
+  function goToProduct(id: string | null) {
+    if (!id) return;
+    if (isDirty && !window.confirm(LEAVE_MESSAGE)) return;
+    router.push(`/dashboard/products/${id}/edit`);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Fields
+  // ---------------------------------------------------------------------------
+
+  function updateForm<K extends keyof ProductFormState>(field: K, value: ProductFormState[K]) {
     setForm((current) => ({ ...current, [field]: value }));
-
-    if (field === "status") {
-      const nextStatus = value as ProductStatus;
-
-      setVisibility((current) => ({
-        showInApi: nextStatus === "hidden" || nextStatus === "draft" ? false : current.showInApi,
-      }));
-    }
   }
 
   function updateCustomField(fieldId: string, value: CustomFieldValue) {
@@ -492,827 +556,1162 @@ export function ProductCardForm({
     setCustomFieldErrors((current) => ({ ...current, [fieldId]: "" }));
   }
 
-  function updateVisibility(field: keyof VisibilityState | "hidden" | "draft", value: boolean) {
-    if (field === "hidden") {
-      setVisibility((current) => ({
-        showInApi: value ? false : current.showInApi,
-      }));
-      setForm((current) => ({ ...current, status: value ? "hidden" : "active" }));
-      return;
-    }
-
-    if (field === "draft") {
-      setVisibility((current) => ({
-        showInApi: value ? false : current.showInApi,
-      }));
-      setForm((current) => ({ ...current, status: value ? "draft" : "active" }));
-      return;
-    }
-
-    if (form.status === "hidden" || form.status === "draft") {
-      setVisibility((current) => ({ ...current, showInApi: false }));
-      return;
-    }
-
-    setVisibility((current) => ({ ...current, showInApi: value }));
-  }
-
-  function addKeyword() {
-    const nextKeyword = keywordInput.trim();
-
-    if (!nextKeyword || keywords.includes(nextKeyword)) {
-      return;
-    }
-
-    setKeywords((current) => [...current, nextKeyword]);
+  function addKeywords(raw: string) {
+    const words = raw
+      .split(/[,;\n]/)
+      .map((word) => word.trim())
+      .filter(Boolean);
+    if (words.length === 0) return;
+    setKeywords((current) => {
+      const next = [...current];
+      for (const word of words) {
+        if (!next.some((item) => item.toLowerCase() === word.toLowerCase())) next.push(word);
+      }
+      return next;
+    });
     setKeywordInput("");
   }
 
-  function removeKeyword(keyword: string) {
-    setKeywords((current) => current.filter((item) => item !== keyword));
+  function validateCustomFields() {
+    const nextErrors: Record<string, string> = {};
+    ownFields.forEach((field) => {
+      const value = customFieldValues[field.id];
+      const isEmpty = isEmptyCustomFieldValue(field, value);
+      if (field.is_required && isEmpty) {
+        nextErrors[field.id] = "Обязательное поле";
+        return;
+      }
+      if (isEmpty) return;
+      if (field.field_type === "number" && Number.isNaN(Number(value))) nextErrors[field.id] = "Введите число";
+      if (field.field_type === "select" && !getFieldOptions(field).includes(String(value))) {
+        nextErrors[field.id] = "Выберите значение из списка";
+      }
+    });
+    setCustomFieldErrors(nextErrors);
+    return Object.keys(nextErrors).length === 0;
   }
 
-  function getMediaCount(type: MediaType) {
-    return media.filter((item) => item.type === type).length;
+  // ---------------------------------------------------------------------------
+  // Photos and videos
+  // ---------------------------------------------------------------------------
+
+  function forgetPreview(url: string | undefined) {
+    if (!url?.startsWith("blob:")) return;
+    URL.revokeObjectURL(url);
+    previewUrlsRef.current.delete(url);
   }
 
-  async function uploadMediaFile(
-    file: File,
-    type: MediaType,
-    productIdForMedia: string,
-    sortOrder: number,
-    skuForMedia?: string,
-  ) {
-    const fileLimitError = getFileLimitError(file, type);
-
-    if (fileLimitError) {
-      return { error: fileLimitError };
-    }
-
-    if (!companyId) {
-      return { error: "Компания текущего пользователя не найдена." };
-    }
+  async function uploadOne(file: File, type: CardMediaType, productIdForMedia: string, sku: string) {
+    const limitError = getFileLimitError(file, type);
+    if (limitError) return { error: limitError };
+    if (!meta) return { error: "Компания текущего пользователя не найдена." };
 
     const accountResult = await getCurrentAccount();
+    if (!accountResult.ok) return { error: `Не удалось проверить сессию: ${accountResult.error}` };
+    if (!accountResult.data.user) return { error: "Сессия закончилась. Войдите заново и повторите загрузку." };
 
-    if (!accountResult.ok) {
-      return { error: `Не удалось проверить сессию: ${accountResult.error}` };
-    }
-
-    if (!accountResult.data.user) {
-      return { error: "Сессия пользователя не найдена. Войдите заново и повторите загрузку." };
-    }
-
-    if (isEdit && !isEditableProduct) {
-      return { error: "Товар не найден в текущей компании." };
-    }
-
-    const storageFileName = createMediaStorageFileName(file, skuForMedia || form.sku || "product");
-    const filePath = `${companyId}/${productIdForMedia}/${storageFileName}`;
-
+    const filePath = `${meta.companyId}/${productIdForMedia}/${createMediaStorageFileName(file, sku)}`;
     try {
-      const upload = await storeMediaFile(filePath, file, {
-        contentType: file.type || undefined,
-        upsert: false,
-      });
-
+      const upload = await storeMediaFile(filePath, file, { contentType: file.type || undefined, upsert: false });
       if (upload.error !== null) {
-        logMediaError({ stage: "storage_upload", file, path: filePath, error: upload.error });
-        return { error: `Не удалось загрузить файл в локальное хранилище: ${upload.error}` };
+        logAppError("Product media upload error", { message: upload.error, fileName: file.name, path: filePath });
+        return { error: `«${file.name}»: не удалось загрузить файл. ${upload.error}` };
       }
-
-      const insertResult = await addProductMedia({
-        productId: productIdForMedia,
-        path: upload.path,
-        mediaType: type,
-        sortOrder,
-      });
-
-      if (!insertResult.ok) {
-        logMediaError({ stage: "product_media_insert", file, path: filePath, error: insertResult.error });
-        return { error: `Не удалось сохранить запись медиа: ${insertResult.error}` };
-      }
-
+      const insertResult = await addProductMedia({ productId: productIdForMedia, path: upload.path, mediaType: type });
+      if (!insertResult.ok) return { error: `«${file.name}»: ${insertResult.error}` };
       return { media: mapProductMedia(insertResult.data) };
     } catch (error) {
-      logMediaError({ stage: "storage_upload", file, path: filePath, error });
-      return { error: `Не удалось загрузить файл: ${getErrorMessage(error)}` };
+      logAppError("Product media upload error", error);
+      return { error: `«${file.name}»: не удалось загрузить файл. ${getErrorMessage(error)}` };
     }
   }
 
-  async function uploadPendingMedia(productIdForMedia: string, skuForMedia?: string) {
-    const pendingMedia = media.filter((item) => item.source === "pending" && item.file);
-
-    for (let index = 0; index < pendingMedia.length; index += 1) {
-      const item = pendingMedia[index];
-
-      if (!item.file) {
+  /** Uploads one after another, in the order shown; returns the first error. */
+  async function uploadItems(items: CardMediaItem[], productIdForMedia: string, sku: string) {
+    let firstError: string | null = null;
+    for (const item of items) {
+      if (!item.file) continue;
+      setMedia((current) =>
+        current.map((entry) => (entry.id === item.id ? { ...entry, status: "processing", error: undefined } : entry)),
+      );
+      const result = await uploadOne(item.file, item.type, productIdForMedia, sku);
+      const saved = result.media;
+      if (!saved) {
+        firstError ??= result.error ?? "Не удалось загрузить файл.";
+        setMedia((current) =>
+          current.map((entry) => (entry.id === item.id ? { ...entry, status: "failed", error: result.error } : entry)),
+        );
         continue;
       }
-
-      setMedia((current) =>
-        current.map((mediaItem) =>
-          mediaItem.id === item.id ? { ...mediaItem, status: "processing", error: undefined } : mediaItem,
-        ),
-      );
-
-      const result = await uploadMediaFile(item.file, item.type, productIdForMedia, index, skuForMedia);
-
-      if (result.error) {
-        setMedia((current) =>
-          current.map((mediaItem) =>
-            mediaItem.id === item.id ? { ...mediaItem, status: "failed", error: result.error } : mediaItem,
-          ),
-        );
-        return result.error;
-      }
-
-      if (item.previewUrl) {
-        URL.revokeObjectURL(item.previewUrl);
-        previewUrlsRef.current.delete(item.previewUrl);
-      }
-
-      if (result.media) {
-        setMedia((current) => current.map((mediaItem) => (mediaItem.id === item.id ? result.media : mediaItem)));
-      }
+      forgetPreview(item.previewUrl);
+      setMedia((current) => current.map((entry) => (entry.id === item.id ? saved : entry)));
     }
-
-    return null;
+    return firstError;
   }
 
-  async function addFiles(files: FileList | null, type: MediaType) {
-    if (!files?.length) {
-      return;
-    }
-
+  function addFiles(files: File[], type: CardMediaType) {
+    if (files.length === 0) return;
     setPageError(null);
-
-    const selectedFiles = Array.from(files);
     const limit = type === "photo" ? MAX_PHOTOS : MAX_VIDEOS;
-    const currentCount = getMediaCount(type);
-
-    if (currentCount + selectedFiles.length > limit) {
-      setPageError(type === "photo" ? "Можно загрузить не больше 10 фото." : "Можно загрузить не больше 3 видео.");
+    const count = media.filter((item) => item.type === type && item.status !== "failed").length;
+    if (count + files.length > limit) {
+      setPageError(type === "photo" ? `Можно не больше ${MAX_PHOTOS} фото на товар.` : `Можно не больше ${MAX_VIDEOS} видео на товар.`);
       return;
     }
-
-    for (const file of selectedFiles) {
+    for (const file of files) {
       const error = getFileLimitError(file, type);
-
       if (error) {
         setPageError(error);
         return;
       }
     }
 
-    const nextMedia = selectedFiles.map((file) => {
+    const items: CardMediaItem[] = files.map((file) => {
       const previewUrl = type === "photo" ? URL.createObjectURL(file) : undefined;
-
-      if (previewUrl) {
-        previewUrlsRef.current.add(previewUrl);
-      }
-
+      if (previewUrl) previewUrlsRef.current.add(previewUrl);
       return {
-        id: `${file.name}-${file.lastModified}-${createId("media")}`,
+        id: createId("media"),
         name: file.name,
         type,
         size: formatFileSize(file.size),
-        status: "uploaded" as const,
-        source: "pending" as const,
+        status: "uploaded",
+        source: "pending",
         file,
         previewUrl,
+        fullUrl: previewUrl,
+        optionFieldId: null,
+        optionValue: null,
       };
     });
+    setMedia((current) => [...current, ...items]);
 
-    setMedia((current) => [...nextMedia, ...current]);
-
+    // A saved product gets the files right away; a new one after the first save.
     if (isEdit && productId) {
-      for (let index = 0; index < nextMedia.length; index += 1) {
-        const item = nextMedia[index];
-
-        setMedia((current) =>
-          current.map((mediaItem) =>
-            mediaItem.id === item.id ? { ...mediaItem, status: "processing", error: undefined } : mediaItem,
-          ),
-        );
-
-        const result = await uploadMediaFile(item.file, item.type, productId, currentCount + index, form.sku);
-
-        if (result.error) {
-          setPageError(result.error);
-          setMedia((current) =>
-            current.map((mediaItem) =>
-              mediaItem.id === item.id ? { ...mediaItem, status: "failed", error: result.error } : mediaItem,
-            ),
-          );
-          return;
-        }
-
-        if (item.previewUrl) {
-          URL.revokeObjectURL(item.previewUrl);
-          previewUrlsRef.current.delete(item.previewUrl);
-        }
-
-        if (result.media) {
-          setMedia((current) => current.map((mediaItem) => (mediaItem.id === item.id ? result.media : mediaItem)));
-        }
-      }
+      setMediaBusy(true);
+      void uploadItems(items, productId, form.sku)
+        .then((error) => {
+          if (error) setPageError(error);
+          invalidateHistory();
+        })
+        .finally(() => setMediaBusy(false));
     }
   }
 
-  async function removeMedia(id: string) {
-    if (!companyId) {
-      setPageError("Компания текущего пользователя не найдена.");
-      return;
-    }
-
-    const itemToRemove = media.find((mediaItem) => mediaItem.id === id);
-
-    if (!itemToRemove) {
-      return;
-    }
-
-    if (itemToRemove.source === "existing") {
-      setPageError(null);
-
-      const result = await removeProductMedia(id);
-
+  async function removeMedia(item: CardMediaItem) {
+    if (item.source === "existing") {
+      const what = item.type === "photo" ? "фото" : "видео";
+      if (!window.confirm(`Удалить ${what} «${item.name}»? Вернуть его будет нельзя.`)) return;
+      setMediaBusy(true);
+      const result = await removeProductMedia(item.id);
+      setMediaBusy(false);
       if (!result.ok) {
         setPageError(result.error);
         return;
       }
+      invalidateHistory();
     }
-
-    setMedia((current) => {
-      const item = current.find((mediaItem) => mediaItem.id === id);
-
-      if (item?.previewUrl) {
-        URL.revokeObjectURL(item.previewUrl);
-        previewUrlsRef.current.delete(item.previewUrl);
-      }
-
-      return current.filter((mediaItem) => mediaItem.id !== id);
-    });
+    forgetPreview(item.previewUrl);
+    setMedia((current) => current.filter((entry) => entry.id !== item.id));
   }
 
-  function validateCustomFields() {
-    const nextErrors: Record<string, string> = {};
-
-    categoryFields.forEach((field) => {
-      if (axisIds.has(field.id)) return;
-      const value = customFieldValues[field.id];
-      const isEmpty = isEmptyCustomFieldValue(field, value);
-
-      if (field.is_required && isEmpty) {
-        nextErrors[field.id] = "Обязательное поле";
-        return;
-      }
-
-      if (isEmpty) {
-        return;
-      }
-
-      if (field.field_type === "number" && Number.isNaN(Number(value))) {
-        nextErrors[field.id] = "Введите число";
-      }
-
-      if (field.field_type === "select") {
-        const options = getFieldOptions(field);
-
-        if (!options.includes(String(value))) {
-          nextErrors[field.id] = "Выберите значение из списка";
-        }
-      }
-    });
-
-    setCustomFieldErrors(nextErrors);
-    return Object.keys(nextErrors).length === 0;
+  async function reorderMedia(next: CardMediaItem[]) {
+    const before = media;
+    setMedia(next);
+    // A new product keeps the order on screen and uploads in it.
+    if (!isEdit || !productId) return;
+    const ids = next.filter((item) => item.source === "existing").map((item) => item.id);
+    const beforeIds = before.filter((item) => item.source === "existing").map((item) => item.id);
+    if (ids.join(",") === beforeIds.join(",")) return;
+    setMediaBusy(true);
+    const result = await reorderProductMedia(productId, ids);
+    setMediaBusy(false);
+    if (!result.ok) {
+      setMedia(before);
+      setPageError(result.error);
+      return;
+    }
+    invalidateHistory();
   }
+
+  async function setMediaVariant(item: CardMediaItem, choice: MediaVariantChoice | null) {
+    setMediaBusy(true);
+    const result = await setProductMediaOption(item.id, choice?.fieldId ?? null, choice?.value ?? null);
+    setMediaBusy(false);
+    if (!result.ok) {
+      setPageError(result.error);
+      return;
+    }
+    setMedia((current) =>
+      current.map((entry) =>
+        entry.id === item.id
+          ? { ...entry, optionFieldId: choice?.fieldId ?? null, optionValue: choice?.value ?? null }
+          : entry,
+      ),
+    );
+    invalidateHistory();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Save and copy
+  // ---------------------------------------------------------------------------
 
   async function handleSave() {
+    if (isSaving || isLoading || !meta || notFound) return;
     setPageError(null);
     setCustomFieldErrors({});
+    const fail = (message: string, where?: CardTab) => {
+      setPageError(message);
+      if (where) setTab(where);
+    };
 
-    if (!companyId) {
-      setPageError("Компания текущего пользователя не найдена.");
-      return;
+    if (!form.name.trim()) return fail("Название товара не должно быть пустым.", "main");
+    if (!form.categoryId || !categories.some((category) => category.id === form.categoryId)) {
+      return fail("Выберите категорию товара.", "main");
     }
-
-    if (!form.name.trim()) {
-      setPageError("Название товара не должно быть пустым.");
-      return;
-    }
-
-    if (!form.categoryId) {
-      setPageError("Выберите категорию товара.");
-      return;
-    }
-
-    if (isEdit && !isEditableProduct) {
-      setPageError("Товар не найден в текущей компании.");
-      return;
-    }
-
-    if (!categories.some((category) => category.id === form.categoryId && category.company_id === companyId)) {
-      setPageError("Выбранная категория не найдена в текущей компании.");
-      return;
-    }
-
-    // Empty: the server gives the company's next SKU.
-    const skuForSave = form.sku.trim().toUpperCase();
     const barcodeError = variants.enabled ? null : barcodeProblem(cleanBarcode(form.barcode));
-    if (barcodeError) {
-      setPageError(barcodeError);
-      return;
-    }
-
-    if (!validateCustomFields()) {
-      setPageError("Проверьте пользовательские поля.");
-      return;
-    }
-
+    if (barcodeError) return fail(barcodeError, "main");
+    if (!validateCustomFields()) return fail("Проверьте характеристики: отмеченные поля.", "main");
     const variantsError = variantsProblem(variants, variantFields);
-    if (variantsError) {
-      setPageError(variantsError);
-      return;
+    if (variantsError) return fail(variantsError, "variants");
+    if (form.shortDescription.trim().length > MAX_SHORT_DESCRIPTION_LENGTH) {
+      return fail(`Краткое описание — не длиннее ${MAX_SHORT_DESCRIPTION_LENGTH} символов.`, "main");
+    }
+    if (form.description.trim().length > MAX_DESCRIPTION_LENGTH) {
+      return fail("Полное описание — не длиннее 20 000 символов.", "description");
+    }
+    const slug = form.slug.trim().toLowerCase();
+    if (slug && (slug.length > MAX_SLUG_LENGTH || !SLUG_PATTERN.test(slug))) {
+      return fail("Адрес страницы: латинские буквы, цифры и дефисы, например futbolka-oversayz.", "seo");
+    }
+    if (form.seoTitle.trim().length > MAX_SEO_TITLE_LENGTH) return fail("SEO-заголовок — не длиннее 120 символов.", "seo");
+    if (form.seoDescription.trim().length > MAX_SEO_DESCRIPTION_LENGTH) {
+      return fail("SEO-описание — не длиннее 300 символов.", "seo");
     }
 
     setIsSaving(true);
-
     try {
-    // One transaction on the server: SKU uniqueness, the product row, keywords, custom field values, variants.
-    const productResult = await saveProduct({
-      productId: isEdit ? (productId ?? null) : null,
-      name: form.name,
-      sku: skuForSave,
-      categoryId: form.categoryId,
-      price: form.price,
-      stock: form.stock,
-      // Variants carry their own barcodes.
-      barcode: variants.enabled ? undefined : cleanBarcode(form.barcode),
-      status: form.status,
-      description: form.description,
-      keywords,
-      showInApi: visibility.showInApi,
-      customValues: customFieldValues,
-      variants: variantsPayload(variants),
-    });
+      // One transaction on the server: the product row, keywords, characteristics and variants.
+      const result = await saveProduct({
+        productId: isEdit ? (productId ?? null) : null,
+        name: form.name,
+        // Empty: the server gives the company's next SKU.
+        sku: form.sku.trim().toUpperCase(),
+        categoryId: form.categoryId,
+        price: form.price,
+        stock: form.stock,
+        // Variants carry their own barcodes.
+        barcode: variants.enabled ? undefined : cleanBarcode(form.barcode),
+        status: form.status,
+        shortDescription: form.shortDescription,
+        description: form.description,
+        compareAtPrice: form.compareAtPrice.trim() === "" ? null : form.compareAtPrice,
+        slug,
+        seoTitle: form.seoTitle,
+        seoDescription: form.seoDescription,
+        keywords,
+        showInApi: visibility.forBot && botAllowed(form.status),
+        showOnSite: visibility.onSite,
+        customValues: customFieldValues,
+        variants: variantsPayload(variants),
+      });
+      if (!result.ok) return fail(result.error, tabForError(result.error));
+      const saved = result.data;
 
-    if (!productResult.ok) {
-      setPageError(productResult.error);
-      setIsSaving(false);
-      return;
-    }
+      if (!isEdit) {
+        const pending = media.filter((item) => item.source === "pending" && item.file);
+        const mediaError = pending.length > 0 ? await uploadItems(pending, saved.id, saved.sku) : null;
+        writeFlash(
+          mediaError
+            ? { error: `Товар сохранён, но не все файлы загрузились. ${mediaError}` }
+            : { notice: "Товар создан" },
+        );
+        router.replace(`/dashboard/products/${saved.id}/edit`);
+        return;
+      }
 
-    const savedProductId = productResult.data.id;
-
-    const mediaError = await uploadPendingMedia(savedProductId, productResult.data.sku);
-
-    if (mediaError) {
-      setPageError(mediaError);
-      setIsSaving(false);
-      return;
-    }
-
-    router.push("/dashboard/products");
+      await loadData(true);
+      invalidateHistory();
+      showNotice("Сохранено");
     } catch (error) {
-      logAppError("Product form save error", error);
+      logAppError("Product card save error", error);
       setPageError(getErrorMessage(error));
     } finally {
       setIsSaving(false);
     }
   }
 
+  async function handleDuplicate() {
+    if (!productId || duplicating) return;
+    if (
+      isDirty &&
+      !window.confirm("Копия возьмёт сохранённую версию товара, а несохранённые изменения пропадут. Продолжить?")
+    ) {
+      return;
+    }
+    setDuplicating(true);
+    const result = await duplicateProduct(productId);
+    if (!result.ok) {
+      setDuplicating(false);
+      setPageError(result.error);
+      return;
+    }
+    writeFlash({ notice: "Создана копия-черновик: проверьте название, цену и фото" });
+    router.push(`/dashboard/products/${result.data.id}/edit`);
+  }
+
+  // ---------------------------------------------------------------------------
+  // What the passport and the tabs show
+  // ---------------------------------------------------------------------------
+
+  const priceValue = form.price.trim() ? parseMoney(form.price) : null;
+  const oldPriceValue = form.compareAtPrice.trim() ? parseMoney(form.compareAtPrice) : null;
+  const discount = discountLabel(priceValue, oldPriceValue);
+  const totalStock = variants.enabled ? variantsTotalStock(variants) : (parseQuantity(form.stock) ?? 0);
+  const photos = media.filter((item) => item.type === "photo");
+  const videoCount = media.length - photos.length;
+  const mainId = mainPhotoId(media);
+  const mainPhoto = media.find((item) => item.id === mainId) ?? null;
+  const hero = media.find((item) => item.id === heroId) ?? mainPhoto ?? media[0] ?? null;
+  const forBot = visibility.forBot && botAllowed(form.status);
+  const stockLine = totalStock > 0 ? `В наличии: ${formatQuantity(totalStock)} шт` : "Нет в наличии";
+  const variantChoices: MediaVariantChoice[] = variants.enabled
+    ? variants.axes.flatMap((axis) => {
+        const field = customFieldDefinitions.find((item) => item.id === axis);
+        return (variants.values[axis] ?? []).map((value) => ({ fieldId: axis, fieldName: field?.name ?? "Вариант", value }));
+      })
+    : [];
+  const emptyOwnField = ownFields.find(
+    (field) => field.field_type !== "boolean" && isEmptyCustomFieldValue(field, customFieldValues[field.id]),
+  );
+  const completeness: CompletenessItem[] = [
+    { key: "photo", done: photos.length > 0, todo: "Нет фото", action: "Фото", tab: "media" },
+    { key: "price", done: (priceValue ?? 0) > 0, todo: "Не указана цена", action: "Цена", tab: "main" },
+    {
+      key: "short",
+      done: form.shortDescription.trim().length > 0,
+      todo: "Нет краткого описания",
+      action: "Написать",
+      tab: "main",
+    },
+    {
+      key: "description",
+      done: form.description.trim().length > 0,
+      todo: "Нет полного описания",
+      action: "Описание",
+      tab: "description",
+    },
+    ...(ownFields.some((field) => field.field_type !== "boolean")
+      ? [
+          {
+            key: "fields",
+            done: !emptyOwnField,
+            todo: emptyOwnField ? `Не заполнено «${emptyOwnField.name}»` : "",
+            action: "Заполнить",
+            tab: "main" as const,
+          },
+        ]
+      : []),
+    {
+      key: "keywords",
+      done: keywords.length >= MIN_KEYWORDS,
+      todo: "Мало ключевых слов",
+      action: "Добавить",
+      tab: "main",
+    },
+  ];
+
+  const tabs: Array<{ id: CardTab; label: string; count?: number; warn?: boolean }> = [
+    { id: "main", label: "Основное", warn: Object.values(customFieldErrors).some(Boolean) },
+    { id: "variants", label: "Варианты", count: variants.enabled ? rows.length : undefined },
+    { id: "description", label: "Описание", warn: !form.description.trim() },
+    { id: "media", label: "Фото и видео", count: media.length || undefined, warn: photos.length === 0 },
+    { id: "seo", label: "Сайт и SEO" },
+    { id: "preview", label: "Как видит клиент" },
+    ...(canViewHistory ? [{ id: "history" as const, label: "История" }] : []),
+  ];
+
+  // ---------------------------------------------------------------------------
+  // Render
+  // ---------------------------------------------------------------------------
+
+  if (isLoading && !meta) {
+    return (
+      <div className="flex items-center gap-2 py-16 text-sm text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" />
+        Загрузка карточки товара…
+      </div>
+    );
+  }
+
+  if (!meta || notFound) {
+    return (
+      <Card className="mx-auto mt-8 max-w-lg p-6 text-center">
+        <p className="text-sm text-red-700">{notFound ? "Товар не найден в текущей компании." : pageError}</p>
+        <Button asChild variant="outline" className="mt-4">
+          <Link href="/dashboard/products">К списку товаров</Link>
+        </Button>
+      </Card>
+    );
+  }
+
+  const title = form.name.trim() || (isEdit ? "Товар без названия" : "Новый товар");
+  const skuShown = form.sku || (isEdit ? "" : meta.nextSku ? `${meta.nextSku} (будет присвоен)` : "");
+  const slugValue = form.slug.trim().toLowerCase();
+  const slugError =
+    slugValue && (slugValue.length > MAX_SLUG_LENGTH || !SLUG_PATTERN.test(slugValue))
+      ? "Только латинские буквы, цифры и дефис между ними, до 100 символов."
+      : null;
+  const shortLength = form.shortDescription.trim().length;
+
   return (
-    <div className="grid gap-6 xl:grid-cols-[1fr_360px]">
-      {/* min-w-0: wide tables (variants) scroll inside their card instead of pushing the side column out. */}
-      <div className="min-w-0 space-y-6">
-        {pageError ? (
-          <Card className="border-red-100 bg-red-50">
-            <CardContent className="p-5 text-sm text-red-700">{pageError}</CardContent>
-          </Card>
-        ) : null}
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Фото и видео</CardTitle>
-            <CardDescription>Файлы загружаются в локальное хранилище после сохранения товара.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-5">
-            <input
-              ref={photoInputRef}
-              className="hidden"
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic"
-              multiple
-              onChange={(event) => {
-                void addFiles(event.target.files, "photo");
-                event.target.value = "";
-              }}
-            />
-            <input
-              ref={videoInputRef}
-              className="hidden"
-              type="file"
-              accept="video/mp4,video/quicktime,.mp4,.mov"
-              multiple
-              onChange={(event) => {
-                void addFiles(event.target.files, "video");
-                event.target.value = "";
-              }}
-            />
-
-            <div className="rounded-lg border border-dashed border-blue-200 bg-blue-50/50 p-6 text-center">
-              <div className="mx-auto flex size-12 items-center justify-center rounded-lg bg-white text-primary shadow-soft">
-                <UploadCloud className="size-6" />
-              </div>
-              <h3 className="mt-4 text-sm font-semibold">Перетащите фото или видео сюда</h3>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Фото до 20 MB, видео до 300 MB. До 10 фото и до 3 видео на товар.
-              </p>
-              <div className="mt-4 flex flex-wrap justify-center gap-2">
-                <Button type="button" onClick={() => photoInputRef.current?.click()}>
-                  <ImageIcon />
-                  Загрузить фото
+    <div className="space-y-4">
+      {/* Sticky bar: name, status, neighbours, Save. */}
+      <div className="sticky top-12 z-10 -mx-4 -mt-4 border-b bg-slate-50/95 px-4 py-2.5 backdrop-blur md:-mx-6 md:px-6 lg:top-0 lg:-mt-5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="min-w-0 flex-1 basis-56">
+            <nav aria-label="Путь" className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+              <Link href="/dashboard/products" className="shrink-0 hover:text-primary">
+                Товары
+              </Link>
+              {categoryPath.length > 0 ? <span className="truncate">› {categoryPath.join(" › ")}</span> : null}
+            </nav>
+            <h1 className="truncate text-lg font-semibold leading-tight md:text-xl">{title}</h1>
+            <p className="truncate text-xs text-muted-foreground">
+              <span className="font-mono">{skuShown}</span>
+              {variants.enabled && rows.length > 0
+                ? `${skuShown ? " · " : ""}${rows.length} ${plural(rows.length, ["вариант", "варианта", "вариантов"])}`
+                : ""}
+            </p>
+          </div>
+          <StatusSegment value={form.status} disabled={isSaving} onChange={(status) => updateForm("status", status)} />
+          <div className="flex items-center gap-2">
+            {isEdit ? (
+              <div className="hidden items-center gap-1 sm:flex">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  title="Предыдущий товар списка"
+                  aria-label="Предыдущий товар списка"
+                  disabled={!neighbours.previousId}
+                  onClick={() => goToProduct(neighbours.previousId)}
+                >
+                  <ChevronLeft />
                 </Button>
-                <Button type="button" variant="outline" onClick={() => videoInputRef.current?.click()}>
-                  <FileVideo />
-                  Загрузить видео
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  title="Следующий товар списка"
+                  aria-label="Следующий товар списка"
+                  disabled={!neighbours.nextId}
+                  onClick={() => goToProduct(neighbours.nextId)}
+                >
+                  <ChevronRight />
                 </Button>
               </div>
-            </div>
-
-            <div className="grid gap-3 md:grid-cols-2">
-              {media.map((item) => {
-                const StatusIcon = statusView[item.status].icon;
-
-                return (
-                  <div key={item.id} className="flex gap-3 rounded-lg border bg-white p-3">
-                    <div className="relative flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-md bg-blue-50 text-blue-700">
-                      {item.previewUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img alt={item.name} className="size-full object-cover" src={item.previewUrl} />
-                      ) : item.type === "photo" ? (
-                        <ImageIcon className="size-6" />
-                      ) : (
-                        <Play className="size-6" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium">{item.name}</p>
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            {item.type} · {item.size}
-                          </p>
-                        </div>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label="Удалить медиа"
-                          onClick={() => void removeMedia(item.id)}
-                        >
-                          <Trash2 />
-                        </Button>
-                      </div>
-                      <Badge className={cn("mt-2 gap-1", statusView[item.status].className)}>
-                        <StatusIcon className={cn("size-3", item.status === "processing" && "animate-spin")} />
-                        {statusView[item.status].label}
-                      </Badge>
-                      {item.error ? <p className="mt-2 text-xs text-red-600">{item.error}</p> : null}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Основная информация</CardTitle>
-            <CardDescription>Название, артикул, штрих-код, категория, цена и описание.</CardDescription>
-          </CardHeader>
-          <CardContent className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-2 md:col-span-2">
-              <FieldLabel htmlFor="name">Название</FieldLabel>
-              <Input
-                id="name"
-                value={form.name}
-                placeholder="Например: Кольцо Classic"
-                onChange={(event) => updateForm("name", event.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <FieldLabel htmlFor="sku">Артикул</FieldLabel>
-              <Input
-                id="sku"
-                className="font-mono"
-                value={form.sku}
-                placeholder={nextSku ? `Автоматически: ${nextSku}` : "Автоматически"}
-                onChange={(event) => updateForm("sku", event.target.value)}
-              />
-              <p className="text-xs text-muted-foreground">
-                {variants.enabled
-                  ? "Основа для артикулов вариантов."
-                  : "Пусто — следующий номер по настройкам. Можно вписать свой."}
-              </p>
-            </div>
-            <div className="space-y-2">
-              <FieldLabel htmlFor="barcode">Штрих-код</FieldLabel>
-              {variants.enabled ? (
-                <>
-                  <Input id="barcode" value="" placeholder="У каждого варианта свой" disabled />
-                  <p className="text-xs text-muted-foreground">Штрих-коды — в таблице вариантов ниже.</p>
-                </>
-              ) : (
-                <>
-                  <Input
-                    id="barcode"
-                    className={cn(
-                      "font-mono",
-                      barcodeProblem(cleanBarcode(form.barcode)) && "border-red-300 focus-visible:ring-red-300",
-                    )}
-                    inputMode="numeric"
-                    value={form.barcode}
-                    placeholder="Присвоится при сохранении"
-                    onChange={(event) => updateForm("barcode", event.target.value)}
-                  />
-                  <p
-                    className={cn(
-                      "text-xs",
-                      barcodeProblem(cleanBarcode(form.barcode)) ? "text-red-600" : "text-muted-foreground",
-                    )}
-                  >
-                    {barcodeProblem(cleanBarcode(form.barcode)) ??
-                      "Пусто — свой код магазина. Есть заводской — впишите или отсканируйте его."}
-                  </p>
-                </>
-              )}
-            </div>
-            <div className="space-y-2">
-              <FieldLabel htmlFor="category">Категория</FieldLabel>
-              <select
-                className={selectClass}
-                disabled={isLoading || categories.length === 0}
-                id="category"
-                value={form.categoryId}
-                onChange={(event) => updateForm("categoryId", event.target.value)}
-              >
-                <option value="">Выберите категорию</option>
-                {categoryOptions.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-2">
-              <FieldLabel htmlFor="price">Цена</FieldLabel>
-              <Input
-                id="price"
-                value={form.price}
-                placeholder="0"
-                onChange={(event) => updateForm("price", event.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <FieldLabel htmlFor="stock">Остаток</FieldLabel>
-              {variants.enabled ? (
-                <>
-                  <Input id="stock" value={formatQuantity(variantsTotalStock(variants))} disabled />
-                  <p className="text-xs text-muted-foreground">Сумма остатков вариантов.</p>
-                </>
-              ) : (
-                <Input
-                  id="stock"
-                  inputMode="decimal"
-                  value={form.stock}
-                  placeholder="0"
-                  onChange={(event) => updateForm("stock", event.target.value)}
-                />
-              )}
-            </div>
-            <div className="space-y-2">
-              <FieldLabel htmlFor="status">Статус</FieldLabel>
-              <select
-                className={selectClass}
-                disabled={isLoading}
-                id="status"
-                value={form.status}
-                onChange={(event) => updateForm("status", event.target.value as ProductStatus)}
-              >
-                <option value="active">Активен</option>
-                <option value="hidden">Скрыт</option>
-                <option value="out_of_stock">Нет в наличии</option>
-                <option value="draft">Черновик</option>
-              </select>
-            </div>
-            <div className="space-y-2 md:col-span-2">
-              <FieldLabel htmlFor="description">Описание</FieldLabel>
-              <Textarea
-                id="description"
-                value={form.description}
-                placeholder="Краткое описание товара для каталога и API"
-                onChange={(event) => updateForm("description", event.target.value)}
-              />
-            </div>
-          </CardContent>
-        </Card>
-
-        <ProductVariantsCard
-          fields={variantFields}
-          state={variants}
-          onChange={setVariants}
-          onTurnOff={(total) => setForm((current) => ({ ...current, stock: String(total) }))}
-          baseSku={form.sku || nextSku}
-          variantSkuMode={variantSkuMode}
-          basePrice={form.price}
-          simpleStock={form.stock}
-          canAddValues={canAddOptionValues}
-          disabled={isLoading || (isEdit && !isEditableProduct)}
-        />
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Характеристики</CardTitle>
-            <CardDescription>Характеристики выбранной категории. Настраиваются в разделе «Характеристики».</CardDescription>
-          </CardHeader>
-          <CardContent className="grid gap-4 md:grid-cols-2">
-            {isLoading ? (
-              <div className="md:col-span-2">
-                <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin" />
-                  Загрузка пользовательских полей
-                </span>
-              </div>
             ) : null}
-            {!isLoading && categoryFields.filter((field) => !axisIds.has(field.id)).length === 0 ? (
-              <p className="text-sm text-muted-foreground md:col-span-2">
-                {customFieldDefinitions.length === 0
-                  ? "Характеристики пока не настроены."
-                  : "У этой категории нет своих характеристик."}
-              </p>
+            {notice ? (
+              <span role="status" className="inline-flex items-center gap-1 text-sm font-medium text-emerald-700">
+                <Check className="size-4" />
+                {notice}
+              </span>
             ) : null}
-            {!isLoading
-              ? categoryFields.filter((field) => !axisIds.has(field.id)).map((field) => {
-                  const inputId = getCustomFieldInputId(field);
-                  const error = customFieldErrors[field.id];
-                  const options = getFieldOptions(field);
-                  const value = customFieldValues[field.id];
-                  const shouldShowUnit = Boolean(field.unit) && ["number", "text"].includes(field.field_type);
-
-                  return (
-                    <div key={field.id} className="space-y-2">
-                      <FieldLabel htmlFor={inputId}>
-                        {field.name}
-                        {field.is_required ? <span className="text-red-600"> *</span> : null}
-                      </FieldLabel>
-                      {field.field_type === "text" ? (
-                        <Input
-                          id={inputId}
-                          value={String(value ?? "")}
-                          onChange={(event) => updateCustomField(field.id, event.target.value)}
-                        />
-                      ) : null}
-                      {field.field_type === "number" ? (
-                        <Input
-                          id={inputId}
-                          type="number"
-                          value={String(value ?? "")}
-                          onChange={(event) => updateCustomField(field.id, event.target.value)}
-                        />
-                      ) : null}
-                      {field.field_type === "select" ? (
-                        <select
-                          id={inputId}
-                          className={selectClass}
-                          disabled={isLoading}
-                          value={String(value ?? "")}
-                          onChange={(event) => updateCustomField(field.id, event.target.value)}
-                        >
-                          <option value="">Выберите значение</option>
-                          {options.map((option) => (
-                            <option key={option} value={option}>
-                              {option}
-                            </option>
-                          ))}
-                        </select>
-                      ) : null}
-                      {field.field_type === "boolean" ? (
-                        <label className="flex h-10 cursor-pointer items-center justify-between gap-3 rounded-md border bg-white px-3 text-sm">
-                          <span>Да</span>
-                          <Switch
-                            id={inputId}
-                            checked={Boolean(value)}
-                            onCheckedChange={(checked) => updateCustomField(field.id, checked)}
-                          />
-                        </label>
-                      ) : null}
-                      {shouldShowUnit ? <p className="text-xs text-muted-foreground">Единица: {field.unit}</p> : null}
-                      {error ? <p className="text-xs text-red-600">{error}</p> : null}
-                    </div>
-                  );
-                })
-              : null}
-          </CardContent>
-        </Card>
+            <Button
+              type="button"
+              onClick={() => void handleSave()}
+              disabled={isSaving || isLoading}
+              title={isDirty ? "Есть несохранённые изменения" : undefined}
+            >
+              {isSaving ? (
+                <Loader2 className="animate-spin" />
+              ) : isDirty ? (
+                <span className="size-2 rounded-full bg-amber-300" aria-hidden />
+              ) : (
+                <Save />
+              )}
+              Сохранить
+              {isDirty ? <span className="sr-only">(есть несохранённые изменения)</span> : null}
+              <kbd className="hidden rounded bg-white/20 px-1.5 py-0.5 font-sans text-[10px] font-medium md:inline">
+                Ctrl+S
+              </kbd>
+            </Button>
+          </div>
+        </div>
       </div>
 
-      <aside className="space-y-6">
-        <Card>
-          <CardHeader>
-            <CardTitle>Ключевые слова</CardTitle>
-            <CardDescription>Используются для поиска и read-only API для ИИ.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex gap-2">
-              <Input
-                value={keywordInput}
-                onChange={(event) => setKeywordInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    addKeyword();
-                  }
-                }}
-                placeholder="Добавить keyword"
-              />
-              <Button type="button" size="icon" onClick={addKeyword} aria-label="Добавить ключевое слово">
-                <Plus />
-              </Button>
+      {pageError ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700"
+        >
+          <span className="min-w-0 flex-1">{pageError}</span>
+          <button type="button" aria-label="Скрыть ошибку" className="shrink-0" onClick={() => setPageError(null)}>
+            <X className="size-4" />
+          </button>
+        </div>
+      ) : null}
+
+      <div className="grid items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)] 2xl:grid-cols-[340px_minmax(0,1fr)]">
+        {/* Passport: what matters at a glance. */}
+        <aside className="space-y-4">
+          <section className="overflow-hidden rounded-lg border bg-white shadow-soft">
+            <div className={cn("relative bg-slate-50", media.length > 0 ? "aspect-[4/3] lg:aspect-square" : "aspect-[5/3]")}>
+              {hero?.type === "photo" && (hero.fullUrl || hero.previewUrl) ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img alt={form.name} src={hero.fullUrl ?? hero.previewUrl} className="size-full object-contain" />
+              ) : hero?.type === "video" ? (
+                <button
+                  type="button"
+                  className="flex size-full items-center justify-center text-blue-700"
+                  onClick={() => setTab("media")}
+                  aria-label="Видео товара"
+                >
+                  <Play className="size-10" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="flex size-full flex-col items-center justify-center gap-2 text-sm text-muted-foreground hover:text-primary"
+                  onClick={() => setTab("media")}
+                >
+                  <ImageIcon className="size-10" />
+                  Добавить фото
+                </button>
+              )}
+              {hero && hero.id === mainId ? (
+                <span className="absolute left-2 top-2 rounded bg-primary px-1.5 py-0.5 text-[11px] font-medium text-primary-foreground">
+                  Главное фото
+                </span>
+              ) : null}
+              {media.length > 0 ? (
+                <span className="absolute bottom-2 right-2 rounded bg-slate-900/60 px-1.5 py-0.5 text-[11px] text-white">
+                  {photos.length} фото{videoCount > 0 ? ` · ${videoCount} видео` : ""}
+                </span>
+              ) : null}
             </div>
-            <div className="flex flex-wrap gap-2">
-              {keywords.map((keyword) => (
-                <Badge key={keyword} className="gap-1 bg-blue-50 text-blue-700">
-                  {keyword}
+            {media.length > 0 ? (
+              <div className="flex gap-1.5 overflow-x-auto border-t p-2">
+                {media.map((item) => (
                   <button
-                    className="rounded-sm text-blue-700 hover:text-blue-900"
+                    key={item.id}
                     type="button"
-                    onClick={() => removeKeyword(keyword)}
-                    aria-label={`Удалить ${keyword}`}
+                    onClick={() => setHeroId(item.id)}
+                    aria-label={item.name}
+                    className={cn(
+                      "flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-md border bg-slate-100 text-blue-700",
+                      hero?.id === item.id && "ring-2 ring-primary",
+                    )}
                   >
-                    <X className="size-3" />
+                    {item.type === "photo" && item.previewUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img alt="" src={item.previewUrl} className="size-full object-cover" />
+                    ) : (
+                      <Play className="size-4" />
+                    )}
                   </button>
-                </Badge>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Настройки отображения</CardTitle>
-            <CardDescription>Контроль видимости товара в каталоге и API.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <ToggleRow
-              title="Показывать в API"
-              description={
-                form.status === "hidden" || form.status === "draft"
-                  ? "Доступно только для активных товаров и товаров без остатка."
-                  : "Товар доступен внешнему AI-боту через read-only API."
-              }
-              checked={visibility.showInApi && form.status !== "hidden" && form.status !== "draft"}
-              disabled={form.status === "hidden" || form.status === "draft"}
-              onChange={(checked) => updateVisibility("showInApi", checked)}
-            />
-            <ToggleRow
-              title="Скрыть товар"
-              description="Скрытый товар не доступен в каталоге и API."
-              checked={form.status === "hidden"}
-              onChange={(checked) => updateVisibility("hidden", checked)}
-            />
-            <ToggleRow
-              title="Черновик"
-              description="Черновик не доступен в API до публикации."
-              checked={form.status === "draft"}
-              onChange={(checked) => updateVisibility("draft", checked)}
-            />
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="flex flex-col gap-3 p-5">
-            <Button type="button" onClick={() => void handleSave()} disabled={isSaving || isLoading}>
-              {isSaving ? <Loader2 className="animate-spin" /> : <Save />}
-              Сохранить
-            </Button>
-            <Button asChild type="button" variant="outline">
-              <Link href="/dashboard/products">Отмена</Link>
-            </Button>
-            {isEdit && productId && isEditableProduct ? (
-              <Button asChild type="button" variant="ghost">
-                <Link href={`/print/labels?products=${productId}`} target="_blank" rel="noopener">
-                  <Printer />
-                  Печать этикеток
-                </Link>
-              </Button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setTab("media")}
+                  aria-label="Фото и видео"
+                  title="Фото и видео"
+                  className="flex size-12 shrink-0 items-center justify-center rounded-md border border-dashed text-muted-foreground hover:text-primary"
+                >
+                  <Plus className="size-4" />
+                </button>
+              </div>
             ) : null}
-          </CardContent>
+            <div className="space-y-3 border-t p-4">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span className="text-2xl font-semibold">
+                  {priceValue !== null ? formatMoney(priceValue, currency) : "Цена не указана"}
+                </span>
+                {discount && oldPriceValue !== null ? (
+                  <>
+                    <s className="text-sm text-muted-foreground">{formatAmount(oldPriceValue)}</s>
+                    <span className="rounded bg-red-50 px-1.5 text-xs font-medium text-red-600">{discount}</span>
+                  </>
+                ) : null}
+              </div>
+              <div className="space-y-1.5 text-sm">
+                <div className="flex items-center justify-between font-medium">
+                  <span>Остаток</span>
+                  <span className="tabular-nums">{formatQuantity(totalStock)} шт</span>
+                </div>
+                {rows.slice(0, PASSPORT_VARIANT_ROWS).map((row) => {
+                  const stock = parseQuantity(row.data.stock) ?? 0;
+                  return (
+                    <div key={row.key} className="flex items-center gap-2 text-muted-foreground">
+                      <span className="min-w-0 flex-1 truncate">{variantLabel(row.options, variants.axes)}</span>
+                      {!row.data.isActive ? (
+                        <span className="rounded bg-slate-100 px-1 text-[11px]">не продаётся</span>
+                      ) : stock <= 0 ? (
+                        <span className="rounded bg-amber-50 px-1 text-[11px] text-amber-700">нет в наличии</span>
+                      ) : null}
+                      <span className="tabular-nums text-foreground">{formatQuantity(stock)}</span>
+                    </div>
+                  );
+                })}
+                {rows.length > PASSPORT_VARIANT_ROWS ? (
+                  <button type="button" className="text-xs text-primary hover:underline" onClick={() => setTab("variants")}>
+                    и ещё {rows.length - PASSPORT_VARIANT_ROWS} — все варианты
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </section>
+
+          <CompletenessCard items={completeness} onGo={setTab} />
+
+          <section className="space-y-2 rounded-lg border bg-white p-4 shadow-soft">
+            <CheckFlag
+              label="На сайте"
+              note="Показывать на сайте магазина"
+              checked={visibility.onSite}
+              onChange={(checked) => setVisibility((current) => ({ ...current, onSite: checked }))}
+            />
+            <CheckFlag
+              label="Для бота"
+              note={
+                botAllowed(form.status)
+                  ? "Бот предлагает товар клиентам в чатах"
+                  : "Черновик и скрытый товар бот не видит"
+              }
+              checked={forBot}
+              disabled={!botAllowed(form.status)}
+              onChange={(checked) => setVisibility((current) => ({ ...current, forBot: checked }))}
+            />
+            {isEdit && productId ? (
+              <div className="flex gap-2 pt-1">
+                <Button asChild type="button" variant="outline" size="sm" className="flex-1">
+                  <Link href={`/print/labels?products=${productId}`} target="_blank" rel="noopener">
+                    <Printer />
+                    Этикетки
+                  </Link>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="flex-1"
+                  disabled={duplicating}
+                  title="Новый черновик с теми же данными, без фото и остатков"
+                  onClick={() => void handleDuplicate()}
+                >
+                  {duplicating ? <Loader2 className="animate-spin" /> : <Copy />}
+                  Дублировать
+                </Button>
+              </div>
+            ) : null}
+          </section>
+        </aside>
+
+        {/* Tabs: one topic at a time. */}
+        <Card className="min-w-0 overflow-hidden">
+          <div role="tablist" aria-label="Разделы карточки" className="flex gap-0.5 overflow-x-auto border-b px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {tabs.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                id={`card-tab-${item.id}`}
+                aria-selected={tab === item.id}
+                aria-controls="card-tab-panel"
+                onClick={() => setTab(item.id)}
+                className={cn(
+                  "relative shrink-0 whitespace-nowrap px-2.5 py-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
+                  tab === item.id &&
+                    "text-primary after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary hover:text-primary",
+                )}
+              >
+                {item.label}
+                {item.count !== undefined ? (
+                  <span className="ml-1.5 rounded-full bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">{item.count}</span>
+                ) : null}
+                {item.warn ? (
+                  <span className="ml-1.5 inline-block size-1.5 rounded-full bg-amber-500 align-middle" aria-label="не заполнено" />
+                ) : null}
+              </button>
+            ))}
+          </div>
+
+          <div
+            role="tabpanel"
+            id="card-tab-panel"
+            aria-labelledby={`card-tab-${tab}`}
+            className={cn(tab === "variants" ? "p-0" : "p-4 md:p-5")}
+          >
+            {tab === "main" ? (
+              <div className="space-y-5">
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <FieldLabel htmlFor="name">Название</FieldLabel>
+                    <Input
+                      id="name"
+                      value={form.name}
+                      placeholder="Например: Футболка базовая оверсайз"
+                      onChange={(event) => updateForm("name", event.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <FieldLabel htmlFor="category">Категория</FieldLabel>
+                    <select
+                      id="category"
+                      className={selectClassName}
+                      disabled={categories.length === 0}
+                      value={form.categoryId}
+                      onChange={(event) => updateForm("categoryId", event.target.value)}
+                    >
+                      <option value="">Выберите категорию</option>
+                      {categoryOptions.map((option) => (
+                        <option key={option.id} value={option.id}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <FieldLabel htmlFor="sku">Артикул</FieldLabel>
+                    <Input
+                      id="sku"
+                      className="font-mono"
+                      value={form.sku}
+                      placeholder={meta.nextSku ? `Автоматически: ${meta.nextSku}` : "Автоматически"}
+                      onChange={(event) => updateForm("sku", event.target.value)}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      {variants.enabled
+                        ? "Основа для артикулов вариантов."
+                        : "Пусто — следующий номер по настройкам. Можно вписать свой."}
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <FieldLabel htmlFor="barcode">Штрих-код</FieldLabel>
+                    {variants.enabled ? (
+                      <>
+                        <Input id="barcode" value="" placeholder="У каждого варианта свой" disabled />
+                        <p className="text-xs text-muted-foreground">Штрих-коды — на вкладке «Варианты».</p>
+                      </>
+                    ) : (
+                      <>
+                        <Input
+                          id="barcode"
+                          className={cn(
+                            "font-mono",
+                            barcodeProblem(cleanBarcode(form.barcode)) && "border-red-300 focus-visible:ring-red-300",
+                          )}
+                          inputMode="numeric"
+                          value={form.barcode}
+                          placeholder="Присвоится при сохранении"
+                          onChange={(event) => updateForm("barcode", event.target.value)}
+                        />
+                        <p
+                          className={cn(
+                            "text-xs",
+                            barcodeProblem(cleanBarcode(form.barcode)) ? "text-red-600" : "text-muted-foreground",
+                          )}
+                        >
+                          {barcodeProblem(cleanBarcode(form.barcode)) ??
+                            "Пусто — свой код магазина. Есть заводской — впишите или отсканируйте его."}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <div className="space-y-1.5">
+                    <FieldLabel htmlFor="price">Цена</FieldLabel>
+                    <div className="relative">
+                      <Input
+                        id="price"
+                        inputMode="decimal"
+                        className="pr-12"
+                        value={form.price}
+                        placeholder="0"
+                        onChange={(event) => updateForm("price", event.target.value)}
+                      />
+                      <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-muted-foreground">
+                        {currencyLabel(currency)}
+                      </span>
+                    </div>
+                    {variants.enabled ? (
+                      <p className="text-xs text-muted-foreground">У варианта может быть своя цена.</p>
+                    ) : null}
+                  </div>
+                  <div className="space-y-1.5">
+                    <FieldLabel htmlFor="compare-at-price">Старая цена</FieldLabel>
+                    <div className="relative">
+                      <Input
+                        id="compare-at-price"
+                        inputMode="decimal"
+                        className="pr-14"
+                        value={form.compareAtPrice}
+                        placeholder="Без скидки"
+                        onChange={(event) => updateForm("compareAtPrice", event.target.value)}
+                      />
+                      {discount ? (
+                        <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs font-medium text-red-600">
+                          {discount}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p
+                      className={cn(
+                        "text-xs",
+                        oldPriceValue !== null && priceValue !== null && oldPriceValue > 0 && !discount
+                          ? "text-amber-700"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      {oldPriceValue !== null && priceValue !== null && oldPriceValue > 0 && !discount
+                        ? "Не выше цены — скидка не покажется."
+                        : "Зачёркнутая цена для скидки."}
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <FieldLabel htmlFor="stock">Остаток</FieldLabel>
+                    {variants.enabled ? (
+                      <>
+                        <Input id="stock" value={`${formatQuantity(variantsTotalStock(variants))} шт`} disabled />
+                        <p className="text-xs text-muted-foreground">Сумма остатков вариантов.</p>
+                      </>
+                    ) : (
+                      <Input
+                        id="stock"
+                        inputMode="decimal"
+                        value={form.stock}
+                        placeholder="0"
+                        onChange={(event) => updateForm("stock", event.target.value)}
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <hr />
+
+                <section className="space-y-3">
+                  <h3 className="text-sm font-semibold">
+                    Характеристики{" "}
+                    {categoryPath.length > 0 ? (
+                      <span className="font-normal text-muted-foreground">
+                        категории «{categoryPath[categoryPath.length - 1]}»
+                      </span>
+                    ) : null}
+                  </h3>
+                  {ownFields.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      {customFieldDefinitions.length === 0
+                        ? "Характеристики пока не настроены."
+                        : "У этой категории нет своих характеристик."}
+                    </p>
+                  ) : (
+                    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                      {ownFields.map((field) => {
+                        const inputId = `custom-field-${field.id}`;
+                        const error = customFieldErrors[field.id];
+                        const value = customFieldValues[field.id];
+                        const empty = field.field_type !== "boolean" && isEmptyCustomFieldValue(field, value);
+                        return (
+                          <div key={field.id} className="space-y-1.5">
+                            <FieldLabel htmlFor={inputId}>
+                              <span>
+                                {field.name}
+                                {field.is_required ? <span className="text-red-600"> *</span> : null}
+                                {field.unit && ["number", "text"].includes(field.field_type) ? (
+                                  <span className="font-normal text-muted-foreground">, {field.unit}</span>
+                                ) : null}
+                              </span>
+                              {empty && !error ? (
+                                <span className="text-xs font-normal text-amber-600">не заполнено</span>
+                              ) : null}
+                            </FieldLabel>
+                            {field.field_type === "text" ? (
+                              <Input
+                                id={inputId}
+                                value={String(value ?? "")}
+                                onChange={(event) => updateCustomField(field.id, event.target.value)}
+                              />
+                            ) : null}
+                            {field.field_type === "number" ? (
+                              <Input
+                                id={inputId}
+                                type="number"
+                                value={String(value ?? "")}
+                                onChange={(event) => updateCustomField(field.id, event.target.value)}
+                              />
+                            ) : null}
+                            {field.field_type === "select" ? (
+                              <select
+                                id={inputId}
+                                className={selectClassName}
+                                value={String(value ?? "")}
+                                onChange={(event) => updateCustomField(field.id, event.target.value)}
+                              >
+                                <option value="">Выберите значение</option>
+                                {getFieldOptions(field).map((option) => (
+                                  <option key={option} value={option}>
+                                    {option}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : null}
+                            {field.field_type === "boolean" ? (
+                              <label className="flex h-10 cursor-pointer items-center justify-between gap-3 rounded-md border bg-white px-3 text-sm">
+                                <span>Да</span>
+                                <Switch
+                                  id={inputId}
+                                  checked={Boolean(value)}
+                                  onCheckedChange={(checked) => updateCustomField(field.id, checked)}
+                                />
+                              </label>
+                            ) : null}
+                            {error ? <p className="text-xs text-red-600">{error}</p> : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {axisIds.size > 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      {variants.axes
+                        .map((axis) => `«${customFieldDefinitions.find((field) => field.id === axis)?.name ?? "?"}»`)
+                        .join(", ")}{" "}
+                      — на вкладке «Варианты».
+                    </p>
+                  ) : null}
+                </section>
+
+                <hr />
+
+                <section className="space-y-1.5">
+                  <FieldLabel htmlFor="short-description">
+                    <span>Краткое описание</span>
+                    <span className="text-xs font-normal text-muted-foreground">
+                      для списка и ответа бота ·{" "}
+                      <LengthCounter length={shortLength} max={MAX_SHORT_DESCRIPTION_LENGTH} />
+                    </span>
+                  </FieldLabel>
+                  <Textarea
+                    id="short-description"
+                    rows={3}
+                    className="min-h-0"
+                    value={form.shortDescription}
+                    placeholder="Одна-две фразы: чем товар хорош. Например: Свободная футболка из плотного хлопка, не садится после стирки."
+                    onChange={(event) => updateForm("shortDescription", event.target.value)}
+                  />
+                </section>
+
+                <section className="space-y-2">
+                  <FieldLabel htmlFor="keyword-input">
+                    <span>Ключевые слова</span>
+                    <span className="text-xs font-normal text-muted-foreground">
+                      как клиенты ищут товар: «футболка женская», «оверсайз»
+                    </span>
+                  </FieldLabel>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {keywords.map((keyword) => (
+                      <span
+                        key={keyword}
+                        className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700"
+                      >
+                        {keyword}
+                        <button
+                          type="button"
+                          className="rounded-sm hover:text-blue-900"
+                          onClick={() => setKeywords((current) => current.filter((item) => item !== keyword))}
+                          aria-label={`Удалить «${keyword}»`}
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </span>
+                    ))}
+                    <div className="flex min-w-[220px] flex-1 gap-2">
+                      <Input
+                        id="keyword-input"
+                        className="h-8"
+                        value={keywordInput}
+                        placeholder="Добавить слово"
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          if (/[,;]/.test(value)) addKeywords(value);
+                          else setKeywordInput(value);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            addKeywords(keywordInput);
+                          }
+                        }}
+                        onBlur={() => addKeywords(keywordInput)}
+                      />
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="outline"
+                        className="size-8"
+                        onClick={() => addKeywords(keywordInput)}
+                        aria-label="Добавить ключевое слово"
+                      >
+                        <Plus />
+                      </Button>
+                    </div>
+                  </div>
+                  <p className="text-xs text-muted-foreground">Enter или запятая — добавить слово.</p>
+                </section>
+              </div>
+            ) : null}
+
+            {tab === "variants" ? (
+              <ProductVariantsCard
+                className="rounded-none border-0 shadow-none"
+                fields={variantFields}
+                state={variants}
+                onChange={setVariants}
+                onTurnOff={(total) => updateForm("stock", String(total))}
+                baseSku={form.sku || meta.nextSku}
+                variantSkuMode={meta.variantSkuMode}
+                basePrice={form.price}
+                simpleStock={form.stock}
+                canAddValues={meta.canAddOptionValues}
+                disabled={isSaving}
+              />
+            ) : null}
+
+            {tab === "description" ? (
+              <div className="space-y-3">
+                <div>
+                  <h3 className="text-sm font-semibold">Полное описание</h3>
+                  <p className="text-xs text-muted-foreground">
+                    Для страницы товара на сайте и подробного ответа бота. Краткое описание — на вкладке «Основное».
+                  </p>
+                </div>
+                <RichTextEditor
+                  id="description"
+                  value={form.description}
+                  maxLength={MAX_DESCRIPTION_LENGTH}
+                  onChange={(value) => updateForm("description", value)}
+                />
+              </div>
+            ) : null}
+
+            {tab === "media" ? (
+              <ProductMediaTab
+                media={media}
+                variantChoices={variantChoices}
+                canTieVariants={isEdit}
+                busy={mediaBusy || isSaving}
+                onAddFiles={addFiles}
+                onRemove={(item) => void removeMedia(item)}
+                onReorder={(next) => void reorderMedia(next)}
+                onSetVariant={(item, choice) => void setMediaVariant(item, choice)}
+              />
+            ) : null}
+
+            {tab === "seo" ? (
+              <div className="space-y-5">
+                <div className="space-y-1.5">
+                  <FieldLabel htmlFor="slug">Адрес страницы</FieldLabel>
+                  <Input
+                    id="slug"
+                    className={cn("font-mono", slugError && "border-red-300 focus-visible:ring-red-300")}
+                    value={form.slug}
+                    placeholder={slugify(form.name) || "futbolka-oversayz"}
+                    onChange={(event) => updateForm("slug", event.target.value.toLowerCase().replace(/\s+/g, "-"))}
+                  />
+                  <p className={cn("text-xs", slugError ? "text-red-600" : "text-muted-foreground")}>
+                    {slugError ?? "Латинские буквы, цифры и дефис. Пусто — адрес составится из названия."}
+                  </p>
+                </div>
+                <div className="space-y-1.5">
+                  <FieldLabel htmlFor="seo-title">
+                    <span>Заголовок для поисковиков</span>
+                    <LengthCounter length={form.seoTitle.trim().length} max={MAX_SEO_TITLE_LENGTH} />
+                  </FieldLabel>
+                  <Input
+                    id="seo-title"
+                    value={form.seoTitle}
+                    placeholder={form.name.trim() || "Как название товара"}
+                    onChange={(event) => updateForm("seoTitle", event.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <FieldLabel htmlFor="seo-description">
+                    <span>Описание для поисковиков</span>
+                    <LengthCounter length={form.seoDescription.trim().length} max={MAX_SEO_DESCRIPTION_LENGTH} />
+                  </FieldLabel>
+                  <Textarea
+                    id="seo-description"
+                    rows={3}
+                    className="min-h-0"
+                    value={form.seoDescription}
+                    placeholder={form.shortDescription.trim() || "Как краткое описание товара"}
+                    onChange={(event) => updateForm("seoDescription", event.target.value)}
+                  />
+                </div>
+                <SeoSnippet
+                  title={form.seoTitle.trim() || form.name.trim()}
+                  slug={slugValue || slugify(form.name)}
+                  description={
+                    form.seoDescription.trim() ||
+                    form.shortDescription.trim() ||
+                    richTextToPlain(form.description).replace(/\s+/g, " ").slice(0, 160)
+                  }
+                />
+                <p className="text-xs text-muted-foreground">
+                  Показ на сайте включается галочкой «На сайте» слева. Пустые поля заполнятся из названия и описания.
+                </p>
+              </div>
+            ) : null}
+
+            {tab === "preview" ? (
+              <ClientPreview
+                data={
+                  {
+                    name: form.name.trim(),
+                    price: priceValue,
+                    oldPrice: oldPriceValue,
+                    currency,
+                    shortDescription: form.shortDescription.trim(),
+                    descriptionHtml: renderRichText(form.description),
+                    photoUrl: mainPhoto ? (mainPhoto.fullUrl ?? mainPhoto.previewUrl ?? null) : null,
+                    photoCount: photos.length,
+                    stockLine,
+                    variantLines: variants.enabled
+                      ? variants.axes.map(
+                          (axis) =>
+                            `${customFieldDefinitions.find((field) => field.id === axis)?.name ?? "Вариант"}: ${(
+                              variants.values[axis] ?? []
+                            ).join(", ")}`,
+                        )
+                      : [],
+                    forBot,
+                    onSite: visibility.onSite,
+                    warnings: [
+                      ...(!botAllowed(form.status)
+                        ? ["Черновик и скрытый товар не видят ни бот, ни сайт. Выберите статус «Активен»."]
+                        : []),
+                      ...(botAllowed(form.status) && !visibility.forBot
+                        ? ["Бот не предлагает этот товар: снята галочка «Для бота»."]
+                        : []),
+                      ...(!visibility.onSite ? ["На сайте товара нет: снята галочка «На сайте»."] : []),
+                      ...(isDirty ? ["Показаны несохранённые изменения — клиенты увидят их после сохранения."] : []),
+                    ],
+                  } satisfies ClientPreviewData
+                }
+              />
+            ) : null}
+
+            {tab === "history" && canViewHistory ? (
+              <HistoryList entries={history.entries} loading={history.loading || !history.loaded} error={history.error} />
+            ) : null}
+          </div>
         </Card>
-      </aside>
+      </div>
     </div>
   );
 }
