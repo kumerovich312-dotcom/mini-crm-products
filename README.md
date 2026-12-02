@@ -17,6 +17,11 @@ npm run dev
 `POSTGRES_PORT`, тогда поправьте и `DATABASE_URL`). Данные PostgreSQL
 сохраняются в Docker volume, файлы товаров — в `uploads`.
 
+Описание товара с ИИ в карточке работает, когда в `.env.local` задан
+`OPENAI_API_KEY` (после изменения перезапустите приложение). Необязательно:
+`AI_TEXT_MODEL` — модель (по умолчанию `gpt-5-mini`), `OPENAI_BASE_URL` — другой
+адрес, совместимый с OpenAI, `AI_ENABLED=false` — выключить ИИ, не удаляя ключ.
+
 Telegram-бот:
 
 ```powershell

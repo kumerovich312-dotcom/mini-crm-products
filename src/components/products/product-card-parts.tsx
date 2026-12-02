@@ -104,6 +104,8 @@ export type CompletenessItem = {
   /** Button text: "Описание". */
   action: string;
   tab: CardTab;
+  /** Set when AI can write it: the button becomes "✦ С ИИ". */
+  ai?: () => void;
 };
 
 export function CompletenessRing({ percent }: { percent: number }) {
@@ -161,13 +163,24 @@ export function CompletenessCard({ items, onGo }: { items: CompletenessItem[]; o
               <span className="min-w-0 flex-1 truncate" title={item.todo}>
                 {item.todo}
               </span>
-              <button
-                type="button"
-                className="shrink-0 text-xs font-medium text-primary hover:underline"
-                onClick={() => onGo(item.tab)}
-              >
-                {item.action}
-              </button>
+              {item.ai ? (
+                <button
+                  type="button"
+                  className="shrink-0 text-xs font-semibold text-violet-700 hover:underline"
+                  title="Написать черновик с ИИ"
+                  onClick={item.ai}
+                >
+                  ✦ С ИИ
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="shrink-0 text-xs font-medium text-primary hover:underline"
+                  onClick={() => onGo(item.tab)}
+                >
+                  {item.action}
+                </button>
+              )}
             </li>
           ))}
         </ul>

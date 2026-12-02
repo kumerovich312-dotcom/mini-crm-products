@@ -4,6 +4,7 @@ import { stat } from "node:fs/promises";
 
 import type { Pool, PoolClient } from "pg";
 
+import { isAiConfigured } from "@/lib/ai/openai";
 import { getPool } from "@/lib/db/pool";
 import { resolveMediaPath } from "@/lib/media";
 import { mediaPublicUrl } from "@/lib/media-client";
@@ -67,6 +68,8 @@ export type ProductFormData = {
   /** Shop currency for prices in the card and the client preview, e.g. "KGS". */
   currency: string;
   companyName: string;
+  /** "Написать с ИИ": ready, shown as not connected (no OpenAI key on the server), or hidden (no right). */
+  ai: "ready" | "not_configured" | null;
 };
 
 export type ProductEditData = {
@@ -432,6 +435,7 @@ export async function getProductFormData(): Promise<ActionResult<ProductFormData
       canViewHistory: can(role, "audit.view"),
       currency: company.rows[0]?.currency ?? "KGS",
       companyName: company.rows[0]?.name ?? "",
+      ai: can(role, "catalog.ai") ? (isAiConfigured() ? "ready" : "not_configured") : null,
       ...skuRule,
     };
   });

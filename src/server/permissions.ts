@@ -26,6 +26,8 @@ const PERMISSIONS = {
   "catalog.structure": ["owner", "admin"],
   /** Bulk import from Excel/CSV. */
   "catalog.import": ["owner", "admin"],
+  /** Description drafts from AI in the product card (paid OpenAI requests). */
+  "catalog.ai": ["owner", "admin", "manager", "storekeeper"],
   /** Label templates: size and what is printed. Printing labels is open to every role. */
   "labels.manage": ["owner", "admin", "manager", "storekeeper"],
   /** Company settings, Telegram connection, API access. */

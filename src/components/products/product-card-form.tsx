@@ -3,9 +3,25 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ChevronLeft, ChevronRight, Copy, ImageIcon, Loader2, Play, Plus, Printer, Save, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  ImageIcon,
+  Loader2,
+  Play,
+  Plus,
+  Printer,
+  Save,
+  Sparkles,
+  Undo2,
+  X,
+} from "lucide-react";
 
 import { CategoryPicker } from "@/components/catalog/category-picker";
+import { AiDescriptionDialog, type AiCardContext, type AiInsert } from "@/components/products/ai-description-dialog";
 import { productListNeighbours } from "@/components/products/list-navigation";
 import {
   CheckFlag,
@@ -50,6 +66,7 @@ import { getErrorMessage, logAppError } from "@/lib/errors";
 import { uploadMediaFile as storeMediaFile } from "@/lib/media-client";
 import { currencyLabel, formatAmount, formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { AI_ASK_MARK, countAskMarks, type AiDescriptionPart } from "@/modules/catalog/ai-description";
 import {
   SLUG_PATTERN,
   fieldAppliesToCategory,
@@ -142,6 +159,24 @@ type VisibilityState = {
 type HistoryState = { entries: ProductHistoryEntry[]; loading: boolean; error: string | null; loaded: boolean };
 
 type Flash = { notice?: string; error?: string };
+
+/** What the card had before an AI draft was inserted, for "Отменить вставку". */
+type AiUndo = {
+  texts: Pick<ProductFormState, "shortDescription" | "description" | "seoTitle" | "seoDescription">;
+  keywords: string[];
+  summary: string;
+};
+
+const AI_NOT_CONNECTED =
+  "ИИ не подключён: на сервере не задан ключ OpenAI. Добавьте OPENAI_API_KEY в .env.local и перезапустите приложение.";
+
+/** Where the first "[уточните]" is: the tab and the field to select it in. */
+const ASK_MARK_FIELDS: Array<{ key: keyof AiUndo["texts"]; tab: CardTab; elementId: string }> = [
+  { key: "description", tab: "description", elementId: "description" },
+  { key: "shortDescription", tab: "main", elementId: "short-description" },
+  { key: "seoTitle", tab: "seo", elementId: "seo-title" },
+  { key: "seoDescription", tab: "seo", elementId: "seo-description" },
+];
 
 function emptyForm(status: ProductStatus): ProductFormState {
   return {
@@ -321,6 +356,9 @@ export function ProductCardForm({
   });
   const [duplicating, setDuplicating] = useState(false);
   const [history, setHistory] = useState<HistoryState>({ entries: [], loading: false, error: null, loaded: false });
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiParts, setAiParts] = useState<AiDescriptionPart[] | undefined>(undefined);
+  const [aiUndo, setAiUndo] = useState<AiUndo | null>(null);
 
   const categories = useMemo(() => meta?.categories ?? [], [meta]);
   const customFieldDefinitions = useMemo(() => meta?.customFields ?? [], [meta]);
@@ -571,6 +609,77 @@ export function ProductCardForm({
     setKeywordInput("");
   }
 
+  // ---------------------------------------------------------------------------
+  // Description drafts from AI
+  // ---------------------------------------------------------------------------
+
+  function openAi(parts?: AiDescriptionPart[]) {
+    if (meta?.ai !== "ready") {
+      setPageError(AI_NOT_CONNECTED);
+      return;
+    }
+    setAiParts(parts);
+    setAiOpen(true);
+  }
+
+  /** The chosen parts of the draft go into the card; Save writes them, "Отменить вставку" takes them back. */
+  function applyAi(insert: AiInsert) {
+    const done: string[] = [];
+    if (insert.shortDescription !== undefined) done.push("краткое описание");
+    if (insert.description !== undefined) done.push("полное описание");
+    const newWords = (insert.keywords ?? []).filter(
+      (word) => !keywords.some((item) => item.toLowerCase() === word.toLowerCase()),
+    );
+    if (newWords.length > 0) {
+      done.push(`${newWords.length} ${plural(newWords.length, ["ключевое слово", "ключевых слова", "ключевых слов"])}`);
+    }
+    if (insert.seoTitle !== undefined || insert.seoDescription !== undefined) done.push("SEO-тексты");
+    if (done.length === 0) return;
+
+    // Two drafts in a row: "Отменить" goes back to the card before the first one.
+    setAiUndo((current) => ({
+      texts: current?.texts ?? {
+        shortDescription: form.shortDescription,
+        description: form.description,
+        seoTitle: form.seoTitle,
+        seoDescription: form.seoDescription,
+      },
+      keywords: current?.keywords ?? keywords,
+      summary: done.join(", "),
+    }));
+    setForm((current) => ({
+      ...current,
+      ...(insert.shortDescription !== undefined ? { shortDescription: insert.shortDescription } : {}),
+      ...(insert.description !== undefined ? { description: insert.description } : {}),
+      ...(insert.seoTitle !== undefined ? { seoTitle: insert.seoTitle } : {}),
+      ...(insert.seoDescription !== undefined ? { seoDescription: insert.seoDescription } : {}),
+    }));
+    if (newWords.length > 0) setKeywords((current) => [...current, ...newWords]);
+    setTab(insert.description !== undefined ? "description" : insert.shortDescription !== undefined || newWords.length > 0 ? "main" : "seo");
+  }
+
+  function undoAi() {
+    if (!aiUndo) return;
+    setForm((current) => ({ ...current, ...aiUndo.texts }));
+    setKeywords(aiUndo.keywords);
+    setAiUndo(null);
+  }
+
+  /** Opens the tab with the first "[уточните]" and selects it. */
+  function showAskMark() {
+    const place = ASK_MARK_FIELDS.find((item) => form[item.key].includes(AI_ASK_MARK));
+    if (!place) return;
+    setTab(place.tab);
+    window.setTimeout(() => {
+      const element = document.getElementById(place.elementId);
+      if (!(element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement)) return;
+      const start = element.value.indexOf(AI_ASK_MARK);
+      if (start === -1) return;
+      element.focus();
+      element.setSelectionRange(start, start + AI_ASK_MARK.length);
+    }, 50);
+  }
+
   function validateCustomFields() {
     const nextErrors: Record<string, string> = {};
     ownFields.forEach((field) => {
@@ -786,6 +895,12 @@ export function ProductCardForm({
     if (form.seoDescription.trim().length > MAX_SEO_DESCRIPTION_LENGTH) {
       return fail("SEO-описание — не длиннее 300 символов.", "seo");
     }
+    const askMarkPlace = ASK_MARK_FIELDS.find((item) => form[item.key].includes(AI_ASK_MARK));
+    if (askMarkPlace) {
+      fail(`В тексте осталось «${AI_ASK_MARK}»: впишите, чего не знал ИИ, или удалите эту строку.`);
+      showAskMark();
+      return;
+    }
 
     setIsSaving(true);
     try {
@@ -830,6 +945,7 @@ export function ProductCardForm({
 
       await loadData(true);
       invalidateHistory();
+      setAiUndo(null);
       showNotice("Сохранено");
     } catch (error) {
       logAppError("Product card save error", error);
@@ -882,6 +998,8 @@ export function ProductCardForm({
   const emptyOwnField = ownFields.find(
     (field) => field.field_type !== "boolean" && isEmptyCustomFieldValue(field, customFieldValues[field.id]),
   );
+  const aiReady = meta?.ai === "ready";
+  const openAiDefault = aiReady ? () => openAi() : undefined;
   const completeness: CompletenessItem[] = [
     { key: "photo", done: photos.length > 0, todo: "Нет фото", action: "Фото", tab: "media" },
     { key: "price", done: (priceValue ?? 0) > 0, todo: "Не указана цена", action: "Цена", tab: "main" },
@@ -891,6 +1009,7 @@ export function ProductCardForm({
       todo: "Нет краткого описания",
       action: "Написать",
       tab: "main",
+      ai: openAiDefault,
     },
     {
       key: "description",
@@ -898,6 +1017,7 @@ export function ProductCardForm({
       todo: "Нет полного описания",
       action: "Описание",
       tab: "description",
+      ai: openAiDefault,
     },
     ...(ownFields.some((field) => field.field_type !== "boolean")
       ? [
@@ -916,8 +1036,41 @@ export function ProductCardForm({
       todo: "Мало ключевых слов",
       action: "Добавить",
       tab: "main",
+      ai: openAiDefault,
     },
   ];
+
+  const askMarks = countAskMarks(form.shortDescription, form.description, form.seoTitle, form.seoDescription);
+  const aiContext: AiCardContext = {
+    name: form.name,
+    categoryId: form.categoryId,
+    categoryLabel: categoryPath.join(" › "),
+    characteristics: [
+      ...ownFields.flatMap((field) => {
+        const value = customFieldValues[field.id];
+        if (field.field_type === "boolean") return value === true ? [{ name: field.name, value: "да" }] : [];
+        const text = String(value ?? "").trim();
+        return text ? [{ name: field.name, value: field.unit ? `${text} ${field.unit}` : text }] : [];
+      }),
+      ...(variants.enabled
+        ? variants.axes.flatMap((axis) => {
+            const values = variants.values[axis] ?? [];
+            const field = customFieldDefinitions.find((item) => item.id === axis);
+            return field && values.length > 0 ? [{ name: field.name, value: values.join(", ") }] : [];
+          })
+        : []),
+    ],
+    price: priceValue !== null ? formatMoney(priceValue, currency) : "",
+    compareAtPrice: discount && oldPriceValue !== null ? formatMoney(oldPriceValue, currency) : "",
+    photoUrl: mainPhoto?.type === "photo" ? (mainPhoto.previewUrl ?? mainPhoto.fullUrl ?? null) : null,
+    current: {
+      short: form.shortDescription,
+      description: form.description,
+      keywords,
+      seoTitle: form.seoTitle,
+      seoDescription: form.seoDescription,
+    },
+  };
 
   const tabs: Array<{ id: CardTab; label: string; count?: number; warn?: boolean }> = [
     { id: "main", label: "Основное", warn: Object.values(customFieldErrors).some(Boolean) },
@@ -1048,6 +1201,32 @@ export function ProductCardForm({
           <button type="button" aria-label="Скрыть ошибку" className="shrink-0" onClick={() => setPageError(null)}>
             <X className="size-4" />
           </button>
+        </div>
+      ) : null}
+
+      {aiUndo ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-violet-100 bg-violet-50 px-4 py-2.5 text-sm text-violet-950">
+          <Sparkles className="size-4 shrink-0 text-violet-600" />
+          <span className="min-w-0 flex-1">
+            Вставлено из черновика ИИ: {aiUndo.summary}. Проверьте и сохраните.
+          </span>
+          <Button type="button" variant="outline" size="sm" className="bg-white" onClick={undoAi}>
+            <Undo2 />
+            Отменить вставку
+          </Button>
+        </div>
+      ) : null}
+
+      {askMarks > 0 ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-950">
+          <AlertTriangle className="size-4 shrink-0 text-amber-600" />
+          <span className="min-w-0 flex-1">
+            В тексте есть <b>{AI_ASK_MARK}</b> ({askMarks}) — впишите, чего не знал ИИ, или удалите эту строку. До этого
+            карточка не сохранится.
+          </span>
+          <Button type="button" variant="outline" size="sm" className="bg-white" onClick={showAskMark}>
+            Показать
+          </Button>
         </div>
       ) : null}
 
@@ -1582,11 +1761,30 @@ export function ProductCardForm({
 
             {tab === "description" ? (
               <div className="space-y-3">
-                <div>
-                  <h3 className="text-sm font-semibold">Полное описание</h3>
-                  <p className="text-xs text-muted-foreground">
-                    Для страницы товара на сайте и подробного ответа бота. Краткое описание — на вкладке «Основное».
-                  </p>
+                <div className="flex flex-wrap items-start gap-3">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-sm font-semibold">Полное описание</h3>
+                    <p className="text-xs text-muted-foreground">
+                      Для страницы товара на сайте и подробного ответа бота. Краткое описание — на вкладке «Основное».
+                    </p>
+                  </div>
+                  {meta.ai ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className={cn(
+                        "shrink-0",
+                        meta.ai === "ready"
+                          ? "border-violet-200 bg-violet-50 font-semibold text-violet-700 hover:bg-violet-100 hover:text-violet-800"
+                          : "text-muted-foreground",
+                      )}
+                      title={meta.ai === "ready" ? "Черновик описания, ключевых слов и SEO" : AI_NOT_CONNECTED}
+                      onClick={() => openAi()}
+                    >
+                      <Sparkles />
+                      {meta.ai === "ready" ? "Написать с ИИ" : "ИИ не подключён"}
+                    </Button>
+                  ) : null}
                 </div>
                 <RichTextEditor
                   id="description"
@@ -1710,6 +1908,16 @@ export function ProductCardForm({
           </div>
         </Card>
       </div>
+
+      {aiReady ? (
+        <AiDescriptionDialog
+          open={aiOpen}
+          onOpenChange={setAiOpen}
+          context={aiContext}
+          initialParts={aiParts}
+          onInsert={applyAi}
+        />
+      ) : null}
     </div>
   );
 }
