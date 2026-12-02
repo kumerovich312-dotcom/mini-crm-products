@@ -1,4 +1,5 @@
 import { getPool } from "@/lib/db/pool";
+import { searchProductIds, type ProductFieldFilter } from "@/modules/catalog/product-search";
 import { variantLabel } from "@/modules/catalog/variant-helpers";
 import type { CustomFieldType, MediaType, VariantOptions } from "@/types/database";
 
@@ -35,13 +36,26 @@ export type PublicVariant = {
 };
 
 export type PublicProductFilters = {
+  /** Words, SKU or barcode: word forms, typos and the shop's synonyms are found too. */
   query?: string;
   sku?: string;
   /** Exact barcode of the product or of one of its variants on sale. */
   barcode?: string;
+  /** Category name or code, with its subcategories. */
   category?: string;
+  /** Category id, with its subcategories. */
   categoryId?: string;
+  priceMin?: number | null;
+  priceMax?: number | null;
+  /** Characteristic key → wanted values: { size: ["42"] }. Sizes and colours count only in stock. */
+  fields?: Record<string, string[]>;
   limit: number;
+};
+
+export type PublicProductSearch = {
+  products: PublicProduct[];
+  /** No product has every word of the query: these have some of them. */
+  partial: boolean;
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -178,56 +192,55 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
   });
 }
 
-export async function findPublicProducts(companyId: string, filters: PublicProductFilters): Promise<PublicProduct[]> {
-  const params: unknown[] = [companyId];
-  const where = [VISIBLE];
-  const add = (value: unknown) => {
-    params.push(value);
-    return `$${params.length}`;
-  };
+/** Products the bot may offer: active, shown to the API, in stock; the best matches first. */
+export async function findPublicProducts(companyId: string, filters: PublicProductFilters): Promise<PublicProductSearch> {
+  if (filters.categoryId && !isUuid(filters.categoryId)) return { products: [], partial: false };
 
-  if (filters.sku) {
-    const sku = add(filters.sku.toLowerCase());
-    where.push(
-      `(lower(p.sku) = ${sku} or exists (
-         select 1 from product_variants v
-         where v.company_id = p.company_id and v.product_id = p.id and v.is_active and lower(v.sku) = ${sku}))`,
+  // Characteristics are named by their key in the API; only those shown to the API can filter.
+  const fieldFilters: ProductFieldFilter[] = [];
+  const wanted = Object.entries(filters.fields ?? {}).filter(([, values]) => values.length > 0);
+  if (wanted.length > 0) {
+    const fields = await getPool().query<{ id: string; key: string }>(
+      "select id, key from custom_fields where company_id = $1 and is_visible_in_api and key = any($2::text[])",
+      [companyId, wanted.map(([key]) => key)],
     );
+    const idByKey = new Map(fields.rows.map((field) => [field.key, field.id]));
+    for (const [key, values] of wanted) {
+      const fieldId = idByKey.get(key);
+      // An unknown characteristic can't be met.
+      if (!fieldId) return { products: [], partial: false };
+      fieldFilters.push({ fieldId, values });
+    }
   }
-  if (filters.barcode) {
-    const barcode = add(filters.barcode.replace(/\s+/g, ""));
-    where.push(
-      `exists (
-         select 1 from product_variants v
-         where v.company_id = p.company_id and v.product_id = p.id
-           and (v.is_active or v.options = '{}'::jsonb) and v.barcode = ${barcode})`,
-    );
-  }
-  if (filters.categoryId) {
-    if (!isUuid(filters.categoryId)) return [];
-    where.push(`p.category_id = ${add(filters.categoryId)}`);
-  }
-  if (filters.category) {
-    const needle = add(filters.category.toLowerCase());
-    where.push(`(position(${needle} in lower(c.name)) > 0 or position(${needle} in lower(c.code)) > 0)`);
-  }
-  if (filters.query) {
-    const needle = add(filters.query.toLowerCase());
-    where.push(
-      `position(${needle} in lower(concat_ws(' ', p.name, p.sku, coalesce(p.description, ''), array_to_string(p.keywords, ' ')))) > 0`,
-    );
-  }
+
+  const found = await searchProductIds(
+    companyId,
+    {
+      query: filters.query,
+      sku: filters.sku,
+      barcode: filters.barcode,
+      categoryId: filters.categoryId || null,
+      categoryText: filters.category,
+      publicOnly: true,
+      priceMin: filters.priceMin,
+      priceMax: filters.priceMax,
+      fields: fieldFilters,
+      variantsInStock: true,
+    },
+    { limit: filters.limit, inStockFirst: true },
+  );
+  if (found.ids.length === 0) return { products: [], partial: false };
 
   const result = await getPool().query<ProductRow>(
     `select ${PRODUCT_COLUMNS}
      from products p
      left join categories c on c.id = p.category_id and c.company_id = p.company_id
-     where ${where.join(" and ")}
-     order by p.updated_at desc
-     limit ${add(filters.limit)}`,
-    params,
+     where p.company_id = $1 and p.id = any($2::uuid[])`,
+    [companyId, found.ids],
   );
-  return attachDetails(companyId, result.rows);
+  const byId = new Map(result.rows.map((row) => [row.id, row]));
+  const rows = found.ids.map((id) => byId.get(id)).filter((row): row is ProductRow => Boolean(row));
+  return { products: await attachDetails(companyId, rows), partial: found.partial };
 }
 
 export async function getPublicProduct(companyId: string, id: string): Promise<PublicProduct | null> {

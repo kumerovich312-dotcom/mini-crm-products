@@ -1,4 +1,5 @@
 import {
+  ArrowLeftRight,
   Bot,
   Boxes,
   FileSpreadsheet,
@@ -60,6 +61,13 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       { id: "categories", href: "/dashboard/categories", label: "Категории", icon: FolderTree },
       { id: "fields", href: "/dashboard/custom-fields", label: "Характеристики", icon: SlidersHorizontal },
+      {
+        id: "synonyms",
+        href: "/dashboard/synonyms",
+        label: "Синонимы",
+        icon: ArrowLeftRight,
+        permission: "catalog.structure",
+      },
       // Printing is open to everyone; the menu item is for those who set the labels up.
       { id: "labels", href: "/dashboard/labels", label: "Этикетки", icon: Tag, permission: "labels.manage" },
       {

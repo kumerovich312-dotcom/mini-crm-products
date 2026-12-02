@@ -3,6 +3,14 @@
 import { getPool } from "@/lib/db/pool";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { recordAudit } from "@/server/audit";
+import { MAX_LABEL_PRODUCTS } from "@/modules/catalog/label-templates";
+import {
+  searchProductIds,
+  type ProductFieldFilter,
+  type ProductSearchFilters,
+  type ProductStockFilter,
+} from "@/modules/catalog/product-search";
+import { MAX_SEARCH_QUERY_LENGTH, PRODUCTS_PAGE_SIZE } from "@/modules/catalog/search-limits";
 import { listCategories, listCustomFields } from "@/modules/catalog/queries";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
 import { variantLabel } from "@/modules/catalog/variant-helpers";
@@ -12,31 +20,61 @@ import type {
   Product,
   ProductCustomValue,
   ProductMedia,
+  ProductStatus,
   VariantOptions,
 } from "@/types/database";
 
-/** Variants of a product: how many sizes, colours… and which ones, and every barcode (for search). */
+/** Variants of a product: how many sizes, colours… and which ones. */
 export type ProductVariantSummary = {
   productId: string;
   /** 0 for a product without variants. */
   count: number;
   /** "38, 39, 40" or "38 / чёрный, 39 / чёрный". */
   labels: string[];
-  skus: string[];
-  /** One for a product without variants, one per variant otherwise. */
-  barcodes: string[];
 };
 
-export type ProductsPageData = {
-  products: Product[];
+/** What the products list needs once: categories and characteristics for the filters. */
+export type ProductsCatalogData = {
   categories: Category[];
   customFields: CustomField[];
+  /** All products of the company, whatever the filters. */
+  productCount: number;
+};
+
+/** Filters of the products list, as the page sends them. */
+export type ProductsListFilters = {
+  query?: string;
+  categoryId?: string;
+  status?: string;
+  /** in_stock: more than 3; low_stock: 1–3; out_of_stock: none. */
+  stock?: string;
+  priceMin?: number | null;
+  priceMax?: number | null;
+  /** Characteristic values (sizes, colours…): one of the values per characteristic. */
+  fields?: ProductFieldFilter[];
+};
+
+export type ProductsListPage = {
+  products: Product[];
+  total: number;
+  /** No product has every word of the search: these have some of them. */
+  partial: boolean;
   media: ProductMedia[];
-  customValues: ProductCustomValue[];
   variants: ProductVariantSummary[];
 };
 
+export type ProductsExportData = {
+  products: Product[];
+  media: ProductMedia[];
+  customValues: ProductCustomValue[];
+};
+
+/** More than this is too much for a file built in the browser. */
+const MAX_EXPORT_PRODUCTS = 20_000;
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const STATUSES: ProductStatus[] = ["active", "hidden", "out_of_stock", "draft"];
+const STOCK_FILTERS: Record<string, ProductStockFilter> = { in_stock: "plenty", low_stock: "low", out_of_stock: "none" };
 
 function cleanProductId(value: unknown) {
   const id = String(value ?? "").trim();
@@ -44,73 +82,157 @@ function cleanProductId(value: unknown) {
   return id;
 }
 
+function cleanPrice(value: unknown) {
+  if (value === null || value === undefined || value === "") return null;
+  const price = Number(value);
+  if (!Number.isFinite(price) || price < 0) throw new ActionError("Цена в фильтре должна быть числом не меньше нуля.");
+  return price;
+}
+
+/** The page's filters, checked: they come from the browser. */
+function cleanFilters(input: ProductsListFilters | undefined): ProductSearchFilters {
+  const filters = input ?? {};
+  const categoryId = String(filters.categoryId ?? "").trim();
+  if (categoryId && !UUID_PATTERN.test(categoryId)) throw new ActionError("Категория не найдена.");
+  const status = String(filters.status ?? "");
+  const stock = String(filters.stock ?? "");
+  const fields = Array.isArray(filters.fields) ? filters.fields.slice(0, 10) : [];
+
+  return {
+    query: String(filters.query ?? "").slice(0, MAX_SEARCH_QUERY_LENGTH),
+    categoryId: categoryId || null,
+    statuses: STATUSES.includes(status as ProductStatus) ? [status as ProductStatus] : null,
+    stock: STOCK_FILTERS[stock] ?? null,
+    priceMin: cleanPrice(filters.priceMin),
+    priceMax: cleanPrice(filters.priceMax),
+    fields: fields.map((field) => {
+      const fieldId = String(field?.fieldId ?? "");
+      if (!UUID_PATTERN.test(fieldId)) throw new ActionError("Характеристика не найдена.");
+      const values = Array.isArray(field.values) ? field.values : [];
+      return { fieldId, values: values.slice(0, 50).map((value) => String(value).slice(0, 200)) };
+    }),
+  };
+}
+
 async function productExists(id: string, companyId: string) {
   const result = await getPool().query("select 1 from products where id = $1 and company_id = $2", [id, companyId]);
   return result.rowCount === 1;
 }
 
-/** Everything the products table shows: products, categories, custom fields, media and field values. */
-export async function loadProductsPage(): Promise<ActionResult<ProductsPageData>> {
-  return runAction("Products list error", async () => {
-    const { companyId } = await requireCompany();
-    const pool = getPool();
+/** Products by id, in the order of the ids. */
+async function productsInOrder(companyId: string, ids: string[]) {
+  if (ids.length === 0) return [];
+  const result = await getPool().query<Product>(
+    "select * from products where company_id = $1 and id = any($2::uuid[])",
+    [companyId, ids],
+  );
+  const byId = new Map(result.rows.map((product) => [product.id, product]));
+  return ids.map((id) => byId.get(id)).filter((product): product is Product => Boolean(product));
+}
 
-    const [products, categories, customFields, media, customValues, variantRows] = await Promise.all([
-      pool.query<Product>("select * from products where company_id = $1 order by updated_at desc", [companyId]),
+async function productMedia(companyId: string, ids: string[]) {
+  if (ids.length === 0) return [];
+  const result = await getPool().query<ProductMedia>(
+    `select * from product_media
+     where company_id = $1 and product_id = any($2::uuid[])
+     order by sort_order asc, created_at asc`,
+    [companyId, ids],
+  );
+  return result.rows;
+}
+
+async function variantSummaries(companyId: string, ids: string[]): Promise<ProductVariantSummary[]> {
+  if (ids.length === 0) return [];
+  const [variants, fields] = await Promise.all([
+    getPool().query<{ product_id: string; options: VariantOptions }>(
+      `select product_id, options
+       from product_variants
+       where company_id = $1 and product_id = any($2::uuid[]) and options <> '{}'::jsonb
+       order by product_id, sort_order, sku`,
+      [companyId, ids],
+    ),
+    listCustomFields(companyId),
+  ]);
+  const axisOrder = fields.map((field) => field.id);
+  const summaries = new Map<string, ProductVariantSummary>();
+  for (const row of variants.rows) {
+    const summary = summaries.get(row.product_id) ?? { productId: row.product_id, count: 0, labels: [] };
+    summary.count += 1;
+    summary.labels.push(variantLabel(row.options, axisOrder));
+    summaries.set(row.product_id, summary);
+  }
+  return [...summaries.values()];
+}
+
+/** Categories and characteristics for the filters of the products list. */
+export async function loadProductsCatalog(): Promise<ActionResult<ProductsCatalogData>> {
+  return runAction("Products catalog error", async () => {
+    const { companyId } = await requireCompany();
+    const [categories, customFields, count] = await Promise.all([
       listCategories(companyId),
       listCustomFields(companyId),
-      pool.query<ProductMedia>(
-        `select m.*
-         from product_media m
-         join products p on p.id = m.product_id and p.company_id = m.company_id
-         where m.company_id = $1
-         order by m.sort_order asc, m.created_at asc`,
-        [companyId],
-      ),
-      pool.query<ProductCustomValue>(
-        `select v.*
-         from product_custom_values v
-         join products p on p.id = v.product_id and p.company_id = v.company_id
-         join custom_fields f on f.id = v.custom_field_id and f.company_id = v.company_id
-         where v.company_id = $1`,
-        [companyId],
-      ),
-      pool.query<{ product_id: string; options: VariantOptions; sku: string; barcode: string }>(
-        `select product_id, options, sku, barcode
-         from product_variants
-         where company_id = $1
-         order by product_id, sort_order, sku`,
-        [companyId],
-      ),
+      getPool().query<{ count: number }>("select count(*)::int as count from products where company_id = $1", [companyId]),
     ]);
+    return { categories, customFields, productCount: count.rows[0]?.count ?? 0 };
+  });
+}
 
-    const axisOrder = customFields.map((field) => field.id);
-    const summaries = new Map<string, ProductVariantSummary>();
-    for (const row of variantRows.rows) {
-      const summary = summaries.get(row.product_id) ?? {
-        productId: row.product_id,
-        count: 0,
-        labels: [],
-        skus: [],
-        barcodes: [],
-      };
-      summary.barcodes.push(row.barcode);
-      if (Object.keys(row.options).length > 0) {
-        summary.count += 1;
-        summary.labels.push(variantLabel(row.options, axisOrder));
-        summary.skus.push(row.sku);
-      }
-      summaries.set(row.product_id, summary);
+/** One page of the products list: search, filters, the newest changes first (or the best matches). */
+export async function searchProductsList(
+  input: ProductsListFilters,
+  page: number,
+): Promise<ActionResult<ProductsListPage>> {
+  return runAction("Products list error", async () => {
+    const { companyId } = await requireCompany();
+    const filters = cleanFilters(input);
+    const pageNumber = Number.isInteger(page) && page > 0 ? Math.min(page, 100_000) : 1;
+
+    const found = await searchProductIds(companyId, filters, {
+      limit: PRODUCTS_PAGE_SIZE,
+      offset: (pageNumber - 1) * PRODUCTS_PAGE_SIZE,
+    });
+    const [products, media, variants] = await Promise.all([
+      productsInOrder(companyId, found.ids),
+      productMedia(companyId, found.ids),
+      variantSummaries(companyId, found.ids),
+    ]);
+    return { products, total: found.total, partial: found.partial, media, variants };
+  });
+}
+
+/** Ids of the listed products for printing their labels; total tells when there are too many. */
+export async function listProductIdsForLabels(
+  input: ProductsListFilters,
+): Promise<ActionResult<{ ids: string[]; total: number }>> {
+  return runAction("Products labels list error", async () => {
+    const { companyId } = await requireCompany();
+    const found = await searchProductIds(companyId, cleanFilters(input), { limit: MAX_LABEL_PRODUCTS });
+    return { ids: found.ids, total: found.total };
+  });
+}
+
+/** Every listed product with its photos and characteristic values, for the CSV / Excel export. */
+export async function loadProductsExport(input: ProductsListFilters): Promise<ActionResult<ProductsExportData>> {
+  return runAction("Products export error", async () => {
+    const { companyId } = await requireCompany();
+    const found = await searchProductIds(companyId, cleanFilters(input), { limit: MAX_EXPORT_PRODUCTS });
+    if (found.total > MAX_EXPORT_PRODUCTS) {
+      throw new ActionError(
+        `В списке ${found.total.toLocaleString("ru-RU")} товаров, за раз выгружается не больше ` +
+          `${MAX_EXPORT_PRODUCTS.toLocaleString("ru-RU")}. Сузьте список фильтрами.`,
+      );
     }
-
-    return {
-      products: products.rows,
-      categories,
-      customFields,
-      media: media.rows,
-      customValues: customValues.rows,
-      variants: [...summaries.values()],
-    };
+    const [products, media, customValues] = await Promise.all([
+      productsInOrder(companyId, found.ids),
+      productMedia(companyId, found.ids),
+      found.ids.length === 0
+        ? Promise.resolve({ rows: [] as ProductCustomValue[] })
+        : getPool().query<ProductCustomValue>(
+            "select * from product_custom_values where company_id = $1 and product_id = any($2::uuid[])",
+            [companyId, found.ids],
+          ),
+    ]);
+    return { products, media, customValues: customValues.rows };
   });
 }
 

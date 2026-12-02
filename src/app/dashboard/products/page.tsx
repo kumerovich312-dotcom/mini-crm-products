@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ExcelJS from "exceljs";
 import { unparse } from "papaparse";
 import {
@@ -31,16 +31,21 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { cn } from "@/lib/utils";
-import { categorySelectOptions, categoryWithDescendants } from "@/modules/catalog/category-tree";
+import { categorySelectOptions, fieldAppliesToCategory } from "@/modules/catalog/category-tree";
 import { MAX_LABEL_PRODUCTS } from "@/modules/catalog/label-templates";
+import { MAX_SEARCH_QUERY_LENGTH, PRODUCTS_PAGE_SIZE } from "@/modules/catalog/search-limits";
 import { formatQuantity } from "@/modules/catalog/variant-helpers";
 import type { Category, CustomField, Product, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 
 import {
   deleteProduct as deleteProductAction,
-  loadProductsPage,
+  listProductIdsForLabels,
+  loadProductsCatalog,
+  loadProductsExport,
+  searchProductsList,
   setProductApiVisibility,
   setProductHidden,
+  type ProductsListFilters,
   type ProductVariantSummary,
 } from "@/modules/catalog/products.actions";
 
@@ -111,6 +116,30 @@ function getCustomFieldValue(field: CustomField, value: ProductCustomValue) {
   return value.value_text ?? "";
 }
 
+function fieldOptions(field: CustomField): string[] {
+  return Array.isArray(field.options) ? field.options.filter((item): item is string => typeof item === "string") : [];
+}
+
+/**
+ * The text after the user stops typing for a moment: one search per pause, not per key.
+ * A cleared field ("Сбросить") applies at once.
+ */
+function useDebouncedText(value: string, delayMs: number) {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return value === "" ? value : debounced;
+}
+
+function parsePriceFilter(value: string) {
+  const normalized = value.replace(/\s+/g, "").replace(",", ".");
+  if (!normalized) return null;
+  const price = Number(normalized);
+  return Number.isFinite(price) && price >= 0 ? price : null;
+}
+
 function getApiBadge(product: Product) {
   if (product.stock <= 0) {
     return { label: "Нет остатка", className: "bg-slate-100 text-slate-700" };
@@ -146,32 +175,102 @@ function getRowClassName(product: Product) {
 export default function ProductsPage() {
   const router = useRouter();
   const [products, setProducts] = useState<Product[]>([]);
+  const [total, setTotal] = useState(0);
+  const [isPartial, setIsPartial] = useState(false);
+  const [productCount, setProductCount] = useState(0);
   const [categories, setCategories] = useState<Category[]>([]);
   const [customFields, setCustomFields] = useState<CustomField[]>([]);
-  const [customValues, setCustomValues] = useState<ProductCustomValue[]>([]);
   const [mediaByProductId, setMediaByProductId] = useState<Map<string, ProductMedia[]>>(new Map());
   const [variantsByProductId, setVariantsByProductId] = useState<Map<string, ProductVariantSummary>>(new Map());
   const [isLoading, setIsLoading] = useState(true);
+  const [isCatalogLoading, setIsCatalogLoading] = useState(true);
+  const [isExporting, setIsExporting] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [status, setStatus] = useState("");
   const [stockFilter, setStockFilter] = useState("");
+  const [priceMin, setPriceMin] = useState("");
+  const [priceMax, setPriceMax] = useState("");
+  const [fieldFilters, setFieldFilters] = useState<Record<string, string>>({});
+  const [pageState, setPageState] = useState({ filtersKey: "", page: 1 });
+  const [reloadCount, setReloadCount] = useState(0);
   const [productPendingDelete, setProductPendingDelete] = useState<Product | null>(null);
   const [isDeletingProduct, setIsDeletingProduct] = useState(false);
+  const lastRequest = useRef(0);
 
-  const loadData = useCallback(async () => {
+  const loadCatalog = useCallback(async () => {
+    setIsCatalogLoading(true);
+    const result = await loadProductsCatalog();
+    if (result.ok) {
+      setCategories(result.data.categories);
+      setCustomFields(result.data.customFields);
+      setProductCount(result.data.productCount);
+    } else {
+      setPageError(result.error);
+    }
+    setIsCatalogLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  const categoryOptions = useMemo(() => categorySelectOptions(categories), [categories]);
+  const categoryMap = useMemo(
+    () => new Map(categoryOptions.map((option) => [option.id, option.path])),
+    [categoryOptions],
+  );
+  // List characteristics (sizes, colours…) as filters: those of the chosen category, or all.
+  const filterFields = useMemo(
+    () =>
+      customFields.filter(
+        (field) =>
+          field.field_type === "select" &&
+          fieldOptions(field).length > 0 &&
+          (!categoryId || fieldAppliesToCategory(field, categoryId, categories)),
+      ),
+    [categories, categoryId, customFields],
+  );
+
+  // Typing waits for a pause; the selects apply at once.
+  const searchedQuery = useDebouncedText(query.trim(), 300);
+  const searchedPriceMin = useDebouncedText(priceMin, 400);
+  const searchedPriceMax = useDebouncedText(priceMax, 400);
+  const filters = useMemo<ProductsListFilters>(
+    () => ({
+      query: searchedQuery,
+      categoryId,
+      status,
+      stock: stockFilter,
+      priceMin: parsePriceFilter(searchedPriceMin),
+      priceMax: parsePriceFilter(searchedPriceMax),
+      fields: filterFields
+        .filter((field) => fieldFilters[field.id])
+        .map((field) => ({ fieldId: field.id, values: [fieldFilters[field.id]] })),
+    }),
+    [categoryId, fieldFilters, filterFields, searchedPriceMax, searchedPriceMin, searchedQuery, status, stockFilter],
+  );
+  const filtersKey = useMemo(() => JSON.stringify(filters), [filters]);
+  // Other filters start again from the first page.
+  const page = pageState.filtersKey === filtersKey ? pageState.page : 1;
+  const pageCount = Math.max(1, Math.ceil(total / PRODUCTS_PAGE_SIZE));
+  const isFiltered =
+    Boolean(query.trim() || categoryId || status || stockFilter || priceMin || priceMax) ||
+    filterFields.some((field) => fieldFilters[field.id]);
+
+  const loadList = useCallback(async () => {
+    const request = ++lastRequest.current;
     setIsLoading(true);
-    setPageError(null);
-
-    const result = await loadProductsPage();
+    const result = await searchProductsList(filters, page);
+    // A newer search was started meanwhile: its answer wins.
+    if (request !== lastRequest.current) return;
 
     if (!result.ok) {
       setPageError(result.error);
       setProducts([]);
-      setCategories([]);
-      setCustomFields([]);
-      setCustomValues([]);
+      setTotal(0);
+      setIsPartial(false);
       setMediaByProductId(new Map());
       setVariantsByProductId(new Map());
       setIsLoading(false);
@@ -179,72 +278,28 @@ export default function ProductsPage() {
     }
 
     const nextMediaByProductId = new Map<string, ProductMedia[]>();
-
     result.data.media.forEach((mediaItem) => {
       const productMedia = nextMediaByProductId.get(mediaItem.product_id) ?? [];
       productMedia.push(mediaItem);
       nextMediaByProductId.set(mediaItem.product_id, productMedia);
     });
 
+    setPageError(null);
     setProducts(result.data.products);
-    setCategories(result.data.categories);
-    setCustomFields(result.data.customFields);
+    setTotal(result.data.total);
+    setIsPartial(result.data.partial);
     setMediaByProductId(nextMediaByProductId);
-    setCustomValues(result.data.customValues);
     setVariantsByProductId(new Map(result.data.variants.map((summary) => [summary.productId, summary])));
     setIsLoading(false);
-  }, []);
+  }, [filters, page]);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    void loadList();
+  }, [loadList, reloadCount]);
 
-  const categoryOptions = useMemo(() => categorySelectOptions(categories), [categories]);
-  const categoryMap = useMemo(
-    () => new Map(categoryOptions.map((option) => [option.id, option.path])),
-    [categoryOptions],
-  );
-  // A parent category in the filter also shows products of its subcategories.
-  const categoryFilterIds = useMemo(
-    () => (categoryId ? categoryWithDescendants(categories, categoryId) : null),
-    [categories, categoryId],
-  );
-
-  const customValuesByProductId = useMemo(() => {
-    const nextValues = new Map<string, ProductCustomValue[]>();
-
-    customValues.forEach((value) => {
-      const productValues = nextValues.get(value.product_id) ?? [];
-      productValues.push(value);
-      nextValues.set(value.product_id, productValues);
-    });
-
-    return nextValues;
-  }, [customValues]);
-
-  const filteredProducts = useMemo(() => {
-    const normalizedQuery = query.trim().toLowerCase();
-
-    return products.filter((product) => {
-      const matchesQuery =
-        !normalizedQuery ||
-        product.name.toLowerCase().includes(normalizedQuery) ||
-        product.sku.toLowerCase().includes(normalizedQuery) ||
-        product.keywords.some((keyword) => keyword.toLowerCase().includes(normalizedQuery)) ||
-        (variantsByProductId.get(product.id)?.skus ?? []).some((sku) => sku.toLowerCase().includes(normalizedQuery)) ||
-        (variantsByProductId.get(product.id)?.barcodes ?? []).some((code) => code.includes(normalizedQuery.replace(/\s+/g, "")));
-
-      const matchesCategory = !categoryFilterIds || (product.category_id !== null && categoryFilterIds.has(product.category_id));
-      const matchesStatus = !status || product.status === status;
-      const matchesStock =
-        !stockFilter ||
-        (stockFilter === "in_stock" && product.stock > 3) ||
-        (stockFilter === "low_stock" && product.stock > 0 && product.stock <= 3) ||
-        (stockFilter === "out_of_stock" && product.stock === 0);
-
-      return matchesQuery && matchesCategory && matchesStatus && matchesStock;
-    });
-  }, [categoryFilterIds, products, query, status, stockFilter, variantsByProductId]);
+  function goToPage(nextPage: number) {
+    setPageState({ filtersKey, page: Math.min(Math.max(1, nextPage), pageCount) });
+  }
 
   function replaceProduct(updatedProduct: Product) {
     setProducts((current) => current.map((item) => (item.id === updatedProduct.id ? updatedProduct : item)));
@@ -296,15 +351,10 @@ export default function ProductsPage() {
       return;
     }
 
-    setProducts((current) => current.filter((item) => item.id !== product.id));
-    setMediaByProductId((current) => {
-      const nextMedia = new Map(current);
-      nextMedia.delete(product.id);
-      return nextMedia;
-    });
-    setCustomValues((current) => current.filter((value) => value.product_id !== product.id));
+    setProductCount((current) => Math.max(0, current - 1));
     setProductPendingDelete(null);
     setIsDeletingProduct(false);
+    setReloadCount((current) => current + 1);
   }
 
   function resetFilters() {
@@ -312,14 +362,35 @@ export default function ProductsPage() {
     setCategoryId("");
     setStatus("");
     setStockFilter("");
+    setPriceMin("");
+    setPriceMax("");
+    setFieldFilters({});
   }
 
-  function buildExportRows() {
-    return filteredProducts.map((product) => {
-      const productMedia = mediaByProductId.get(product.id) ?? [];
+  /** The filters as on screen now, without waiting for the pause after typing. */
+  function currentFilters(): ProductsListFilters {
+    return {
+      ...filters,
+      query: query.trim(),
+      priceMin: parsePriceFilter(priceMin),
+      priceMax: parsePriceFilter(priceMax),
+    };
+  }
+
+  function buildExportRows(exportProducts: Product[], media: ProductMedia[], customValues: ProductCustomValue[]) {
+    const mediaByProduct = new Map<string, ProductMedia[]>();
+    media.forEach((item) => mediaByProduct.set(item.product_id, [...(mediaByProduct.get(item.product_id) ?? []), item]));
+    const valuesByProduct = new Map<string, ProductCustomValue[]>();
+    customValues.forEach((value) =>
+      valuesByProduct.set(value.product_id, [...(valuesByProduct.get(value.product_id) ?? []), value]),
+    );
+
+    return exportProducts.map((product) => {
+      const productMedia = mediaByProduct.get(product.id) ?? [];
       const firstPhoto = productMedia.find((item) => item.media_type === "photo");
-      const productCustomValues = customValuesByProductId.get(product.id) ?? [];
-      const customValuesByFieldId = new Map(productCustomValues.map((value) => [value.custom_field_id, value]));
+      const customValuesByFieldId = new Map(
+        (valuesByProduct.get(product.id) ?? []).map((value) => [value.custom_field_id, value]),
+      );
       const row: Record<string, string | number | boolean> = {
         SKU: product.sku,
         Название: product.name,
@@ -334,8 +405,11 @@ export default function ProductsPage() {
         "Дата обновления": formatDate(product.updated_at),
       };
 
+      // Values of characteristics the product's category doesn't have stay hidden here too.
       customFields.forEach((field) => {
-        const value = customValuesByFieldId.get(field.id);
+        const value = fieldAppliesToCategory(field, product.category_id, categories)
+          ? customValuesByFieldId.get(field.id)
+          : undefined;
         row[field.name || field.key] = value ? getCustomFieldValue(field, value) : "";
       });
 
@@ -346,28 +420,61 @@ export default function ProductsPage() {
     });
   }
 
-  /** Opens the label page for the products in the list as filtered now. */
-  function printFilteredLabels() {
-    if (filteredProducts.length > MAX_LABEL_PRODUCTS) {
+  /** Opens the label page for the products in the list as filtered now (every page of it). */
+  async function printFilteredLabels() {
+    setPageError(null);
+    if (total > MAX_LABEL_PRODUCTS) {
       setPageError(
-        `Для печати этикеток выберите не больше ${MAX_LABEL_PRODUCTS} товаров: сейчас в списке ${filteredProducts.length}. ` +
+        `Для печати этикеток выберите не больше ${MAX_LABEL_PRODUCTS} товаров: сейчас в списке ${total}. ` +
           "Сузьте список фильтрами или поиском.",
       );
       return;
     }
-    const ids = filteredProducts.map((product) => product.id).join(",");
-    window.open(`/print/labels?products=${ids}`, "_blank", "noopener");
+    // The whole list is on this page: no need to ask the server.
+    if (total <= products.length) {
+      window.open(`/print/labels?products=${products.map((product) => product.id).join(",")}`, "_blank", "noopener");
+      return;
+    }
+
+    // Opened at once, while the click still counts, so that the browser doesn't block it.
+    const labelsWindow = window.open("about:blank", "_blank");
+    const result = await listProductIdsForLabels(currentFilters());
+    if (!result.ok || result.data.total > MAX_LABEL_PRODUCTS || result.data.ids.length === 0) {
+      labelsWindow?.close();
+      setPageError(
+        !result.ok
+          ? result.error
+          : result.data.ids.length === 0
+            ? "В списке нет товаров."
+            : `Для печати этикеток выберите не больше ${MAX_LABEL_PRODUCTS} товаров: сейчас в списке ${result.data.total}.`,
+      );
+      return;
+    }
+    const url = `/print/labels?products=${result.data.ids.join(",")}`;
+    if (labelsWindow) {
+      labelsWindow.opener = null;
+      labelsWindow.location.href = url;
+    } else {
+      window.location.href = url;
+    }
   }
 
   async function exportProducts(format: ExportFormat) {
     setPageError(null);
+    setIsExporting(true);
+    const result = await loadProductsExport(currentFilters());
+    setIsExporting(false);
 
-    if (filteredProducts.length === 0) {
+    if (!result.ok) {
+      setPageError(result.error);
+      return;
+    }
+    if (result.data.products.length === 0) {
       setPageError("Нет товаров для экспорта");
       return;
     }
 
-    const rows = buildExportRows();
+    const rows = buildExportRows(result.data.products, result.data.media, result.data.customValues);
     const fileDate = getExportDate();
 
     if (format === "csv") {
@@ -407,19 +514,19 @@ export default function ProductsPage() {
                 Импорт
               </Link>
             </Button>
-            <Button variant="outline" onClick={() => void exportProducts("csv")}>
-              <Download />
+            <Button variant="outline" disabled={isExporting} onClick={() => void exportProducts("csv")}>
+              {isExporting ? <Loader2 className="animate-spin" /> : <Download />}
               Экспорт CSV
             </Button>
-            <Button variant="outline" onClick={() => void exportProducts("xlsx")}>
-              <Download />
+            <Button variant="outline" disabled={isExporting} onClick={() => void exportProducts("xlsx")}>
+              {isExporting ? <Loader2 className="animate-spin" /> : <Download />}
               Экспорт Excel
             </Button>
             <Button
               variant="outline"
-              disabled={isLoading || filteredProducts.length === 0}
+              disabled={isLoading || total === 0}
               title="Этикетки со штрих-кодом для товаров в списке (с учётом фильтров)"
-              onClick={printFilteredLabels}
+              onClick={() => void printFilteredLabels()}
             >
               <Printer />
               Этикетки
@@ -442,14 +549,17 @@ export default function ProductsPage() {
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 className="pl-9"
-                placeholder="Название, артикул или штрих-код"
+                placeholder="Название, артикул, штрих-код, размер или цвет"
+                aria-label="Поиск товаров"
+                maxLength={MAX_SEARCH_QUERY_LENGTH}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
             </div>
             <select
               className={cn(filterSelectClass, "w-auto min-w-40 flex-[1_1_12rem] sm:flex-[0_1_12rem]")}
-              disabled={isLoading}
+              disabled={isCatalogLoading}
+              aria-label="Категория"
               value={categoryId}
               onChange={(event) => setCategoryId(event.target.value)}
             >
@@ -462,7 +572,7 @@ export default function ProductsPage() {
             </select>
             <select
               className={cn(filterSelectClass, "w-auto min-w-40 flex-[1_1_12rem] sm:flex-[0_1_12rem]")}
-              disabled={isLoading}
+              aria-label="Статус"
               value={status}
               onChange={(event) => setStatus(event.target.value)}
             >
@@ -474,7 +584,7 @@ export default function ProductsPage() {
             </select>
             <select
               className={cn(filterSelectClass, "w-auto min-w-40 flex-[1_1_12rem] sm:flex-[0_1_12rem]")}
-              disabled={isLoading}
+              aria-label="Наличие"
               value={stockFilter}
               onChange={(event) => setStockFilter(event.target.value)}
             >
@@ -483,11 +593,50 @@ export default function ProductsPage() {
               <option value="low_stock">Мало в наличии</option>
               <option value="out_of_stock">Нет в наличии</option>
             </select>
-            <Button variant="outline" onClick={resetFilters}>
+            <div className="flex flex-[1_1_12rem] items-center gap-1 sm:flex-[0_1_14rem]">
+              <Input
+                inputMode="decimal"
+                placeholder="Цена от"
+                aria-label="Цена от"
+                value={priceMin}
+                onChange={(event) => setPriceMin(event.target.value)}
+              />
+              <span className="text-muted-foreground">–</span>
+              <Input
+                inputMode="decimal"
+                placeholder="до"
+                aria-label="Цена до"
+                value={priceMax}
+                onChange={(event) => setPriceMax(event.target.value)}
+              />
+            </div>
+            {filterFields.map((field) => (
+              <select
+                key={field.id}
+                className={cn(filterSelectClass, "w-auto min-w-40 flex-[1_1_12rem] sm:flex-[0_1_12rem]")}
+                aria-label={field.name}
+                value={fieldFilters[field.id] ?? ""}
+                onChange={(event) => setFieldFilters((current) => ({ ...current, [field.id]: event.target.value }))}
+              >
+                <option value="">{field.name}: любой</option>
+                {fieldOptions(field).map((option) => (
+                  <option key={option} value={option}>
+                    {field.name}: {option}
+                  </option>
+                ))}
+              </select>
+            ))}
+            <Button variant="outline" disabled={!isFiltered} onClick={resetFilters}>
               <RotateCcw />
               Сбросить
             </Button>
           </div>
+
+          {isPartial && total > 0 ? (
+            <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              Товаров, где есть все слова запроса, нет. Показаны товары, где совпала часть слов.
+            </p>
+          ) : null}
 
           <div className="mt-4 overflow-hidden rounded-lg border">
             <div className="overflow-x-auto">
@@ -508,7 +657,7 @@ export default function ProductsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {isLoading ? (
+                  {isLoading && products.length === 0 ? (
                     <tr>
                       <td className="px-4 py-10 text-center text-muted-foreground" colSpan={11}>
                         <span className="inline-flex items-center gap-2">
@@ -518,19 +667,19 @@ export default function ProductsPage() {
                       </td>
                     </tr>
                   ) : null}
-                  {!isLoading && filteredProducts.length === 0 ? (
+                  {!isLoading && products.length === 0 ? (
                     <tr>
                       <td className="px-4 py-10" colSpan={11}>
                         <EmptyState
                           icon={PackageOpen}
-                          title={products.length === 0 ? "Товары пока не добавлены" : "Товары не найдены"}
+                          title={productCount === 0 && !isFiltered ? "Товары пока не добавлены" : "Товары не найдены"}
                           description="Измените поиск или фильтры, либо добавьте первый товар."
                         />
                       </td>
                     </tr>
                   ) : null}
-                  {!isLoading
-                    ? filteredProducts.map((product) => {
+                  {products.length > 0
+                    ? products.map((product) => {
                         const statusView = statusMap[product.status];
                         const productMedia = mediaByProductId.get(product.id) ?? [];
                         const firstPhoto = productMedia.find((item) => item.media_type === "photo");
@@ -696,18 +845,33 @@ export default function ProductsPage() {
           </div>
 
           <div className="mt-4 flex flex-col gap-3 border-t pt-4 md:flex-row md:items-center md:justify-between">
-            <p className="text-sm text-muted-foreground">
-              Показано {filteredProducts.length} из {products.length} товаров
+            <p className="flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite">
+              {isLoading ? <Loader2 className="size-4 animate-spin" /> : null}
+              {total > 0
+                ? `Показано ${(page - 1) * PRODUCTS_PAGE_SIZE + 1}–${(page - 1) * PRODUCTS_PAGE_SIZE + products.length} из ${total.toLocaleString("ru-RU")}` +
+                  (isFiltered ? ` (всего товаров: ${productCount.toLocaleString("ru-RU")})` : "")
+                : isLoading
+                  ? "Загрузка"
+                  : "Ничего не найдено"}
             </p>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" disabled>
-                Назад
-              </Button>
-              <Button size="sm">1</Button>
-              <Button variant="outline" size="sm" disabled>
-                Вперед
-              </Button>
-            </div>
+            {pageCount > 1 ? (
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" disabled={page <= 1 || isLoading} onClick={() => goToPage(page - 1)}>
+                  Назад
+                </Button>
+                <span className="text-sm text-muted-foreground">
+                  Страница {page} из {pageCount}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= pageCount || isLoading}
+                  onClick={() => goToPage(page + 1)}
+                >
+                  Вперёд
+                </Button>
+              </div>
+            ) : null}
           </div>
         </CardContent>
       </Card>

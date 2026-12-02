@@ -12,11 +12,21 @@ import { logAppError } from "@/lib/errors";
 const baseEndpoint = "http://localhost:3001/api/public/products";
 
 const endpoints = [
-  { method: "GET", path: "/api/public/products", description: "список активных товаров" },
-  { method: "GET", path: "/api/public/products?query=кольцо", description: "поиск по названию, SKU, описанию и keywords" },
-  { method: "GET", path: "/api/public/products?sku=JWL-00124", description: "поиск по артикулу" },
-  { method: "GET", path: "/api/public/products?barcode=2000000000015", description: "поиск по штрих-коду" },
-  { method: "GET", path: "/api/public/products?in_stock=true", description: "только товары в наличии" },
+  { method: "GET", path: "/api/public/products", description: "активные товары в наличии" },
+  {
+    method: "GET",
+    path: "/api/public/products?query=кросовки найк",
+    description: "поиск: формы слов, опечатки, синонимы магазина, артикул и штрих-код; лучшие совпадения первыми",
+  },
+  { method: "GET", path: "/api/public/products?category=обувь", description: "категория по названию или коду, с подкатегориями" },
+  { method: "GET", path: "/api/public/products?price_min=1000&price_max=5000", description: "цена от и до" },
+  {
+    method: "GET",
+    path: "/api/public/products?field.size=42&field.color=черный",
+    description: "характеристики по ключу; размер и цвет — только в наличии",
+  },
+  { method: "GET", path: "/api/public/products?sku=JWL-00124", description: "точный артикул товара или варианта" },
+  { method: "GET", path: "/api/public/products?barcode=2000000000015", description: "точный штрих-код" },
   { method: "GET", path: "/api/public/products/[id]", description: "один товар по ID" },
 ];
 

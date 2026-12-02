@@ -20,6 +20,7 @@ const ENTITY_LABELS: Record<string, string> = {
   import: "Импорт",
   company: "Компания",
   label_template: "Этикетка",
+  synonym_group: "Синонимы",
 };
 
 const FIELD_LABELS: Record<string, string> = {
@@ -38,6 +39,7 @@ const FIELD_LABELS: Record<string, string> = {
   key: "Ключ",
   field_type: "Тип поля",
   categories: "Категории",
+  words: "Слова",
   unit: "Единица",
   options: "Значения списка",
   variants: "Варианты",

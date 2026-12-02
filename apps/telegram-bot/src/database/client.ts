@@ -168,7 +168,28 @@ class Builder implements PromiseLike<any> {
   then(onfulfilled?: (value: any) => any, onrejected?: (reason: unknown) => any) { return execute(this.request).then(onfulfilled, onrejected); }
 }
 
-const database = { from: (table: string) => new Builder(table) };
+/**
+ * Product search of the main app (catalog_search_products, migration 0009): word forms, typos,
+ * the shop's synonyms, SKU and barcode. Ids of the best matches first; products with every word
+ * when there are any, otherwise those with the most words.
+ */
+async function searchProductIds(companyId: string, query: string, limit: number): Promise<string[]> {
+  const result = await getPool().query<{ product_id: string }>(
+    `select f.product_id
+     from (
+       select s.*, bool_or(s.exact or s.all_words) over () as complete
+       from catalog_search_products($1, $2) s
+     ) f
+     join products p on p.id = f.product_id and p.company_id = $1
+     where f.exact or f.all_words or not f.complete
+     order by f.exact desc, f.all_words desc, f.matched desc, f.word_match desc, f.score desc, p.updated_at desc
+     limit $3`,
+    [companyId, query.slice(0, 200), limit],
+  );
+  return result.rows.map((row) => row.product_id);
+}
+
+const database = { from: (table: string) => new Builder(table), searchProductIds };
 
 export function getDatabase() {
   return database;

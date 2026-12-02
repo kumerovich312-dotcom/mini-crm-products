@@ -153,13 +153,6 @@ export async function loadCustomFieldsPage(): Promise<ActionResult<CustomFieldsP
   });
 }
 
-export async function listCustomFieldDefinitions(): Promise<ActionResult<CustomField[]>> {
-  return runAction("Custom fields list error", async () => {
-    const { companyId } = await requireCompany();
-    return listCustomFields(companyId);
-  });
-}
-
 export async function createCustomField(input: CustomFieldInput): Promise<ActionResult<CustomField>> {
   return runAction("Custom field create error", async () => {
     const context = await requirePermission("catalog.structure");

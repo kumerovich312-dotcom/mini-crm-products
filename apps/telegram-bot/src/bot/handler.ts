@@ -1352,20 +1352,18 @@ async function getProduct(db: ReturnType<typeof getDatabase>, companyId: string,
   return (data as Product | null) ?? null;
 }
 
+/** The same search as the dashboard: word forms, typos, synonyms, SKU and barcode. */
 async function findProducts(db: ReturnType<typeof getDatabase>, companyId: string, query: string) {
-  const normalized = normalize(query);
+  const ids = await db.searchProductIds(companyId, query, 5);
+  if (ids.length === 0) return [];
   const { data, error } = await db
     .from("products")
     .select("id, company_id, sku, name, price, stock, status, is_visible_in_api, description, keywords, updated_at")
     .eq("company_id", companyId)
-    .order("updated_at", { ascending: false });
+    .in("id", ids);
   if (error) throw error;
-  return (((data ?? []) as Product[]) ?? [])
-    .filter((product) => {
-      const haystack = [product.sku, product.name, product.description ?? "", ...(product.keywords ?? [])].join(" ").toLowerCase();
-      return haystack.includes(normalized);
-    })
-    .slice(0, 5);
+  const byId = new Map(((data ?? []) as Product[]).map((product) => [product.id, product]));
+  return ids.map((id) => byId.get(id)).filter((product): product is Product => Boolean(product));
 }
 
 async function sendProductList(
