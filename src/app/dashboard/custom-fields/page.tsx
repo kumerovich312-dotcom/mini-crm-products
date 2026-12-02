@@ -10,12 +10,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { Switch } from "@/components/ui/switch";
-import type { CustomField as DatabaseCustomField, CustomFieldType } from "@/types/database";
+import { cn } from "@/lib/utils";
+import { categoryPathLabel, categoryWithAncestors, flattenCategoryTree } from "@/modules/catalog/category-tree";
+import type { Category, CustomField as DatabaseCustomField, CustomFieldType } from "@/types/database";
 
 import {
   createCustomField,
   deleteCustomField,
-  listCustomFieldDefinitions,
+  loadCustomFieldsPage,
   setCustomFieldRequired,
   setCustomFieldVisibleInApi,
   updateCustomField,
@@ -30,6 +32,9 @@ type CustomFieldForm = {
   showInApi: boolean;
   order: string;
   optionsText: string;
+  /** true: the characteristic applies to every product; false: only to the chosen categories. */
+  forAllCategories: boolean;
+  categoryIds: string[];
 };
 
 const fieldTypes: CustomFieldType[] = ["text", "number", "select", "boolean"];
@@ -50,6 +55,8 @@ const emptyForm: CustomFieldForm = {
   showInApi: true,
   order: "1",
   optionsText: "",
+  forAllCategories: true,
+  categoryIds: [],
 };
 
 const selectClass = selectClassName;
@@ -72,6 +79,7 @@ function getFieldOptions(field: DatabaseCustomField) {
 
 export default function CustomFieldsPage() {
   const [fields, setFields] = useState<DatabaseCustomField[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
@@ -85,6 +93,7 @@ export default function CustomFieldsPage() {
     [fields],
   );
   const isEditing = editingId !== null;
+  const categoryRows = useMemo(() => flattenCategoryTree(categories), [categories]);
 
   function showError(message: string) {
     setPageError(message);
@@ -95,7 +104,7 @@ export default function CustomFieldsPage() {
     setIsLoading(true);
     setPageError(null);
 
-    const result = await listCustomFieldDefinitions();
+    const result = await loadCustomFieldsPage();
 
     if (!result.ok) {
       setFields([]);
@@ -105,7 +114,8 @@ export default function CustomFieldsPage() {
       return;
     }
 
-    setFields(result.data);
+    setFields(result.data.fields);
+    setCategories(result.data.categories);
     setIsLoading(false);
   }, []);
 
@@ -131,6 +141,8 @@ export default function CustomFieldsPage() {
       showInApi: field.is_visible_in_api,
       order: String(field.sort_order),
       optionsText: getFieldOptions(field).join("\n"),
+      forAllCategories: field.category_ids.length === 0,
+      categoryIds: field.category_ids,
     });
     setErrors({});
     setIsDialogOpen(true);
@@ -195,8 +207,28 @@ export default function CustomFieldsPage() {
       nextErrors.optionsText = "Для списка нужно минимум 2 варианта";
     }
 
+    if (!form.forAllCategories && form.categoryIds.length === 0) {
+      nextErrors.categoryIds = "Выберите хотя бы одну категорию или «Для всех товаров»";
+    }
+
     setErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
+  }
+
+  function toggleCategory(id: string, checked: boolean) {
+    updateForm(
+      "categoryIds",
+      checked ? [...form.categoryIds, id] : form.categoryIds.filter((item) => item !== id),
+    );
+  }
+
+  /** "Обувь, Одежда › Куртки" for the table. */
+  function fieldCategoriesText(field: DatabaseCustomField) {
+    return field.category_ids
+      .map((id) => categoryRows.find((row) => row.id === id))
+      .filter((row) => row !== undefined)
+      .map((row) => categoryPathLabel(row))
+      .join(", ");
   }
 
   async function saveField() {
@@ -216,6 +248,7 @@ export default function CustomFieldsPage() {
       isRequired: form.required,
       isVisibleInApi: form.showInApi,
       sortOrder: Number(form.order),
+      categoryIds: form.forAllCategories ? [] : form.categoryIds,
     };
 
     const result = editingId ? await updateCustomField(editingId, payload) : await createCustomField(payload);
@@ -293,8 +326,8 @@ export default function CustomFieldsPage() {
             <Info className="size-5" />
           </div>
           <p className="text-sm text-muted-foreground">
-            Пользовательские поля позволяют адаптировать карточку товара под любую нишу: ювелирку, технику,
-            одежду, мебель и другие категории.
+            Характеристики подстраивают карточку товара под нишу: размер и материал у обуви, память у
+            телефонов. Характеристику можно сделать общей для всех товаров или только для нужных категорий.
           </p>
         </CardContent>
       </Card>
@@ -317,12 +350,13 @@ export default function CustomFieldsPage() {
         <CardContent>
           <div className="overflow-hidden rounded-lg border">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1040px] border-collapse bg-white text-sm">
+              <table className="w-full min-w-[1160px] border-collapse bg-white text-sm">
                 <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">
                   <tr>
                     <th className="px-4 py-3 font-medium">Название</th>
                     <th className="px-4 py-3 font-medium">Ключ</th>
                     <th className="px-4 py-3 font-medium">Тип</th>
+                    <th className="px-4 py-3 font-medium">Категории</th>
                     <th className="px-4 py-3 font-medium">Единица</th>
                     <th className="px-4 py-3 font-medium">Обязательное</th>
                     <th className="px-4 py-3 font-medium">Показывать в API</th>
@@ -333,7 +367,7 @@ export default function CustomFieldsPage() {
                 <tbody>
                   {isLoading ? (
                     <tr>
-                      <td className="px-4 py-8 text-center text-muted-foreground" colSpan={8}>
+                      <td className="px-4 py-8 text-center text-muted-foreground" colSpan={9}>
                         <span className="inline-flex items-center gap-2">
                           <Loader2 className="size-4 animate-spin" />
                           Загрузка пользовательских полей
@@ -343,7 +377,7 @@ export default function CustomFieldsPage() {
                   ) : null}
                   {!isLoading && sortedFields.length === 0 ? (
                     <tr>
-                      <td className="px-4 py-10 text-center text-muted-foreground" colSpan={8}>
+                      <td className="px-4 py-10 text-center text-muted-foreground" colSpan={9}>
                         Поля пока не добавлены
                       </td>
                     </tr>
@@ -372,6 +406,15 @@ export default function CustomFieldsPage() {
                             </span>
                           </td>
                           <td className="px-4 py-3">{fieldTypeLabels[field.field_type]}</td>
+                          <td className="max-w-56 px-4 py-3">
+                            {field.category_ids.length === 0 ? (
+                              <Badge className="bg-slate-100 text-slate-700">Все товары</Badge>
+                            ) : (
+                              <span className="line-clamp-2" title={fieldCategoriesText(field)}>
+                                {fieldCategoriesText(field)}
+                              </span>
+                            )}
+                          </td>
                           <td className="px-4 py-3 text-muted-foreground">{field.unit || "—"}</td>
                           <td className="px-4 py-3">
                             {boolBadge(field.is_required, "Да", "Нет", "Обязательное поле")}
@@ -539,6 +582,70 @@ export default function CustomFieldsPage() {
                 </span>
                 <Switch checked={form.showInApi} onCheckedChange={(checked) => updateForm("showInApi", checked)} />
               </label>
+              <div className="space-y-3 md:col-span-2">
+                <div>
+                  <span className="block text-sm font-medium">Для каких товаров</span>
+                  <span className="mt-1 block text-sm text-muted-foreground">
+                    Например, «Размер обуви» — только для обуви. Подкатегории получают характеристику вместе с
+                    родительской категорией.
+                  </span>
+                </div>
+                <div className="inline-flex rounded-md border bg-slate-50 p-0.5" role="group" aria-label="Для каких товаров">
+                  {[
+                    { value: true, label: "Для всех товаров" },
+                    { value: false, label: "Только для категорий" },
+                  ].map((choice) => (
+                    <button
+                      key={String(choice.value)}
+                      type="button"
+                      aria-pressed={form.forAllCategories === choice.value}
+                      onClick={() => updateForm("forAllCategories", choice.value)}
+                      className={cn(
+                        "rounded px-3 py-1.5 text-sm text-muted-foreground transition-colors",
+                        form.forAllCategories === choice.value && "bg-white font-medium text-foreground shadow-sm",
+                      )}
+                    >
+                      {choice.label}
+                    </button>
+                  ))}
+                </div>
+                {!form.forAllCategories ? (
+                  categoryRows.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">Категорий пока нет.</p>
+                  ) : (
+                    <div className="max-h-64 space-y-0.5 overflow-y-auto rounded-lg border p-2">
+                      {categoryRows.map((row) => {
+                        const checked = form.categoryIds.includes(row.id);
+                        // A subcategory of a chosen category gets the characteristic anyway.
+                        const parentChosen = [...categoryWithAncestors(categories, row.parent_id)].some((id) =>
+                          form.categoryIds.includes(id),
+                        );
+                        return (
+                          <label
+                            key={row.id}
+                            className={cn(
+                              "flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-slate-50",
+                              parentChosen && !checked && "cursor-default text-muted-foreground",
+                            )}
+                            style={{ paddingLeft: 8 + row.depth * 20 }}
+                          >
+                            <input
+                              type="checkbox"
+                              className="size-4 accent-primary"
+                              checked={checked || parentChosen}
+                              disabled={parentChosen && !checked}
+                              onChange={(event) => toggleCategory(row.id, event.target.checked)}
+                            />
+                            {row.name}
+                            {parentChosen && !checked ? <span className="text-xs">— входит в родительскую</span> : null}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : null}
+                {errors.categoryIds ? <p className="text-xs text-red-600">{errors.categoryIds}</p> : null}
+              </div>
             </div>
             <div className="flex justify-end gap-2 border-t p-5">
               <Button variant="outline" onClick={closeDialog} disabled={isSaving}>

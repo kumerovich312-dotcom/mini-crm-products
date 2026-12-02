@@ -137,3 +137,29 @@ export function slugify(value: string): string {
     .slice(0, 80)
     .replace(/-+$/g, "");
 }
+
+/** The category and its parents, up to the top level. */
+export function categoryWithAncestors(categories: Array<{ id: string; parent_id: string | null }>, id: string | null) {
+  const byId = new Map(categories.map((category) => [category.id, category]));
+  const chain = new Set<string>();
+  let current = id ? byId.get(id) : undefined;
+  while (current && !chain.has(current.id)) {
+    chain.add(current.id);
+    current = current.parent_id ? byId.get(current.parent_id) : undefined;
+  }
+  return chain;
+}
+
+/**
+ * Whether a characteristic applies to products of a category: one without categories applies to all,
+ * one with categories to those and their subcategories. Same rule as catalog_category_field_ids().
+ */
+export function fieldAppliesToCategory(
+  field: { category_ids: string[] },
+  categoryId: string | null,
+  categories: Array<{ id: string; parent_id: string | null }>,
+) {
+  if (field.category_ids.length === 0) return true;
+  const chain = categoryWithAncestors(categories, categoryId);
+  return field.category_ids.some((id) => chain.has(id));
+}

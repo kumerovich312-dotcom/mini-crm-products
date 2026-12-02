@@ -14,7 +14,7 @@ import {
   UploadCloud,
 } from "lucide-react";
 
-import { categorySelectOptions } from "@/modules/catalog/category-tree";
+import { categorySelectOptions, fieldAppliesToCategory } from "@/modules/catalog/category-tree";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -374,8 +374,9 @@ export default function ImportPage() {
         errors.push({ row: rowNumber, field: "category", value: "", error: "Выберите категорию для всех товаров." });
       }
 
+      const rowCategoryId = (categoryColumn ? categoryMapping[category] : defaultCategoryId) || null;
       customFields
-        .filter((field) => field.is_required)
+        .filter((field) => field.is_required && fieldAppliesToCategory(field, rowCategoryId, categories))
         .forEach((field) => {
           const column = findMappedColumn(mapping, `custom_field:${field.key}`);
           const value = getCell(row, column);

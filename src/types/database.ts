@@ -119,6 +119,8 @@ export interface CustomField {
   is_required: boolean;
   is_visible_in_api: boolean;
   sort_order: number;
+  /** Categories the characteristic applies to (with their subcategories); empty: every category. */
+  category_ids: string[];
   created_at: string;
   updated_at: string;
 }
@@ -190,13 +192,13 @@ export interface Database {
         Relationships: [];
       };
       custom_fields: {
-        Row: CustomField;
-        Insert: Omit<CustomField, "id" | "created_at" | "updated_at"> & {
+        Row: Omit<CustomField, "category_ids">;
+        Insert: Omit<CustomField, "id" | "category_ids" | "created_at" | "updated_at"> & {
           id?: string;
           created_at?: string;
           updated_at?: string;
         };
-        Update: Partial<Omit<CustomField, "id" | "company_id" | "created_at" | "updated_at">>;
+        Update: Partial<Omit<CustomField, "id" | "company_id" | "category_ids" | "created_at" | "updated_at">>;
         Relationships: [];
       };
       product_custom_values: {

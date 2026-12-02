@@ -746,7 +746,7 @@ async function renderAddWizardScreen({
 }) {
   const [category, fields] = await Promise.all([
     draft.category_id ? getCategory(db, draft.company_id, draft.category_id) : Promise.resolve(null),
-    getCustomFields(db, draft.company_id),
+    getCustomFields(db, draft.company_id, draft.category_id ?? null),
   ]);
   const currentField = draft.step === "custom_fields" && draft.edit_field ? fields.find((field) => field.id === draft.edit_field) : undefined;
   const meta = wizardStepMeta(draft, fields);
@@ -1076,7 +1076,37 @@ async function getCompanyAndCategory(db: ReturnType<typeof getDatabase>, draft: 
   return { company, category };
 }
 
-async function getCustomFields(db: ReturnType<typeof getDatabase>, companyId: string) {
+/**
+ * The company's characteristics. With a category (null too) only those that apply to it: the ones
+ * for every category and the ones linked to the category or its parents (as in the web panel).
+ */
+async function getCustomFields(db: ReturnType<typeof getDatabase>, companyId: string, categoryId?: string | null) {
+  const fields = await getAllCustomFields(db, companyId);
+  if (categoryId === undefined) return fields;
+  const [links, categories] = await Promise.all([
+    db.from("custom_field_categories").select("custom_field_id, category_id").eq("company_id", companyId),
+    db.from("categories").select("id, parent_id").eq("company_id", companyId),
+  ]);
+  if (links.error) throw links.error;
+  if (categories.error) throw categories.error;
+  const parents = new Map(
+    ((categories.data ?? []) as Array<{ id: string; parent_id: string | null }>).map((row) => [row.id, row.parent_id]),
+  );
+  const chain = new Set<string>();
+  for (let current = categoryId; current && !chain.has(current); current = parents.get(current) ?? null) {
+    chain.add(current);
+  }
+  const linked = new Map<string, string[]>();
+  for (const link of (links.data ?? []) as Array<{ custom_field_id: string; category_id: string }>) {
+    linked.set(link.custom_field_id, [...(linked.get(link.custom_field_id) ?? []), link.category_id]);
+  }
+  return fields.filter((field) => {
+    const ids = linked.get(field.id);
+    return !ids || ids.some((id) => chain.has(id));
+  });
+}
+
+async function getAllCustomFields(db: ReturnType<typeof getDatabase>, companyId: string) {
   const cached = getCachedCompanyItems(customFieldCache, companyId);
   if (cached) {
     console.log("telegram cache", { type: "custom_fields", hit: true, companyId });
@@ -1180,7 +1210,7 @@ async function askNextCustomField(
   draft: TelegramDraft,
   options: { connection?: TelegramConnection | null; messageId?: number | null; forceNew?: boolean } = {},
 ) {
-  const fields = await getCustomFields(db, draft.company_id);
+  const fields = await getCustomFields(db, draft.company_id, draft.category_id ?? null);
   const nextField = fields.find((field) => draft.custom_values?.[field.id] === undefined);
   if (!nextField) {
     await showAddPreview(db, chatId, await updateDraft(db, draft, { step: "preview", edit_field: null }), options);
@@ -1198,7 +1228,7 @@ async function showAddPreview(
   options: { connection?: TelegramConnection | null; messageId?: number | null; forceNew?: boolean } = {},
 ) {
   const { company, category } = await getCompanyAndCategory(db, draft);
-  const fields = await getCustomFields(db, draft.company_id);
+  const fields = await getCustomFields(db, draft.company_id, draft.category_id ?? null);
   const customLines = fields
     .filter((field) => draft.custom_values?.[field.id] !== undefined)
     .map((field) => `▫️ ${field.name}: ${customFieldDisplayValue(field, draft.custom_values[field.id])}`);
@@ -1234,7 +1264,7 @@ async function showAddPreview(
 }
 
 async function saveCustomValues(db: ReturnType<typeof getDatabase>, draft: TelegramDraft, productId: string) {
-  const fields = await getCustomFields(db, draft.company_id);
+  const fields = await getCustomFields(db, draft.company_id, draft.category_id ?? null);
   const rows = fields.flatMap((field) => {
     const value = draft.custom_values?.[field.id];
     if (value === undefined || value === null || value === "") return [];
@@ -1403,7 +1433,7 @@ async function openProductCard(
   const [categoryResult, mediaResult, fieldsResult, valuesResult] = await Promise.all([
     product.category_id ? getCategory(db, companyId, product.category_id) : Promise.resolve(null),
     db.from("product_media").select("*").eq("company_id", companyId).eq("product_id", productId),
-    getCustomFields(db, companyId),
+    getCustomFields(db, companyId, product.category_id ?? null),
     db.from("product_custom_values").select("*").eq("company_id", companyId).eq("product_id", productId),
   ]);
   const media = (((mediaResult.data ?? []) as ProductMedia[]) ?? []);
@@ -2660,7 +2690,9 @@ async function showEditFieldPrompt(
     });
   }
   if (field === "custom") {
-    const fields = await getCustomFields(db, companyId);
+    const product = await getProduct(db, companyId, productId);
+    if (!product) return sendMessage(chatId, "Товар не найден.");
+    const fields = await getCustomFields(db, companyId, product.category_id ?? null);
     if (fields.length === 0) return sendMessage(chatId, "Пользовательских полей нет.");
     return renderTelegramScreen({
       db,

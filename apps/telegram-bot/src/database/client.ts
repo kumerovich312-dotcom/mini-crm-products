@@ -20,7 +20,7 @@ type Request = {
 };
 
 const TABLES = new Set([
-  "companies", "profiles", "categories", "products", "product_media", "custom_fields",
+  "companies", "profiles", "categories", "products", "product_media", "custom_fields", "custom_field_categories",
   "product_custom_values", "api_keys", "imports", "import_errors",
   "telegram_connection_codes", "telegram_connections", "telegram_product_drafts",
 ]);

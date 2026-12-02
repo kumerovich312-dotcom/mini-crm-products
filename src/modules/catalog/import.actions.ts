@@ -6,6 +6,7 @@ import { getPool } from "@/lib/db/pool";
 import { logAppError } from "@/lib/errors";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { listCategories, listCustomFields } from "@/modules/catalog/queries";
+import { fieldAppliesToCategory } from "@/modules/catalog/category-tree";
 import { recordAudit } from "@/server/audit";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
 import { databaseRuleMessage } from "@/server/db-rules";
@@ -160,6 +161,7 @@ function prepareRow(
   fieldsById: Map<string, CustomField>,
   requiredFields: CustomField[],
 ): { row: PreparedRow; errors: [] } | { row: null; errors: ImportErrorItem[] } {
+  const categories = [...categoriesById.values()];
   if (!raw || typeof raw !== "object") throw new ActionError("Некорректные данные импорта.");
   const rowNumber = cleanRowNumber(raw.rowNumber, totalRows);
   if (!Array.isArray(raw.customValues) || raw.customValues.length > MAX_CUSTOM_VALUES_PER_ROW) {
@@ -224,6 +226,15 @@ function prepareRow(
       continue;
     }
     if (!value) continue;
+    if (!fieldAppliesToCategory(field, category?.id ?? null, categories)) {
+      errors.push({
+        row: rowNumber,
+        field: field.key,
+        value: value.slice(0, MAX_ERROR_VALUE_LENGTH),
+        error: `Характеристика «${field.name}» не относится к категории ${category ? `«${category.name}»` : "товара"}.`,
+      });
+      continue;
+    }
     if (value.length > MAX_CUSTOM_VALUE_LENGTH) {
       errors.push(tooLong(rowNumber, field.key, value, MAX_CUSTOM_VALUE_LENGTH));
       continue;
@@ -232,7 +243,7 @@ function prepareRow(
   }
 
   for (const field of requiredFields) {
-    if (!customValues.has(field.id)) {
+    if (!customValues.has(field.id) && fieldAppliesToCategory(field, category?.id ?? null, categories)) {
       errors.push({
         row: rowNumber,
         field: field.key,

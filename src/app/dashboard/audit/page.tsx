@@ -37,6 +37,7 @@ const FIELD_LABELS: Record<string, string> = {
   is_active: "Активна",
   key: "Ключ",
   field_type: "Тип поля",
+  categories: "Категории",
   unit: "Единица",
   options: "Значения списка",
   variants: "Варианты",

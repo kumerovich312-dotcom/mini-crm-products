@@ -40,7 +40,7 @@ import { createId } from "@/lib/create-id";
 import { getErrorMessage, logAppError } from "@/lib/errors";
 import { uploadMediaFile as storeMediaFile } from "@/lib/media-client";
 import { cn } from "@/lib/utils";
-import { categorySelectOptions } from "@/modules/catalog/category-tree";
+import { categorySelectOptions, fieldAppliesToCategory } from "@/modules/catalog/category-tree";
 import { barcodeProblem, cleanBarcode, formatQuantity } from "@/modules/catalog/variant-helpers";
 import { getCurrentAccount } from "@/modules/company/account.actions";
 import type { Category, CustomField, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
@@ -349,6 +349,17 @@ export function ProductCardForm({
     status: isEdit ? "active" : "draft",
     description: "",
   });
+  // Only the characteristics of the chosen category; values of others stay saved but hidden.
+  const categoryFields = useMemo(
+    () =>
+      customFieldDefinitions.filter((field) => fieldAppliesToCategory(field, form.categoryId || null, categories)),
+    [categories, customFieldDefinitions, form.categoryId],
+  );
+  // Variants may keep an axis the new category doesn't have: the server then says what to fix.
+  const variantFields = useMemo(
+    () => customFieldDefinitions.filter((field) => categoryFields.includes(field) || axisIds.has(field.id)),
+    [axisIds, categoryFields, customFieldDefinitions],
+  );
   const [visibility, setVisibility] = useState<VisibilityState>({
     showInApi: isEdit,
   });
@@ -747,7 +758,7 @@ export function ProductCardForm({
   function validateCustomFields() {
     const nextErrors: Record<string, string> = {};
 
-    customFieldDefinitions.forEach((field) => {
+    categoryFields.forEach((field) => {
       if (axisIds.has(field.id)) return;
       const value = customFieldValues[field.id];
       const isEmpty = isEmptyCustomFieldValue(field, value);
@@ -820,7 +831,7 @@ export function ProductCardForm({
       return;
     }
 
-    const variantsError = variantsProblem(variants, customFieldDefinitions);
+    const variantsError = variantsProblem(variants, variantFields);
     if (variantsError) {
       setPageError(variantsError);
       return;
@@ -1111,7 +1122,7 @@ export function ProductCardForm({
         </Card>
 
         <ProductVariantsCard
-          fields={customFieldDefinitions}
+          fields={variantFields}
           state={variants}
           onChange={setVariants}
           onTurnOff={(total) => setForm((current) => ({ ...current, stock: String(total) }))}
@@ -1125,8 +1136,8 @@ export function ProductCardForm({
 
         <Card>
           <CardHeader>
-            <CardTitle>Дополнительные поля</CardTitle>
-            <CardDescription>Поля загружаются из настроек пользовательских полей.</CardDescription>
+            <CardTitle>Характеристики</CardTitle>
+            <CardDescription>Характеристики выбранной категории. Настраиваются в разделе «Характеристики».</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 md:grid-cols-2">
             {isLoading ? (
@@ -1137,13 +1148,15 @@ export function ProductCardForm({
                 </span>
               </div>
             ) : null}
-            {!isLoading && customFieldDefinitions.length === 0 ? (
+            {!isLoading && categoryFields.filter((field) => !axisIds.has(field.id)).length === 0 ? (
               <p className="text-sm text-muted-foreground md:col-span-2">
-                Пользовательские поля пока не настроены.
+                {customFieldDefinitions.length === 0
+                  ? "Характеристики пока не настроены."
+                  : "У этой категории нет своих характеристик."}
               </p>
             ) : null}
             {!isLoading
-              ? customFieldDefinitions.filter((field) => !axisIds.has(field.id)).map((field) => {
+              ? categoryFields.filter((field) => !axisIds.has(field.id)).map((field) => {
                   const inputId = getCustomFieldInputId(field);
                   const error = customFieldErrors[field.id];
                   const options = getFieldOptions(field);

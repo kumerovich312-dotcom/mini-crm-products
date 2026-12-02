@@ -8,7 +8,7 @@ import { getPool } from "@/lib/db/pool";
 import { resolveMediaPath } from "@/lib/media";
 import { mediaPublicUrl } from "@/lib/media-client";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
-import { listCategories, listCustomFields } from "@/modules/catalog/queries";
+import { categoryFieldIds, listCategories, listCustomFields } from "@/modules/catalog/queries";
 import { formatSku } from "@/modules/catalog/sku-format";
 import { recordAudit, type AuditEntry } from "@/server/audit";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
@@ -392,6 +392,12 @@ export async function getProductForEdit(productId: string): Promise<ActionResult
 // Writes
 // ---------------------------------------------------------------------------
 
+/** Characteristic ids the variants are said to differ by, before they are checked. */
+function rawVariantAxes(raw: unknown): string[] {
+  const axes = raw && typeof raw === "object" ? (raw as { axes?: unknown }).axes : undefined;
+  return Array.isArray(axes) ? axes.filter((axis): axis is string => typeof axis === "string") : [];
+}
+
 /**
  * Creates or updates a product together with its keywords, custom field values and variants in
  * one transaction. An empty SKU gets the company's next number (catalog_next_sku()), an empty
@@ -436,11 +442,24 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
       }
 
       // Validate every custom value and the variants before writing anything.
-      const fields = await client.query<CustomField>("select * from custom_fields where company_id = $1", [companyId]);
-      const variants = cleanVariantsInput(input.variants, fields.rows);
+      // Only the characteristics of the product's category are checked and written; values of the
+      // others stay as they are (hidden), so moving a product back to its category brings them back.
+      const fields = await listCustomFields(companyId, client);
+      const applicable = await categoryFieldIds(companyId, value.categoryId, client);
+      const fieldsById = new Map(fields.map((field) => [field.id, field]));
+      for (const axisId of rawVariantAxes(input.variants)) {
+        const field = fieldsById.get(axisId);
+        if (field && !applicable.has(field.id)) {
+          throw new ActionError(
+            `Варианты различаются по характеристике «${field.name}», а она не относится к выбранной категории. ` +
+              "Добавьте категорию в настройках характеристики или уберите варианты.",
+          );
+        }
+      }
+      const variants = cleanVariantsInput(input.variants, fields);
       const axisIds = new Set(variants?.axes.map((axis) => axis.id) ?? []);
       // A characteristic the variants differ by has no value of its own on the product.
-      const customValues = fields.rows.map((field) => ({
+      const customValues = fields.filter((field) => applicable.has(field.id)).map((field) => ({
         field,
         value: axisIds.has(field.id)
           ? ({ empty: true } as const)
@@ -538,7 +557,7 @@ export async function saveProduct(input: ProductSaveInput): Promise<ActionResult
         desired.map((row) => row.barcode),
       );
       // Labels in the log follow the characteristics' order, also for axes the product no longer uses.
-      const fieldOrder = [...fields.rows]
+      const fieldOrder = [...fields]
         .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "ru"))
         .map((field) => field.id);
       const change = await replaceProductVariants(client, companyId, productId, desired, fieldOrder);

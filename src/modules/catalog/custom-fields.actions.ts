@@ -1,10 +1,12 @@
 "use server";
 
+import type { PoolClient } from "pg";
+
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { diffFields, recordAudit } from "@/server/audit";
-import { listCustomFields } from "@/modules/catalog/queries";
+import { CUSTOM_FIELD_COLUMNS, listCategories, listCustomFields } from "@/modules/catalog/queries";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
-import type { CustomField, CustomFieldType } from "@/types/database";
+import type { Category, CustomField, CustomFieldType } from "@/types/database";
 
 export type CustomFieldInput = {
   name: string;
@@ -15,6 +17,8 @@ export type CustomFieldInput = {
   isRequired: boolean;
   isVisibleInApi: boolean;
   sortOrder: number;
+  /** Categories the characteristic applies to (with subcategories); empty: every category. */
+  categoryIds: string[];
 };
 
 const FIELD_TYPES: readonly CustomFieldType[] = ["text", "number", "select", "boolean"];
@@ -32,6 +36,12 @@ function cleanInput(input: CustomFieldInput) {
   if (!FIELD_TYPES.includes(fieldType)) throw new ActionError("Выберите корректный тип поля.");
   if (!Number.isInteger(sortOrder)) throw new ActionError("Порядок должен быть числом.");
 
+  const rawCategories: unknown[] = Array.isArray(input.categoryIds) ? input.categoryIds : [];
+  const categoryIds = [...new Set(rawCategories.map((id) => String(id ?? "")))];
+  if (categoryIds.length > MAX_FIELD_CATEGORIES || categoryIds.some((id) => !UUID_PATTERN.test(id))) {
+    throw new ActionError("Категория не найдена. Обновите страницу.");
+  }
+
   let options: string[] = [];
   if (fieldType === "select") {
     const raw: unknown[] = Array.isArray(input.options) ? input.options : [];
@@ -48,7 +58,78 @@ function cleanInput(input: CustomFieldInput) {
     isRequired: Boolean(input.isRequired),
     isVisibleInApi: Boolean(input.isVisibleInApi),
     sortOrder,
+    categoryIds,
   };
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_FIELD_CATEGORIES = 300;
+
+/** Names of the given categories of the company, in the given order; throws if one isn't there. */
+async function categoryNames(client: PoolClient, companyId: string, ids: string[]) {
+  if (ids.length === 0) return [];
+  const result = await client.query<{ id: string; name: string }>(
+    "select id, name from categories where company_id = $1 and id = any($2::uuid[])",
+    [companyId, ids],
+  );
+  const names = new Map(result.rows.map((row) => [row.id, row.name]));
+  if (names.size !== ids.length) throw new ActionError("Категория не найдена. Обновите страницу.");
+  return ids.map((id) => names.get(id)!);
+}
+
+/** The categories of a characteristic for the log: names, or "все категории". */
+function categoriesText(names: string[]) {
+  return names.length > 0 ? names.join(", ") : "все категории";
+}
+
+/** Replaces the categories of a characteristic. */
+async function setFieldCategories(client: PoolClient, companyId: string, fieldId: string, categoryIds: string[]) {
+  await client.query(
+    "delete from custom_field_categories where company_id = $1 and custom_field_id = $2 and not (category_id = any($3::uuid[]))",
+    [companyId, fieldId, categoryIds],
+  );
+  await client.query(
+    `insert into custom_field_categories (company_id, custom_field_id, category_id)
+     select $1, $2, unnest($3::uuid[])
+     on conflict (custom_field_id, category_id) do nothing`,
+    [companyId, fieldId, categoryIds],
+  );
+}
+
+/**
+ * Products whose variants differ by this characteristic must stay in its categories: otherwise
+ * their card could not be saved. Checked after the new categories are written.
+ */
+async function assertAxisProductsCovered(client: PoolClient, companyId: string, field: { id: string; name: string }) {
+  const result = await client.query<{ product: string; category: string | null; total: number }>(
+    `select p.name as product, c.name as category, count(*) over () as total
+     from products p
+     left join categories c on c.id = p.category_id and c.company_id = p.company_id
+     where p.company_id = $1
+       and exists (
+         select 1 from product_variants v
+         where v.company_id = p.company_id and v.product_id = p.id and v.options ? $2::text)
+       and not exists (select 1 from catalog_category_field_ids(p.company_id, p.category_id) a where a = $2::uuid)
+     order by p.name
+     limit 3`,
+    [companyId, field.id],
+  );
+  if (result.rows.length === 0) return;
+  const total = Number(result.rows[0].total);
+  const shown = result.rows.map((row) => `«${row.product}» (${row.category ?? "без категории"})`).join(", ");
+  throw new ActionError(
+    `По характеристике «${field.name}» различаются варианты товаров не из выбранных категорий: ${shown}` +
+      (total > result.rows.length ? ` и ещё ${total - result.rows.length}` : "") +
+      ". Добавьте их категории или уберите у этих товаров варианты.",
+  );
+}
+
+async function loadField(client: PoolClient, companyId: string, id: string) {
+  const result = await client.query<CustomField>(
+    `select ${CUSTOM_FIELD_COLUMNS} from custom_fields f where f.id = $1 and f.company_id = $2`,
+    [id, companyId],
+  );
+  return result.rows[0];
 }
 
 /** Turns unique-constraint violations on (company_id, name) / (company_id, key) into readable messages. */
@@ -59,6 +140,17 @@ function translateUniqueViolation(error: unknown): never {
     if (constraint.includes("key")) throw new ActionError("Поле с таким техническим ключом уже есть в этой компании.", 409);
   }
   throw error;
+}
+
+export type CustomFieldsPageData = { fields: CustomField[]; categories: Category[] };
+
+/** The characteristics page: every characteristic and the categories to link them to. */
+export async function loadCustomFieldsPage(): Promise<ActionResult<CustomFieldsPageData>> {
+  return runAction("Custom fields page load error", async () => {
+    const { companyId } = await requireCompany();
+    const [fields, categories] = await Promise.all([listCustomFields(companyId), listCategories(companyId)]);
+    return { fields, categories };
+  });
 }
 
 export async function listCustomFieldDefinitions(): Promise<ActionResult<CustomField[]>> {
@@ -78,7 +170,7 @@ export async function createCustomField(input: CustomFieldInput): Promise<Action
           `insert into custom_fields
              (company_id, name, key, field_type, unit, options, is_required, is_visible_in_api, sort_order)
            values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
-           returning *`,
+           returning id`,
           [
             context.companyId,
             value.name,
@@ -92,14 +184,16 @@ export async function createCustomField(input: CustomFieldInput): Promise<Action
           ],
         )
         .catch(translateUniqueViolation);
-      const field = result.rows[0];
+      const names = await categoryNames(client, context.companyId, value.categoryIds);
+      await setFieldCategories(client, context.companyId, result.rows[0].id, value.categoryIds);
+      const field = await loadField(client, context.companyId, result.rows[0].id);
       await recordAudit(
         context,
         {
           action: "custom_field.create",
           entityType: "custom_field",
           entityId: field.id,
-          summary: `Создано поле «${field.name}» (${field.key})`,
+          summary: `Создано поле «${field.name}» (${field.key}) — ${categoriesText(names)}`,
         },
         client,
       );
@@ -123,18 +217,21 @@ export async function updateCustomField(id: string, input: CustomFieldInput): Pr
     const context = await requirePermission("catalog.structure");
     const value = cleanInput(input);
     return withTransaction(async (client) => {
-      const before = await client.query<CustomField>(
-        "select * from custom_fields where id = $1 and company_id = $2 for update",
+      const locked = await client.query(
+        "select 1 from custom_fields where id = $1 and company_id = $2 for update",
         [String(id), context.companyId],
       );
-      if (!before.rows[0]) throw new ActionError("Поле не найдено.", 404);
+      if (locked.rowCount !== 1) throw new ActionError("Поле не найдено.", 404);
+      const before = await loadField(client, context.companyId, String(id));
+      const beforeNames = await categoryNames(client, context.companyId, before.category_ids);
+      const afterNames = await categoryNames(client, context.companyId, value.categoryIds);
       const result = await client
         .query<CustomField>(
           `update custom_fields
            set name = $3, key = $4, field_type = $5, unit = $6, options = $7::jsonb,
                is_required = $8, is_visible_in_api = $9, sort_order = $10
            where id = $1 and company_id = $2
-           returning *`,
+           returning id`,
           [
             String(id),
             context.companyId,
@@ -149,8 +246,13 @@ export async function updateCustomField(id: string, input: CustomFieldInput): Pr
           ],
         )
         .catch(translateUniqueViolation);
-      const field = result.rows[0];
-      const changes = diffFields(snapshot(before.rows[0]), snapshot(field));
+      await setFieldCategories(client, context.companyId, result.rows[0].id, value.categoryIds);
+      const field = await loadField(client, context.companyId, result.rows[0].id);
+      await assertAxisProductsCovered(client, context.companyId, field);
+      const changes = diffFields(
+        { ...snapshot(before), categories: categoriesText(beforeNames) },
+        { ...snapshot(field), categories: categoriesText(afterNames) },
+      );
       if (Object.keys(changes).length > 0) {
         await recordAudit(
           context,

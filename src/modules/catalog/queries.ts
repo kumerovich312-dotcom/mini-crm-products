@@ -1,3 +1,5 @@
+import type { Pool, PoolClient } from "pg";
+
 import { getPool } from "@/lib/db/pool";
 import { ActionError } from "@/server/context";
 import type { LabelTemplate } from "@/modules/catalog/label-templates";
@@ -23,12 +25,30 @@ export async function listCategories(companyId: string, options: { activeOnly?: 
   return result.rows;
 }
 
-export async function listCustomFields(companyId: string): Promise<CustomField[]> {
-  const result = await getPool().query<CustomField>(
-    "select * from custom_fields where company_id = $1 order by sort_order asc, name asc",
+/** custom_fields columns plus the categories each one applies to. */
+export const CUSTOM_FIELD_COLUMNS = `f.*,
+  array(select l.category_id::text from custom_field_categories l
+        where l.custom_field_id = f.id order by l.created_at, l.category_id) as category_ids`;
+
+export async function listCustomFields(companyId: string, db: Pool | PoolClient = getPool()): Promise<CustomField[]> {
+  const result = await db.query<CustomField>(
+    `select ${CUSTOM_FIELD_COLUMNS} from custom_fields f where f.company_id = $1 order by f.sort_order asc, f.name asc`,
     [companyId],
   );
   return result.rows;
+}
+
+/** Ids of the characteristics that apply to products of this category (catalog_category_field_ids). */
+export async function categoryFieldIds(
+  companyId: string,
+  categoryId: string | null,
+  db: Pool | PoolClient = getPool(),
+): Promise<Set<string>> {
+  const result = await db.query<{ id: string }>("select catalog_category_field_ids($1, $2) as id", [
+    companyId,
+    categoryId,
+  ]);
+  return new Set(result.rows.map((row) => row.id));
 }
 
 /** Columns of label_templates as LabelTemplate fields. */

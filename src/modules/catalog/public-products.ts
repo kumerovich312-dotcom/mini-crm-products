@@ -97,10 +97,13 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
       value_number: number | null;
       value_boolean: boolean | null;
     }>(
+      // Only the characteristics of the product's category (values of others are kept but hidden).
       `select v.product_id, f.key, f.field_type, v.value_text, v.value_number, v.value_boolean
        from product_custom_values v
        join custom_fields f on f.id = v.custom_field_id and f.company_id = v.company_id
-       where v.company_id = $1 and v.product_id = any($2::uuid[]) and f.is_visible_in_api`,
+       join products p on p.id = v.product_id and p.company_id = v.company_id
+       where v.company_id = $1 and v.product_id = any($2::uuid[]) and f.is_visible_in_api
+         and v.custom_field_id in (select catalog_category_field_ids(p.company_id, p.category_id))`,
       [companyId, ids],
     ),
     getPool().query<{
