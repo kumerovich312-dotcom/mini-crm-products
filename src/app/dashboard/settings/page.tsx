@@ -229,9 +229,8 @@ export default function SettingsPage() {
   return (
     <>
       <PageHeader
-        badge="Settings"
         title="Настройки"
-        description="Базовые настройки компании, артикула и валюты."
+        description="Компания, логотип, артикулы и валюта."
         action={
           <Button onClick={() => void saveSettings()} disabled={isLoading || isSaving}>
             {isSaving ? <Loader2 className="animate-spin" /> : <Save />}

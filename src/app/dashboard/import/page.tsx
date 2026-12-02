@@ -9,7 +9,6 @@ import {
   ArrowRight,
   CheckCircle2,
   FileSpreadsheet,
-  Info,
   Loader2,
   Play,
   UploadCloud,
@@ -559,21 +558,9 @@ export default function ImportPage() {
   return (
     <>
       <PageHeader
-        badge="Import"
         title="Импорт товаров"
-        description="Массовая загрузка товаров, цен, остатков и характеристик из Excel или CSV."
+        description="Товары, цены, остатки и характеристики из файла .xlsx или .csv. Фото и видео не импортируются."
       />
-
-      <Card className="mb-6 border-blue-100 bg-blue-50/50">
-        <CardContent className="flex gap-3 p-5">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-white text-primary shadow-soft">
-            <Info className="size-5" />
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Импорт принимает .xlsx и .csv. Фото и видео в этом этапе не импортируются.
-          </p>
-        </CardContent>
-      </Card>
 
       {pageError ? (
         <Card className="mb-6 border-red-100 bg-red-50">

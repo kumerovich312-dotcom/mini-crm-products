@@ -26,7 +26,7 @@ import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { cn } from "@/lib/utils";
@@ -363,9 +363,7 @@ export default function ProductsPage() {
   return (
     <>
       <PageHeader
-        badge="Каталог"
         title="Товары"
-        description="Управление каталогом, ценами, остатками, фото и видео товаров."
         action={
           <div className="flex flex-wrap gap-2">
             <Button asChild>
@@ -399,28 +397,20 @@ export default function ProductsPage() {
       ) : null}
 
       <Card>
-        <CardHeader>
-          <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
-            <div>
-              <CardTitle>Рабочая таблица каталога</CardTitle>
-              <CardDescription>Найдено товаров: {filteredProducts.length}</CardDescription>
-            </div>
-            <Badge className="w-fit bg-blue-50 text-blue-700">PostgreSQL</Badge>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-3 lg:grid-cols-[1.4fr_0.8fr_0.8fr_0.8fr_auto]">
-            <div className="relative">
+        <CardContent className="p-4 md:p-5">
+          {/* Filters wrap instead of shrinking, so the select labels are never cut off. */}
+          <div className="flex flex-wrap gap-2">
+            <div className="relative min-w-56 flex-[1_1_16rem]">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 className="pl-9"
-                placeholder="Поиск по названию, SKU и ключевым словам"
+                placeholder="Поиск по названию и SKU"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
             </div>
             <select
-              className={filterSelectClass}
+              className={cn(filterSelectClass, "w-auto min-w-40 flex-[1_1_12rem] sm:flex-[0_1_12rem]")}
               disabled={isLoading}
               value={categoryId}
               onChange={(event) => setCategoryId(event.target.value)}
@@ -433,7 +423,7 @@ export default function ProductsPage() {
               ))}
             </select>
             <select
-              className={filterSelectClass}
+              className={cn(filterSelectClass, "w-auto min-w-40 flex-[1_1_12rem] sm:flex-[0_1_12rem]")}
               disabled={isLoading}
               value={status}
               onChange={(event) => setStatus(event.target.value)}
@@ -445,7 +435,7 @@ export default function ProductsPage() {
               <option value="draft">Черновик</option>
             </select>
             <select
-              className={filterSelectClass}
+              className={cn(filterSelectClass, "w-auto min-w-40 flex-[1_1_12rem] sm:flex-[0_1_12rem]")}
               disabled={isLoading}
               value={stockFilter}
               onChange={(event) => setStockFilter(event.target.value)}
@@ -461,7 +451,7 @@ export default function ProductsPage() {
             </Button>
           </div>
 
-          <div className="mt-5 overflow-hidden rounded-lg border">
+          <div className="mt-4 overflow-hidden rounded-lg border">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[1060px] table-fixed border-collapse bg-white text-sm">
                 <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">

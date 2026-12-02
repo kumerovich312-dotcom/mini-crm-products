@@ -8,9 +8,8 @@ export default async function NewProductPage({ searchParams }: { searchParams: P
   return (
     <>
       <PageHeader
-        badge="Новый товар"
-        title="Добавить товар"
-        description="Создание карточки товара с фото, видео, ценой, остатком, дополнительными полями и keywords."
+        back={{ href: "/dashboard/products", label: "Товары" }}
+        title="Новый товар"
       />
       <ProductCardForm mode="new" initialCategoryId={typeof category === "string" ? category : undefined} />
     </>

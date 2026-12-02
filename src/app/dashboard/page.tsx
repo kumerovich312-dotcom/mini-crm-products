@@ -199,9 +199,8 @@ export default function DashboardPage() {
   return (
     <>
       <PageHeader
-        badge="Дашборд"
-        title="Мини-CRM товаров"
-        description="Общая картина по товарам, остаткам и последним обновлениям."
+        title="Главная"
+        description="Товары, остатки и последние импорты."
       />
 
       {pageError ? (
@@ -210,17 +209,17 @@ export default function DashboardPage() {
         </Card>
       ) : null}
 
-      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {kpis.map((kpi) => {
           const Icon = kpi.icon;
 
           return (
             <Card key={kpi.label}>
-              <CardContent className="p-5">
+              <CardContent className="p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm text-muted-foreground">{kpi.label}</p>
-                    <p className="mt-2 text-2xl font-semibold tracking-normal">{isLoading ? "..." : kpi.value}</p>
+                    <p className="mt-1 text-2xl font-semibold tracking-normal">{isLoading ? "..." : kpi.value}</p>
                     <p className="mt-1 text-xs text-muted-foreground">{kpi.description}</p>
                   </div>
                   <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">

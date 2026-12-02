@@ -277,9 +277,8 @@ export default function CustomFieldsPage() {
   return (
     <>
       <PageHeader
-        badge="Custom fields"
         title="Характеристики товаров"
-        description="Настройка дополнительных характеристик товаров для разных ниш."
+        description="Дополнительные поля карточки товара: размер, материал, цвет и другие."
         action={
           <Button onClick={openCreateDialog}>
             <Plus />
@@ -313,7 +312,6 @@ export default function CustomFieldsPage() {
               <CardTitle>Список полей</CardTitle>
               <CardDescription>Всего полей: {fields.length}</CardDescription>
             </div>
-            <Badge className="w-fit bg-blue-50 text-blue-700">PostgreSQL</Badge>
           </div>
         </CardHeader>
         <CardContent>

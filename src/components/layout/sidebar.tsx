@@ -39,21 +39,24 @@ function initials(name: string) {
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
 }
 
-function CompanyLogo({ info }: { info: ShellInfo }) {
+export function CompanyLogo({ info, className }: { info: ShellInfo; className?: string }) {
   if (info.logoUrl) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
         src={info.logoUrl}
         alt={`Логотип ${info.companyName}`}
-        className="size-9 shrink-0 rounded-lg border bg-white object-contain p-0.5"
+        className={cn("size-9 shrink-0 rounded-lg border bg-white object-contain p-0.5", className)}
       />
     );
   }
   return (
     <div
       aria-hidden="true"
-      className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-sm font-semibold text-primary-foreground"
+      className={cn(
+        "flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-sm font-semibold text-primary-foreground",
+        className,
+      )}
     >
       {info.companyName.trim()[0]?.toUpperCase() ?? "К"}
     </div>

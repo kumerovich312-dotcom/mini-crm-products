@@ -7,7 +7,6 @@ import {
   ArrowUp,
   Edit3,
   Hash,
-  Info,
   Layers3,
   Loader2,
   PackagePlus,
@@ -239,9 +238,13 @@ export default function CategoriesPage() {
   return (
     <>
       <PageHeader
-        badge="Каталог"
         title="Категории"
-        description="Управление структурой каталога и кодами категорий для артикула."
+        description={
+          <>
+            Код категории — средняя часть артикула: в <span className="font-mono text-foreground">ABC-001-4937</span> это{" "}
+            <span className="font-mono text-foreground">001</span>.
+          </>
+        }
         action={
           <Button onClick={openCreateDialog}>
             <Plus />
@@ -249,21 +252,6 @@ export default function CategoriesPage() {
           </Button>
         }
       />
-
-      <Card className="mb-6 border-blue-100 bg-blue-50/50">
-        <CardContent className="flex gap-3 p-5">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-white text-primary shadow-soft">
-            <Info className="size-5" />
-          </div>
-          <div>
-            <p className="text-sm font-medium">Код категории используется в артикуле товара.</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Например: <span className="font-mono text-foreground">JWL-001-4937</span>, где{" "}
-              <span className="font-mono text-foreground">001</span> — код категории.
-            </p>
-          </div>
-        </CardContent>
-      </Card>
 
       {pageError ? (
         <Card className="mb-6 border-red-100 bg-red-50">
@@ -278,7 +266,6 @@ export default function CategoriesPage() {
               <CardTitle>Список категорий</CardTitle>
               <CardDescription>Всего категорий: {categories.length}</CardDescription>
             </div>
-            <Badge className="w-fit bg-blue-50 text-blue-700">PostgreSQL</Badge>
           </div>
         </CardHeader>
         <CardContent>

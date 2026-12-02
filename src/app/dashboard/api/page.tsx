@@ -93,9 +93,8 @@ export default function ApiPage() {
   return (
     <>
       <PageHeader
-        badge="Read-only API"
         title="Боты и API"
-        description="Публичный GET API для внешнего AI-бота, который читает каталог товаров."
+        description="Доступ к каталогу для внешнего бота: только чтение."
       />
 
       <Card className="mb-6 border-blue-100 bg-blue-50/50">
