@@ -6,7 +6,6 @@ import type { PoolClient } from "pg";
 import {
   BULK_STATUS_LABELS,
   MAX_BULK_KEYWORDS,
-  MAX_BULK_PRODUCTS,
   MAX_KEYWORD_LENGTH,
   applyPriceChange,
   priceChangeLabel,
@@ -15,9 +14,8 @@ import {
   type BulkStatus,
   type PriceChange,
 } from "@/modules/catalog/bulk";
+import { resolveSelection } from "@/modules/catalog/bulk-selection";
 import { categoryPathLabel, flattenCategoryTree } from "@/modules/catalog/category-tree";
-import { cleanProductFilters } from "@/modules/catalog/product-filters";
-import { searchProductIds } from "@/modules/catalog/product-search";
 import { listCategories } from "@/modules/catalog/queries";
 import { namesList, productsWithStockHistory } from "@/modules/stock/catalog-stock";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
@@ -45,34 +43,6 @@ type LockedProduct = {
 
 const money = (value: number) => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(value);
 const label = (product: { name: string; sku: string }) => `«${product.name}» (${product.sku})`;
-
-/** The chosen products' ids: the ticked rows, or the list as filtered now. */
-async function resolveSelection(client: PoolClient, companyId: string, selection: BulkSelection): Promise<string[]> {
-  let ids: string[];
-  if (selection?.kind === "filter") {
-    const found = await searchProductIds(companyId, cleanProductFilters(selection.filters), { limit: MAX_BULK_PRODUCTS }, client);
-    if (found.total > MAX_BULK_PRODUCTS) {
-      throw new ActionError(
-        `В списке ${found.total.toLocaleString("ru-RU")} товаров, за раз — не больше ` +
-          `${MAX_BULK_PRODUCTS.toLocaleString("ru-RU")}. Сузьте список фильтрами.`,
-      );
-    }
-    if (Number(selection.expected) !== found.total) {
-      throw new ActionError("Список товаров изменился, пока вы выбирали. Обновите страницу и выберите ещё раз.");
-    }
-    ids = found.ids;
-  } else if (selection?.kind === "ids" && Array.isArray(selection.ids)) {
-    if (selection.ids.length > MAX_BULK_PRODUCTS) {
-      throw new ActionError(`За раз — не больше ${MAX_BULK_PRODUCTS.toLocaleString("ru-RU")} товаров.`);
-    }
-    ids = [...new Set(selection.ids.map((id) => String(id ?? "").trim()))];
-    if (ids.some((id) => !UUID_PATTERN.test(id))) throw new ActionError("Товар не найден. Обновите страницу.", 404);
-  } else {
-    throw new ActionError("Не выбрано ни одного товара.");
-  }
-  if (ids.length === 0) throw new ActionError("Не выбрано ни одного товара.");
-  return ids;
-}
 
 /** The products, locked until the end of the transaction. Products deleted meanwhile are not there. */
 async function lockProducts(client: PoolClient, companyId: string, ids: string[]) {

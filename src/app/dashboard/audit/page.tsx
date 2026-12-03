@@ -33,6 +33,7 @@ const ENTITY_LABELS: Record<string, string> = {
   customer: "Клиент",
   order: "Заказ",
   pos_register: "Касса",
+  ai_description_run: "Описания с ИИ",
 };
 
 const FIELD_LABELS: Record<string, string> = {
@@ -47,6 +48,7 @@ const FIELD_LABELS: Record<string, string> = {
   is_visible_in_api: "Для бота",
   show_on_site: "На сайте",
   short_description: "Краткое описание",
+  ai_unchecked_at: "Метка «ИИ · проверить»",
   compare_at_price: "Старая цена",
   main: "Главное фото",
   option: "Вариант фото",

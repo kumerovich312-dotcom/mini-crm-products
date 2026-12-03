@@ -89,6 +89,7 @@ import {
   parseQuantity,
   variantLabel,
 } from "@/modules/catalog/variant-helpers";
+import { markAiTextsChecked } from "@/modules/catalog/ai-bulk.actions";
 import { getCurrentAccount } from "@/modules/company/account.actions";
 import type { CustomField, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
 
@@ -364,6 +365,9 @@ export function ProductCardForm({
   const [aiOpen, setAiOpen] = useState(false);
   const [aiParts, setAiParts] = useState<AiDescriptionPart[] | undefined>(undefined);
   const [aiUndo, setAiUndo] = useState<AiUndo | null>(null);
+  /** «✦ ИИ · проверить»: «Описания с ИИ» wrote the texts and nobody has checked them yet. */
+  const [aiUnchecked, setAiUnchecked] = useState(false);
+  const [isCheckingAi, setIsCheckingAi] = useState(false);
 
   const categories = useMemo(() => meta?.categories ?? [], [meta]);
   const customFieldDefinitions = useMemo(() => meta?.customFields ?? [], [meta]);
@@ -457,6 +461,7 @@ export function ProductCardForm({
         seoDescription: product.seo_description ?? "",
       });
       setKeywords(product.keywords);
+      setAiUnchecked(Boolean(product.ai_unchecked_at));
       // A draft or hidden product is saved without the bot; once it is active again the bot sees it.
       setVisibility({
         forBot: botAllowed(product.status) ? product.is_visible_in_api : true,
@@ -668,6 +673,20 @@ export function ProductCardForm({
     }));
     if (newWords.length > 0) setKeywords((current) => [...current, ...newWords]);
     setTab(insert.description !== undefined ? "description" : insert.shortDescription !== undefined || newWords.length > 0 ? "main" : "seo");
+  }
+
+  async function markAiChecked() {
+    if (!productId) return;
+    setIsCheckingAi(true);
+    const result = await markAiTextsChecked(productId);
+    setIsCheckingAi(false);
+    if (!result.ok) {
+      setPageError(result.error);
+      return;
+    }
+    setAiUnchecked(false);
+    invalidateHistory();
+    showNotice("Метка «ИИ · проверить» снята.");
   }
 
   function undoAi() {
@@ -1231,6 +1250,27 @@ export function ProductCardForm({
           <Button type="button" variant="outline" size="sm" className="bg-white" onClick={undoAi}>
             <Undo2 />
             Отменить вставку
+          </Button>
+        </div>
+      ) : null}
+
+      {aiUnchecked && !aiUndo ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-violet-200 bg-violet-50 px-4 py-2.5 text-sm text-violet-950">
+          <Sparkles className="size-4 shrink-0 text-violet-600" />
+          <span className="min-w-0 flex-1">
+            <b>✦ ИИ · проверить.</b> Тексты товара написал ИИ: прочитайте краткое описание и ключевые слова на
+            вкладке «Основное», полное — на «Описание». Сохранение карточки тоже снимает метку.
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="bg-white"
+            disabled={isCheckingAi || !productId}
+            onClick={() => void markAiChecked()}
+          >
+            {isCheckingAi ? <Loader2 className="animate-spin" /> : <Check />}
+            Проверено
           </Button>
         </div>
       ) : null}

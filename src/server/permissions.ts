@@ -37,6 +37,8 @@ const DEFAULTS = {
   "catalog.import": ["owner", "admin"],
   /** Description drafts from AI in the product card (paid OpenAI requests). */
   "catalog.ai": ["owner", "admin", "manager", "storekeeper"],
+  /** «Описания с ИИ» for many products: saved at once with the «ИИ · проверить» mark (paid requests). */
+  "catalog.ai_bulk": ["owner", "admin", "manager"],
   /** Label templates: size and what is printed. Printing labels is open to every role. */
   "labels.manage": ["owner", "admin", "manager", "storekeeper"],
   /** Stock by point: «Остатки», documents list, stock in the product card. */
@@ -140,6 +142,12 @@ export const PERMISSION_INFO: Record<
   "catalog.delete": { group: "catalog", section: "Товары", label: "Удалять товары", hint: "товар со складскими движениями удалить нельзя" },
   "catalog.bulk_price": { group: "catalog", section: "Товары", label: "Менять цены массово", hint: "+10%, −200 сом, новая цена для выбранных" },
   "catalog.ai": { group: "catalog", section: "Товары", label: "Описание с ИИ", hint: "черновик описания в карточке (платные запросы)" },
+  "catalog.ai_bulk": {
+    group: "catalog",
+    section: "Товары",
+    label: "Описания с ИИ для многих товаров",
+    hint: "сохраняются сразу, с меткой «ИИ · проверить» (платные запросы)",
+  },
   "catalog.import": { group: "catalog", section: "Настройка каталога", label: "Импорт из Excel и CSV", hint: "товары, цены и остатки из файла, фото архивом" },
   "catalog.structure": { group: "catalog", section: "Настройка каталога", label: "Категории и характеристики", hint: "дерево категорий, поля, синонимы поиска" },
   "labels.manage": { group: "catalog", section: "Настройка каталога", label: "Шаблоны этикеток", hint: "размер и что печатается; печатать могут все" },

@@ -1,5 +1,10 @@
 import { NO_CATEGORY } from "@/modules/catalog/category-tree";
-import type { ProductFieldFilter, ProductSearchFilters, ProductStockFilter } from "@/modules/catalog/product-search";
+import type {
+  ProductFieldFilter,
+  ProductSearchFilters,
+  ProductStockFilter,
+  ProductTextsFilter,
+} from "@/modules/catalog/product-search";
 import { MAX_SEARCH_QUERY_LENGTH } from "@/modules/catalog/search-limits";
 import { ActionError } from "@/server/context";
 import type { ProductStatus } from "@/types/database";
@@ -19,11 +24,14 @@ export type ProductsListFilters = {
   priceMax?: number | null;
   /** Characteristic values (sizes, colours…): one of the values per characteristic. */
   fields?: ProductFieldFilter[];
+  /** ai_unchecked: «✦ ИИ · проверить»; empty: the short or the full description is not written. */
+  texts?: string;
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STATUSES: ProductStatus[] = ["active", "hidden", "out_of_stock", "draft"];
 const STOCK_FILTERS: Record<string, ProductStockFilter> = { in_stock: "plenty", low_stock: "low", out_of_stock: "none" };
+const TEXTS_FILTERS: ProductTextsFilter[] = ["ai_unchecked", "empty"];
 
 function cleanPrice(value: unknown) {
   if (value === null || value === undefined || value === "") return null;
@@ -41,6 +49,7 @@ export function cleanProductFilters(input: ProductsListFilters | undefined): Pro
   if (categoryId && !UUID_PATTERN.test(categoryId)) throw new ActionError("Категория не найдена.");
   const status = String(filters.status ?? "");
   const stock = String(filters.stock ?? "");
+  const texts = String(filters.texts ?? "");
   const fields = Array.isArray(filters.fields) ? filters.fields.slice(0, 10) : [];
 
   return {
@@ -49,6 +58,7 @@ export function cleanProductFilters(input: ProductsListFilters | undefined): Pro
     withoutCategory,
     statuses: STATUSES.includes(status as ProductStatus) ? [status as ProductStatus] : null,
     stock: STOCK_FILTERS[stock] ?? null,
+    texts: TEXTS_FILTERS.includes(texts as ProductTextsFilter) ? (texts as ProductTextsFilter) : null,
     priceMin: cleanPrice(filters.priceMin),
     priceMax: cleanPrice(filters.priceMax),
     fields: fields.map((field) => {

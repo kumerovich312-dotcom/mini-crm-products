@@ -616,7 +616,9 @@ export async function saveProduct(
                set category_id = $2, name = $3, sku = $4, price = $5, status = $6,
                    description = $7, keywords = $8::text[], is_visible_in_api = $9,
                    short_description = $10, compare_at_price = $11, slug = $12,
-                   seo_title = $13, seo_description = $14, show_on_site = $15
+                   seo_title = $13, seo_description = $14, show_on_site = $15,
+                   -- Saved by a person: the AI texts are checked.
+                   ai_unchecked_at = null
                where id = $16 and company_id = $1
                returning id, slug`,
               [...params, value.productId],

@@ -57,6 +57,8 @@ export type ProductsListPermissions = {
   import: boolean;
   labelTemplates: boolean;
   audit: boolean;
+  /** «Описания с ИИ» for the chosen products. */
+  aiBulk: boolean;
 };
 
 export type ProductsListPage = {
@@ -175,6 +177,7 @@ export async function loadProductsCatalog(): Promise<ActionResult<ProductsCatalo
         import: has(context, "catalog.import"),
         labelTemplates: has(context, "labels.manage"),
         audit: has(context, "audit.view"),
+        aiBulk: has(context, "catalog.ai_bulk"),
       },
     };
   });

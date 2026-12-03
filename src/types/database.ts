@@ -82,6 +82,8 @@ export interface Product {
   is_visible_in_api: boolean;
   /** "На сайте". */
   show_on_site: boolean;
+  /** «✦ ИИ · проверить»: texts written by the AI that nobody has checked yet. */
+  ai_unchecked_at: string | null;
   created_at: string;
   updated_at: string;
 }

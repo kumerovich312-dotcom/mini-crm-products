@@ -10,6 +10,9 @@ import type { ProductStatus } from "@/types/database";
 
 export type ProductStockFilter = "available" | "plenty" | "low" | "none";
 
+/** ai_unchecked: «✦ ИИ · проверить»; empty: no short or no full description. */
+export type ProductTextsFilter = "ai_unchecked" | "empty";
+
 export type ProductFieldFilter = {
   fieldId: string;
   /** Any of these values (a size 41 or 42). */
@@ -34,6 +37,7 @@ export type ProductSearchFilters = {
   priceMax?: number | null;
   /** Characteristic values: a product matches when a variant or the product itself has one. */
   fields?: ProductFieldFilter[] | null;
+  texts?: ProductTextsFilter | null;
   /** Exact SKU of the product or of a variant on sale. */
   sku?: string | null;
   /** Exact barcode of the product or of a variant on sale. */
@@ -122,6 +126,10 @@ export async function searchProductIds(
   }
   if (filters.publicOnly) {
     where.push("p.status = 'active' and p.is_visible_in_api and p.stock > 0");
+  }
+  if (filters.texts === "ai_unchecked") where.push("p.ai_unchecked_at is not null");
+  if (filters.texts === "empty") {
+    where.push("(coalesce(btrim(p.short_description), '') = '' or coalesce(btrim(p.description), '') = '')");
   }
   switch (filters.stock) {
     case "available":

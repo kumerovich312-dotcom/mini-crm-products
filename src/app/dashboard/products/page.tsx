@@ -42,6 +42,7 @@ import {
 } from "@/components/import/import-files";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { AiRunPanel, AiTextMark } from "@/components/products/ai-bulk";
 import { BulkActionsBar, type BulkMessage } from "@/components/products/bulk-actions";
 import { CategoryStrip } from "@/components/products/category-strip";
 import { PRODUCT_LIST_IDS_KEY } from "@/components/products/list-navigation";
@@ -58,6 +59,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { cn } from "@/lib/utils";
+import type { AiRunView, AiStartResult } from "@/modules/catalog/ai-bulk";
+import { loadAiDescriptionRun, stopAiDescriptions } from "@/modules/catalog/ai-bulk.actions";
 import type { BulkSelection } from "@/modules/catalog/bulk";
 import { NO_CATEGORY, categorySelectOptions, fieldAppliesToCategory } from "@/modules/catalog/category-tree";
 import { MAX_LABEL_PRODUCTS } from "@/modules/catalog/label-templates";
@@ -110,7 +113,21 @@ const NO_PERMISSIONS: ProductsListPermissions = {
   import: false,
   labelTemplates: false,
   audit: false,
+  aiBulk: false,
 };
+
+/** Runs of «Описания с ИИ» the user has closed on this computer. */
+const AI_RUNS_CLOSED_KEY = "products:ai-runs-closed";
+const AI_POLL_MS = 3000;
+
+function closedAiRuns(): string[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(AI_RUNS_CLOSED_KEY) ?? "[]");
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 /** Ticked rows of one list (filters); "all" is every product the filters find, on every page. */
 type Chosen = { filtersKey: string; ids: Set<string>; all: boolean };
@@ -200,6 +217,9 @@ export default function ProductsPage() {
   const [categoryId, setCategoryId] = useState("");
   const [status, setStatus] = useState("");
   const [stockFilter, setStockFilter] = useState("");
+  const [textsFilter, setTextsFilter] = useState("");
+  const [aiRun, setAiRun] = useState<AiRunView | null>(null);
+  const [isStoppingAi, setIsStoppingAi] = useState(false);
   const [priceMin, setPriceMin] = useState("");
   const [priceMax, setPriceMax] = useState("");
   const [fieldFilters, setFieldFilters] = useState<Record<string, string>>({});
@@ -258,20 +278,21 @@ export default function ProductsPage() {
       categoryId,
       status,
       stock: stockFilter,
+      texts: textsFilter,
       priceMin: parsePriceFilter(searchedPriceMin),
       priceMax: parsePriceFilter(searchedPriceMax),
       fields: filterFields
         .filter((field) => fieldFilters[field.id])
         .map((field) => ({ fieldId: field.id, values: [fieldFilters[field.id]] })),
     }),
-    [categoryId, fieldFilters, filterFields, searchedPriceMax, searchedPriceMin, searchedQuery, status, stockFilter],
+    [categoryId, fieldFilters, filterFields, searchedPriceMax, searchedPriceMin, searchedQuery, status, stockFilter, textsFilter],
   );
   const filtersKey = useMemo(() => JSON.stringify(filters), [filters]);
   // Other filters start again from the first page.
   const page = pageState.filtersKey === filtersKey ? pageState.page : 1;
   const pageCount = Math.max(1, Math.ceil(total / PRODUCTS_PAGE_SIZE));
   const isFiltered =
-    Boolean(query.trim() || categoryId || status || stockFilter || priceMin || priceMax) ||
+    Boolean(query.trim() || categoryId || status || stockFilter || textsFilter || priceMin || priceMax) ||
     filterFields.some((field) => fieldFilters[field.id]);
 
   // Another filter is another list: the ticks start again.
@@ -323,6 +344,66 @@ export default function ProductsPage() {
   useEffect(() => {
     void loadList();
   }, [loadList, reloadCount]);
+
+  // «Описания с ИИ»: the run over the list, asked again every few seconds while it is going on.
+  // A product written meanwhile reloads the list, so its row gets the «ИИ · проверить» mark.
+  const aiWritten = useRef<{ id: string; written: number } | null>(null);
+  const loadAiRun = useCallback(async () => {
+    const result = await loadAiDescriptionRun();
+    if (!result.ok) return;
+    const run = result.data && !closedAiRuns().includes(result.data.id) ? result.data : null;
+    if (run && aiWritten.current?.id === run.id && aiWritten.current.written !== run.written) {
+      setReloadCount((current) => current + 1);
+    }
+    aiWritten.current = run ? { id: run.id, written: run.written } : null;
+    setAiRun(run);
+  }, []);
+
+  useEffect(() => {
+    void loadAiRun();
+  }, [loadAiRun]);
+
+  const aiRunning = aiRun?.status === "running";
+  useEffect(() => {
+    if (!aiRunning) return;
+    const timer = window.setInterval(() => void loadAiRun(), AI_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [aiRunning, loadAiRun]);
+
+  const aiQueued = useMemo(() => new Set(aiRunning ? aiRun.queuedIds : []), [aiRun, aiRunning]);
+  const aiWriting = useMemo(() => new Set(aiRunning ? aiRun.writingIds : []), [aiRun, aiRunning]);
+
+  function aiStarted(result: AiStartResult) {
+    if (result.queued === 0) {
+      setBulkMessage({ tone: "error", text: "ИИ нечего писать: все выбранные товары пропущены.", skipped: result.skipped });
+      return;
+    }
+    setBulkMessage(null);
+    clearChosen();
+    void loadAiRun();
+  }
+
+  async function stopAiRun() {
+    if (!aiRun) return;
+    setIsStoppingAi(true);
+    const result = await stopAiDescriptions(aiRun.id);
+    setIsStoppingAi(false);
+    if (!result.ok) {
+      setPageError(result.error);
+      return;
+    }
+    setAiRun(result.data);
+  }
+
+  function closeAiRun() {
+    if (!aiRun) return;
+    try {
+      localStorage.setItem(AI_RUNS_CLOSED_KEY, JSON.stringify([...closedAiRuns(), aiRun.id].slice(-20)));
+    } catch {
+      // Private mode: the panel simply comes back after a reload.
+    }
+    setAiRun(null);
+  }
 
   const pageIds = products.map((product) => product.id);
   const pageChosenCount = chosen.all ? pageIds.length : pageIds.filter((id) => chosen.ids.has(id)).length;
@@ -435,6 +516,7 @@ export default function ProductsPage() {
     setCategoryId("");
     setStatus("");
     setStockFilter("");
+    setTextsFilter("");
     setPriceMin("");
     setPriceMax("");
     setFieldFilters({});
@@ -716,6 +798,19 @@ export default function ProductsPage() {
         </div>
       ) : null}
 
+      {aiRun ? (
+        <AiRunPanel
+          run={aiRun}
+          stopping={isStoppingAi}
+          onStop={() => void stopAiRun()}
+          onShowWritten={() => {
+            resetFilters();
+            setTextsFilter("ai_unchecked");
+          }}
+          onClose={closeAiRun}
+        />
+      ) : null}
+
       <Card>
         <CardContent className="p-4">
           {/* Filters wrap instead of shrinking, so the select labels are never cut off. */}
@@ -769,6 +864,20 @@ export default function ProductsPage() {
               <option value="in_stock">В наличии</option>
               <option value="low_stock">Мало в наличии</option>
               <option value="out_of_stock">Нет в наличии</option>
+            </select>
+            <select
+              className={cn(
+                filterSelectClass,
+                "w-auto min-w-40 flex-[1_1_12rem] sm:flex-[0_1_13rem]",
+                textsFilter === "ai_unchecked" && "border-violet-300 text-violet-800",
+              )}
+              aria-label="Описание"
+              value={textsFilter}
+              onChange={(event) => setTextsFilter(event.target.value)}
+            >
+              <option value="">Любое описание</option>
+              <option value="ai_unchecked">✦ ИИ · проверить</option>
+              <option value="empty">Описание не заполнено</option>
             </select>
             <div className="flex flex-[1_1_12rem] items-center gap-1 sm:flex-[0_1_14rem]">
               <Input
@@ -861,7 +970,7 @@ export default function ProductsPage() {
                     ) : null}
                     <th className="w-[92px] px-3 py-2.5 font-medium">Цена</th>
                     <th className="w-20 px-3 py-2.5 font-medium">Остаток</th>
-                    <th className="w-32 px-3 py-2.5 font-medium">Статус</th>
+                    <th className="w-36 px-3 py-2.5 font-medium">Статус</th>
                     <th className="hidden w-36 px-3 py-2.5 font-medium min-[1440px]:table-cell">Обновлено</th>
                     <th className="w-[120px] px-3 py-2.5 text-right font-medium">Действия</th>
                   </tr>
@@ -1001,6 +1110,15 @@ export default function ProductsPage() {
                             </td>
                             <td className="px-3 py-2.5">
                               <Badge className={statusView.className}>{statusView.label}</Badge>
+                              {aiWriting.has(product.id) || aiQueued.has(product.id) || product.ai_unchecked_at ? (
+                                <div className="mt-1">
+                                  <AiTextMark
+                                    state={
+                                      aiWriting.has(product.id) ? "writing" : aiQueued.has(product.id) ? "queued" : "unchecked"
+                                    }
+                                  />
+                                </div>
+                              ) : null}
                             </td>
                             <td className="hidden px-3 py-2.5 text-muted-foreground min-[1440px]:table-cell">
                               {formatDate(product.updated_at)}
@@ -1138,6 +1256,7 @@ export default function ProductsPage() {
             setCategories((current) => [...current, category]);
             void loadCatalog(true);
           }}
+          onAiStarted={aiStarted}
           onDone={finishBulk}
         />
       ) : null}

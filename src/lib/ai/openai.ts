@@ -26,9 +26,19 @@ export function isAiConfigured() {
   return aiConfig() !== null;
 }
 
+/**
+ * Why a request failed, for the queue: config — the key, the balance or the model (no product will
+ * get through until someone fixes it); busy and unavailable — try again later; content — this text
+ * could not be written (a refusal, an answer too long).
+ */
+export type AiFailure = "config" | "busy" | "unavailable" | "content";
+
 /** A failure the user can act on; the message is shown as is. */
 export class AiRequestError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly failure: AiFailure = "content",
+  ) {
     super(message);
     this.name = "AiRequestError";
   }
@@ -45,21 +55,21 @@ export type AiJsonRequest = {
   timeoutMs?: number;
 };
 
-function messageForStatus(status: number, body: string) {
-  if (status === 401 || status === 403) return "Ключ OpenAI не подошёл. Проверьте OPENAI_API_KEY на сервере.";
+function errorForStatus(status: number, body: string) {
+  if (status === 401 || status === 403) return new AiRequestError("Ключ OpenAI не подошёл. Проверьте OPENAI_API_KEY на сервере.", "config");
   if (status === 429) {
     return /quota|billing/i.test(body)
-      ? "На счёте OpenAI закончились деньги или исчерпан лимит. Пополните баланс в OpenAI."
-      : "OpenAI просит подождать: слишком много запросов. Попробуйте через минуту.";
+      ? new AiRequestError("На счёте OpenAI закончились деньги или исчерпан лимит. Пополните баланс в OpenAI.", "config")
+      : new AiRequestError("OpenAI просит подождать: слишком много запросов. Попробуйте через минуту.", "busy");
   }
-  if (status === 404) return "Модель ИИ не найдена. Проверьте AI_TEXT_MODEL на сервере.";
+  if (status === 404) return new AiRequestError("Модель ИИ не найдена. Проверьте AI_TEXT_MODEL на сервере.", "config");
   return null;
 }
 
 /** One chat completion with a JSON answer; one more try after a network error or a 5xx. */
 export async function requestAiJson<T>(request: AiJsonRequest): Promise<T> {
   const config = aiConfig();
-  if (!config) throw new AiRequestError("ИИ не подключён: на сервере не задан ключ OpenAI.");
+  if (!config) throw new AiRequestError("ИИ не подключён: на сервере не задан ключ OpenAI.", "config");
 
   const content: Array<Record<string, unknown>> = [{ type: "text", text: request.text }];
   if (request.image) content.push({ type: "image_url", image_url: { url: request.image, detail: "low" } });
@@ -90,10 +100,10 @@ export async function requestAiJson<T>(request: AiJsonRequest): Promise<T> {
       });
       const text = await response.text();
       if (!response.ok) {
-        const known = messageForStatus(response.status, text);
+        const known = errorForStatus(response.status, text);
         if (known) {
           logAppError("OpenAI request refused", { status: response.status, body: text.slice(0, 500) });
-          throw new AiRequestError(known);
+          throw known;
         }
         throw new Error(`OpenAI status ${response.status}: ${text.slice(0, 500)}`);
       }
@@ -119,10 +129,11 @@ export async function requestAiJson<T>(request: AiJsonRequest): Promise<T> {
         timedOut
           ? "ИИ долго не отвечает. Попробуйте ещё раз."
           : "ИИ сейчас не отвечает. Попробуйте ещё раз через минуту.",
+        "unavailable",
       );
     } finally {
       clearTimeout(timer);
     }
   }
-  throw new AiRequestError("ИИ сейчас не отвечает. Попробуйте ещё раз через минуту.");
+  throw new AiRequestError("ИИ сейчас не отвечает. Попробуйте ещё раз через минуту.", "unavailable");
 }

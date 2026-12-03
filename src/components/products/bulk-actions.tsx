@@ -15,12 +15,14 @@ import {
   MoreHorizontal,
   PencilLine,
   Printer,
+  Sparkles,
   Tags,
   Trash2,
   X,
 } from "lucide-react";
 
 import { CategoryPicker } from "@/components/catalog/category-picker";
+import { AiBulkDialog } from "@/components/products/ai-bulk";
 import { plural } from "@/components/products/product-card-parts";
 import { Button } from "@/components/ui/button";
 import {
@@ -55,6 +57,7 @@ import {
   type PriceChangeMode,
   type PriceRounding,
 } from "@/modules/catalog/bulk";
+import type { AiStartResult } from "@/modules/catalog/ai-bulk";
 import {
   bulkAddKeywords,
   bulkChangePrice,
@@ -74,7 +77,7 @@ import type { Category, CustomField, Product } from "@/types/database";
 
 export type BulkMessage = { tone: "success" | "error"; text: string; skipped: BulkResult["skipped"] };
 
-type Dialog = "category" | "price" | "keywords" | "delete" | null;
+type Dialog = "category" | "price" | "keywords" | "delete" | "ai" | null;
 
 const PRODUCTS: [string, string, string] = ["товар", "товара", "товаров"];
 const number = (value: number) => value.toLocaleString("ru-RU");
@@ -120,6 +123,7 @@ export function BulkActionsBar({
   onPrintLabels,
   onExport,
   onCategoryCreated,
+  onAiStarted,
   onDone,
 }: {
   /** Products chosen. */
@@ -140,6 +144,8 @@ export function BulkActionsBar({
   onPrintLabels: () => void;
   onExport: () => void;
   onCategoryCreated: (category: Category) => void;
+  /** «Описания с ИИ» were queued (or every product was left out). */
+  onAiStarted: (result: AiStartResult) => void;
   /** An action finished (or failed outside a window): the page shows the message and reloads. */
   onDone: (message: BulkMessage) => void;
 }) {
@@ -299,6 +305,18 @@ export function BulkActionsBar({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+          ) : null}
+          {permissions.aiBulk ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="border-violet-200 text-violet-700 hover:bg-violet-50 hover:text-violet-800"
+              disabled={busy}
+              onClick={() => open("ai")}
+            >
+              <Sparkles />
+              Описания с ИИ
+            </Button>
           ) : null}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -518,6 +536,20 @@ export function BulkActionsBar({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {dialog === "ai" ? (
+        <AiBulkDialog
+          open
+          onOpenChange={(next) => (next ? null : setDialog(null))}
+          count={count}
+          who={who}
+          selection={selection}
+          onStarted={(result) => {
+            setDialog(null);
+            onAiStarted(result);
+          }}
+        />
+      ) : null}
 
       <Dialog open={dialog === "keywords"} onOpenChange={(next) => (next ? null : close())}>
         <DialogContent className="max-w-lg">
