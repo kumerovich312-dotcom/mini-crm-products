@@ -210,7 +210,7 @@ export async function loadStockDocument(id: string): Promise<ActionResult<StockD
       warehouses,
       canEdit: mine && draft && has(context, "stock.draft"),
       canPost: mine && draft && has(context, "stock.post"),
-      canCancel: mine && document.status === "posted" && has(context, "stock.cancel"),
+      canCancel: mine && document.status === "posted" && !fromSale(document.source) && has(context, "stock.cancel"),
       canSeeCost,
       currency: company.currency,
       ownPoint,
@@ -645,6 +645,14 @@ export async function postStockDocument(id: string, options: PostOptions = {}): 
   });
 }
 
+/** Written by a till receipt or an online order: the order stays as it is, so the document stays too (migration 0021). */
+function fromSale(source: string): boolean {
+  return source === "pos" || source === "order";
+}
+
+const SALE_DOCUMENT_STAYS =
+  "Документ создан продажей — его не отменить: заказ остаётся выданным и оплаченным. Товар возвращают возвратом в заказе или чеке, остаток поправляют инвентаризацией.";
+
 export async function cancelStockDocument(id: string): Promise<ActionResult<null>> {
   return runAction("Stock document cancel error", async () => {
     const context = await requirePermission("stock.cancel");
@@ -653,6 +661,7 @@ export async function cancelStockDocument(id: string): Promise<ActionResult<null
       const doc = await readDocument(context.companyId, documentId, { runner: client, lock: true });
       if (!doc) throw new ActionError("Документ не найден.", 404);
       if (doc.status !== "posted") throw new ActionError("Отменить можно только проведённый документ.");
+      if (fromSale(doc.source)) throw new ActionError(SALE_DOCUMENT_STAYS);
       requireOwnPoint(await ownPointOf(context, client), doc.warehouseId);
       const label = `${DOCUMENT_KINDS[doc.kind].label} ${documentNumber(doc.kind, doc.number)}`;
 

@@ -463,6 +463,10 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
           <Undo2 />
           Отменить документ
         </Button>
+      ) : doc.status === "posted" && (doc.source === "pos" || doc.source === "order") ? (
+        <span className="max-w-xs text-xs text-muted-foreground">
+          Создан {doc.source === "pos" ? "кассой" : "заказом"} — не отменяется. Товар возвращают возвратом в {doc.source === "pos" ? "чеке" : "заказе"}.
+        </span>
       ) : null}
       {canEdit ? (
         <DropdownMenu>
