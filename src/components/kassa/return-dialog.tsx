@@ -1,81 +1,155 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Loader2, Search, Undo2, WifiOff } from "lucide-react";
+import { Check, CheckCircle2, Clock, Loader2, Search, Undo2, WifiOff } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
-import type { PosReceipt } from "@/modules/pos/types";
+import type { PosReceipt, PosReturnAnswer } from "@/modules/pos/types";
 
-import { tillApi } from "./api";
-import { dateTimeText, fmt, money2, qty } from "./logic";
-import { newId } from "./store";
+import { TillApiError, tillApi } from "./api";
+import { dateTimeText, findLocalSale, fmt, localReturnSource, money2, qty, returnLineAmount, serverReturnSource, type ReturnSource } from "./logic";
+import { KEEP_DAYS, newId, type TillReturn } from "./store";
 import type { Till } from "./till-app";
 
-type ReturnAnswer = { returnId: string; amount: number; refunded: number; number: string; duplicate: boolean };
-
-/** Goods back by the receipt number: needs internet (the system checks what was paid and returned before). */
+/**
+ * Goods back by the receipt number. With internet the system finds the receipt (of any till) and writes the
+ * return at once. Without it — a receipt of this till from this computer: the return is kept here and goes
+ * to the system by itself, like a receipt.
+ */
 export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; initialNumber: string; onClose: () => void }) {
   const { data } = till;
   const unit = data.company.unit;
   const cash = data.methods.find((method) => method.place === "cash");
   const [number, setNumber] = useState(initialNumber);
-  const [receipt, setReceipt] = useState<PosReceipt | null>(null);
-  const [picked, setPicked] = useState<Record<string, string>>({});
+  const [source, setSource] = useState<ReturnSource | null>(null);
+  const [picked, setPicked] = useState<Record<number, string>>({});
   const [methodId, setMethodId] = useState(cash?.id ?? data.methods[0]?.id ?? "");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<ReturnAnswer | null>(null);
-  // One id for this return: pressing twice does not return twice.
+  const [done, setDone] = useState<{ amount: number; refunded: number; queued: boolean } | null>(null);
+  // One id for this return: pressing twice, or sending again after a lost connection, does not return twice.
   const [returnId] = useState(newId);
+  const record = till.returns.find((entry) => entry.id === returnId) ?? null;
 
   const find = async (event?: React.FormEvent, text = number) => {
     event?.preventDefault();
-    if (!text.trim()) return;
+    const typed = text.trim();
+    if (!typed) return;
     setBusy(true);
     setError(null);
+    setSource(null);
+    setPicked({});
     try {
-      const answer = await tillApi<{ receipt: PosReceipt }>(`receipt?number=${encodeURIComponent(text.trim())}`, { token: till.token });
-      setReceipt(answer.receipt);
-      setPicked({});
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Чек не найден.");
+      const local = findLocalSale(till.sales, typed, data.register.code);
+      if (local?.state === "error") {
+        setError(`Чек ${local.numberText} не принят системой — возврат по нему не оформить. Откройте его в «Смена и чеки» и отправьте снова.`);
+        return;
+      }
+      // Not in the system yet: only this computer knows it.
+      if (local?.state === "pending") {
+        setSource(localReturnSource(local, till.returns));
+        return;
+      }
+      if (till.net.online || !local) {
+        try {
+          const answer = await tillApi<{ receipt: PosReceipt }>(`receipt?number=${encodeURIComponent(local?.serverNumber ?? typed)}`, { token: till.token });
+          setSource(serverReturnSource(answer.receipt, local));
+          return;
+        } catch (caught) {
+          const lost = !(caught instanceof TillApiError) || caught.status === 0;
+          if (!lost) {
+            setError(caught instanceof Error ? caught.message : "Чек не найден.");
+            return;
+          }
+          if (!local) {
+            setError(`Нет связи с системой, а на этой кассе такого чека нет. Без интернета находятся только чеки этой кассы за последние ${KEEP_DAYS} дней.`);
+            return;
+          }
+        }
+      }
+      setSource(localReturnSource(local, till.returns));
     } finally {
       setBusy(false);
     }
   };
 
-  const items = receipt
-    ? receipt.lines
-        .map((line) => ({ line, quantity: Number((picked[line.orderItemId] ?? "").replace(",", ".")) }))
+  const items = source
+    ? source.lines
+        .map((line) => ({ line, quantity: Number((picked[line.position] ?? "").replace(",", ".")) }))
         .filter((entry) => Number.isFinite(entry.quantity) && entry.quantity > 0)
     : [];
   const tooMany = items.some((entry) => entry.quantity > entry.line.quantity - entry.line.returned + 1e-9);
-  const estimate = money2(items.reduce((sum, entry) => sum + entry.quantity * entry.line.unitPaid, 0));
-  const money = receipt ? money2(Math.min(estimate, Math.max(0, receipt.paidNet))) : 0;
+  const amount = money2(items.reduce((sum, entry) => sum + returnLineAmount(entry.line, entry.quantity), 0));
+  const money = source ? money2(Math.min(amount, source.canRefund)) : 0;
 
   const submit = async () => {
-    if (!receipt || items.length === 0 || tooMany) return;
+    if (!source || items.length === 0 || tooMany) return;
     if (!reason.trim()) return setError("Напишите причину возврата.");
     setBusy(true);
     setError(null);
+    const methodForMoney = money > 0 ? methodId : null;
+    const draft: TillReturn = {
+      id: returnId,
+      input: {
+        id: returnId,
+        orderId: source.orderId,
+        deviceSaleId: source.kind === "local" ? (source.sale?.id ?? null) : null,
+        sellerId: till.cashier.userId,
+        items: items.map(({ line, quantity }) =>
+          source.kind === "server"
+            ? { orderItemId: line.orderItemId, variantId: line.variantId, quantity }
+            : { position: line.position, variantId: line.variantId, quantity },
+        ),
+        methodId: methodForMoney,
+        reason: reason.trim(),
+      },
+      saleId: source.sale?.id ?? null,
+      receiptNumber: source.number,
+      returnedAt: new Date().toISOString(),
+      sellerName: till.cashier.name,
+      customerName: source.customerName,
+      lines: items.map(({ line, quantity }) => ({
+        position: line.position,
+        variantId: line.variantId,
+        name: line.name,
+        label: line.label,
+        quantity,
+        amount: returnLineAmount(line, quantity),
+      })),
+      amount,
+      refunded: money,
+      methodId: methodForMoney,
+      state: "pending",
+      error: null,
+      sentAt: null,
+    };
     try {
-      const answer = await tillApi<ReturnAnswer>("return", {
-        token: till.token,
-        body: {
-          id: returnId,
-          orderId: receipt.orderId,
-          sellerId: till.cashier.userId,
-          items: items.map((entry) => ({ orderItemId: entry.line.orderItemId, quantity: entry.quantity })),
-          methodId: money > 0 ? methodId : null,
-          reason: reason.trim(),
-        },
-      });
-      setDone(answer);
-      void till.sync();
+      if (source.kind === "server") {
+        try {
+          const answer = await tillApi<PosReturnAnswer>("return", { token: till.token, body: draft.input });
+          await till.addReturn({
+            ...draft,
+            state: "sent",
+            sentAt: new Date().toISOString(),
+            receiptNumber: answer.number,
+            amount: answer.amount,
+            refunded: answer.refunded,
+          });
+          setDone({ amount: answer.amount, refunded: answer.refunded, queued: false });
+          void till.sync();
+          return;
+        } catch (caught) {
+          if (caught instanceof TillApiError && caught.status !== 0) throw caught;
+          // The connection was lost on the way: the return stays here and goes by itself (written once).
+        }
+      }
+      // Made without the system: it keeps the time and the money handed back.
+      await till.addReturn({ ...draft, input: { ...draft.input, returnedAt: draft.returnedAt, refund: money } });
+      setDone({ amount, refunded: money, queued: true });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Не получилось оформить возврат.");
     } finally {
@@ -85,9 +159,11 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
 
   // The receipt number given from the shift screen: look it up at once.
   useEffect(() => {
-    if (initialNumber && till.net.online) void find(undefined, initialNumber);
+    if (initialNumber) void find(undefined, initialNumber);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the dialog opens
   }, []);
+
+  const methodText = methodForText(methodId, cash?.id ?? null, data.methods);
 
   return (
     <Dialog open onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
@@ -97,19 +173,32 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
             <span className="flex size-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
               <CheckCircle2 className="size-7" />
             </span>
-            <DialogTitle className="text-xl font-semibold">Возврат по чеку {receipt?.number} оформлен</DialogTitle>
+            <DialogTitle className="text-xl font-semibold">Возврат по чеку {source?.number} оформлен</DialogTitle>
             <DialogDescription className="text-sm text-muted-foreground">Товар снова на «{data.register.pointName}».</DialogDescription>
             <div className="rounded-xl border bg-slate-50 p-4 text-sm">
               {done.refunded > 0 ? (
                 <p className="text-base">
                   Отдайте покупателю <b className="text-xl">{fmt(done.refunded)} {unit}</b>
-                  {methodId === cash?.id ? " наличными" : ` (${data.methods.find((method) => method.id === methodId)?.name ?? ""})`}.
+                  {methodText}.
                 </p>
               ) : (
                 <p>Деньги не возвращаются: чек был не оплачен.</p>
               )}
               {done.amount > done.refunded + 0.004 ? <p className="mt-1 text-muted-foreground">{fmt(done.amount - done.refunded)} {unit} — уменьшили долг клиента.</p> : null}
             </div>
+            {done.queued ? (
+              record?.state === "sent" ? (
+                <p className="flex items-center gap-2 text-sm text-emerald-700">
+                  <Check className="size-4" />
+                  Возврат уже в системе.
+                </p>
+              ) : (
+                <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  <Clock className="mt-0.5 size-4 shrink-0" />
+                  Возврат сохранён на этой кассе и уйдёт в систему сам, когда будет связь. Его видно в «Смена и чеки».
+                </p>
+              )
+            ) : null}
             <Button className="w-full" autoFocus onClick={onClose}>
               Готово
             </Button>
@@ -122,36 +211,36 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
               </span>
               <div>
                 <DialogTitle className="text-lg font-semibold">Возврат товара</DialogTitle>
-                <DialogDescription className="text-sm text-muted-foreground">По номеру чека: Т1-0015 или просто 15 для этой кассы.</DialogDescription>
+                <DialogDescription className="text-sm text-muted-foreground">По номеру чека: {data.register.code}-0015 или просто 15 для этой кассы.</DialogDescription>
               </div>
             </div>
             {!till.net.online ? (
               <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
                 <WifiOff className="mt-0.5 size-4 shrink-0" />
-                Возврат — только с интернетом: система проверяет, что по чеку оплачено и что уже вернули.
+                Нет интернета: найдутся чеки этой кассы за последние {KEEP_DAYS} дней. Возврат сохранится на кассе и уйдёт в систему сам.
               </p>
             ) : null}
             <form className="flex gap-2" onSubmit={(event) => void find(event)}>
               <Input value={number} onChange={(event) => setNumber(event.target.value)} placeholder="Номер чека" autoFocus={!initialNumber} className="h-11 font-mono" />
-              <Button type="submit" variant="outline" className="h-11" disabled={busy || !number.trim() || !till.net.online}>
-                {busy && !receipt ? <Loader2 className="animate-spin" /> : <Search />}
+              <Button type="submit" variant="outline" className="h-11" disabled={busy || !number.trim()}>
+                {busy && !source ? <Loader2 className="animate-spin" /> : <Search />}
                 Найти
               </Button>
             </form>
 
-            {receipt ? (
+            {source ? (
               <>
                 <div className="rounded-xl border">
-                  <div className="flex items-center justify-between border-b bg-slate-50 px-4 py-2 text-sm">
-                    <b>Чек {receipt.number}</b>
-                    <span className="text-muted-foreground">
-                      {dateTimeText(receipt.soldAt)} · {receipt.customerName} · {fmt(receipt.total)} {unit}
+                  <div className="flex items-center justify-between gap-3 border-b bg-slate-50 px-4 py-2 text-sm">
+                    <b>Чек {source.number}</b>
+                    <span className="text-right text-muted-foreground">
+                      {dateTimeText(source.soldAt)} · {source.customerName} · {fmt(source.total)} {unit}
                     </span>
                   </div>
-                  {receipt.lines.map((line) => {
-                    const max = line.quantity - line.returned;
+                  {source.lines.map((line) => {
+                    const max = Math.round((line.quantity - line.returned) * 1000) / 1000;
                     return (
-                      <div key={line.orderItemId} className="flex items-center gap-3 border-b px-4 py-2.5 text-sm last:border-b-0">
+                      <div key={line.position} className="flex items-center gap-3 border-b px-4 py-2.5 text-sm last:border-b-0">
                         <div className="min-w-0 flex-1">
                           <b className="block truncate font-medium">
                             {line.name}
@@ -159,17 +248,17 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
                           </b>
                           <small className="text-xs text-muted-foreground">
                             куплено {qty(line.quantity)}
-                            {line.returned > 0 ? `, уже вернули ${qty(line.returned)}` : ""} · {fmt(line.unitPaid)} {unit}/шт
+                            {line.returned > 0 ? `, уже вернули ${qty(line.returned)}` : ""} · {fmt(line.net / line.quantity)} {unit}/шт
                           </small>
                         </div>
                         {max > 0 ? (
                           <div className="flex items-center gap-2">
-                            <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => setPicked((current) => ({ ...current, [line.orderItemId]: String(max) }))}>
+                            <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => setPicked((current) => ({ ...current, [line.position]: String(max) }))}>
                               все
                             </button>
                             <input
-                              value={picked[line.orderItemId] ?? ""}
-                              onChange={(event) => setPicked((current) => ({ ...current, [line.orderItemId]: event.target.value.replace(/[^\d.,]/g, "") }))}
+                              value={picked[line.position] ?? ""}
+                              onChange={(event) => setPicked((current) => ({ ...current, [line.position]: event.target.value.replace(/[^\d.,]/g, "") }))}
                               inputMode="decimal"
                               placeholder="0"
                               aria-label={`Сколько вернуть: ${line.name}`}
@@ -183,13 +272,20 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
                     );
                   })}
                 </div>
+                {source.kind === "local" ? (
+                  <p className="flex items-start gap-2 text-xs text-muted-foreground">
+                    <Clock className="mt-0.5 size-3.5 shrink-0" />
+                    Чек с этой кассы: возврат сохранится здесь и уйдёт в систему вместе с чеками.
+                  </p>
+                ) : null}
                 {tooMany ? <p className="text-sm text-red-600">Вернуть больше, чем купили, нельзя.</p> : null}
                 {items.length > 0 && !tooMany ? (
                   <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm">
-                    На сумму ≈ <b>{fmt(estimate)} {unit}</b>
+                    На сумму <b>{fmt(amount)} {unit}</b>
                     {money > 0 ? (
                       <>
                         , отдать деньгами — <b>{fmt(money)}</b>
+                        {money < amount ? `, остальное уменьшит долг клиента` : ""}
                       </>
                     ) : (
                       " — уменьшит долг клиента"
@@ -222,8 +318,8 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
                 Отмена
               </Button>
               <span className="flex-1" />
-              {receipt ? (
-                <Button disabled={busy || items.length === 0 || tooMany || !reason.trim() || !till.net.online} onClick={() => void submit()}>
+              {source ? (
+                <Button disabled={busy || items.length === 0 || tooMany || !reason.trim()} onClick={() => void submit()}>
                   {busy ? <Loader2 className="animate-spin" /> : <Undo2 />}
                   Оформить возврат
                 </Button>
@@ -234,4 +330,10 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
       </DialogContent>
     </Dialog>
   );
+}
+
+function methodForText(methodId: string, cashId: string | null, methods: Till["data"]["methods"]): string {
+  if (methodId === cashId) return " наличными";
+  const name = methods.find((method) => method.id === methodId)?.name;
+  return name ? ` (${name})` : "";
 }

@@ -69,8 +69,8 @@ export function SaleScreen({ till }: { till: Till }) {
   const searchRef = useRef<HTMLInputElement>(null);
 
   const totals = useMemo(() => cartTotals(lines, receiptDiscount), [lines, receiptDiscount]);
-  const pending = sales.filter((entry) => entry.state === "pending").length;
-  const failed = sales.filter((entry) => entry.state === "error").length;
+  const pending = sales.filter((entry) => entry.state === "pending").length + till.returns.filter((entry) => entry.state === "pending").length;
+  const failed = sales.filter((entry) => entry.state === "error").length + till.returns.filter((entry) => entry.state === "error").length;
   const tooMuchDiscount = totals.discountPercent > data.maxDiscountPercent + 1e-9 && !cashier.rights.discount;
   const shiftBlocked = data.shift.required && !data.shift.open && net.online;
   const done = doneId ? (sales.find((entry) => entry.id === doneId) ?? null) : null;
@@ -188,7 +188,7 @@ export function SaleScreen({ till }: { till: Till }) {
           <WifiOff className="size-4 shrink-0" />
           <span>
             <b>Нет интернета{net.offlineSince ? ` с ${timeText(net.offlineSince)}` : ""}.</b> Продавать можно: товары, цены и остатки — на{" "}
-            {net.lastSyncAt ? timeText(net.lastSyncAt) : "момент последнего обмена"}. Чеки сохраняются на этом компьютере и уйдут в систему сами.
+            {net.lastSyncAt ? timeText(net.lastSyncAt) : "момент последнего обмена"}. Чеки и возвраты сохраняются на этом компьютере и уйдут в систему сами.
           </span>
           <span className="flex-1" />
           <Button size="sm" variant="outline" className="h-8 bg-white" onClick={() => void till.sync()} disabled={net.syncing}>
@@ -424,7 +424,7 @@ function TopBar({
       </button>
       {failed > 0 ? (
         <button type="button" onClick={onShift} className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700">
-          {failed} чек(а) не приняты — открыть
+          Не приняты системой: {failed} — открыть
         </button>
       ) : null}
       {net.problem ? <span className="text-xs text-red-600">{net.problem}</span> : null}

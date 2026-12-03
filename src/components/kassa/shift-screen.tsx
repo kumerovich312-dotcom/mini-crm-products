@@ -12,14 +12,30 @@ import type { PosShift } from "@/modules/pos/types";
 import { tillApi } from "./api";
 import { dayKey, fmt, methodName, money2, parseSum, qty, timeText } from "./logic";
 import { Receipt } from "./receipt";
-import type { TillSale } from "./store";
+import type { TillReturn, TillSale } from "./store";
 import type { Till } from "./till-app";
+
+/** Made in the open shift (or today, where the point works without shifts). */
+function inShift(till: Till, at: string): boolean {
+  const open = till.data.shift.open;
+  return open ? at >= open.openedAt : dayKey(at) === dayKey(new Date().toISOString());
+}
 
 /** Receipts of the open shift (or of today, where the point works without shifts). */
 function shiftSales(till: Till): TillSale[] {
-  const open = till.data.shift.open;
-  const today = dayKey(new Date().toISOString());
-  return till.sales.filter((entry) => (open ? entry.sale.soldAt >= open.openedAt : dayKey(entry.sale.soldAt) === today));
+  return till.sales.filter((entry) => inShift(till, entry.sale.soldAt));
+}
+
+function shiftReturns(till: Till): TillReturn[] {
+  return till.returns.filter((entry) => inShift(till, entry.returnedAt));
+}
+
+type ListRow = { kind: "sale"; at: string; entry: TillSale } | { kind: "return"; at: string; entry: TillReturn };
+
+function returnMoneyText(entry: TillReturn, till: Till) {
+  if (entry.refunded <= 0) return "уменьшили долг";
+  const method = entry.methodId ? methodName(till.data.methods, entry.methodId) : "";
+  return entry.amount > entry.refunded + 0.004 ? `${method} + уменьшили долг` : method;
 }
 
 function paymentText(record: TillSale, till: Till) {
@@ -46,12 +62,22 @@ export function ShiftScreen({
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState<TillSale | null>(null);
   const list = useMemo(() => shiftSales(till), [till]);
+  const returns = useMemo(() => shiftReturns(till), [till]);
   const shown = useMemo(() => {
+    const rows: ListRow[] = [
+      ...list.map((entry): ListRow => ({ kind: "sale", at: entry.sale.soldAt, entry })),
+      ...returns.map((entry): ListRow => ({ kind: "return", at: entry.returnedAt, entry })),
+    ].sort((a, b) => b.at.localeCompare(a.at));
     const text = query.trim().toLowerCase();
-    if (!text) return list;
-    return list.filter((entry) => `${entry.serverNumber ?? entry.numberText} ${entry.customerName}`.toLowerCase().includes(text));
-  }, [list, query]);
-  const pending = till.sales.filter((entry) => entry.state === "pending").length;
+    if (!text) return rows;
+    return rows.filter((row) =>
+      (row.kind === "sale" ? `${row.entry.serverNumber ?? row.entry.numberText} ${row.entry.customerName}` : `возврат ${row.entry.receiptNumber} ${row.entry.customerName}`)
+        .toLowerCase()
+        .includes(text),
+    );
+  }, [list, returns, query]);
+  const pending = till.sales.filter((entry) => entry.state === "pending").length + till.returns.filter((entry) => entry.state === "pending").length;
+  const refunds = money2(returns.reduce((sum, entry) => sum + entry.refunded, 0));
 
   const summary = useMemo(() => {
     const byMethod = new Map<string, number>();
@@ -79,7 +105,9 @@ export function ShiftScreen({
             К продаже
           </Button>
           <b>{open ? "Чеки смены" : "Чеки за сегодня"}</b>
-          <span className="text-sm text-muted-foreground">{list.length} чек(ов) этой кассы</span>
+          <span className="text-sm text-muted-foreground">
+            {list.length} чек(ов) этой кассы{returns.length > 0 ? `, возвратов: ${returns.length}` : ""}
+          </span>
           <span className="flex-1" />
           <div className="flex h-9 w-64 items-center gap-2 rounded-lg border px-3">
             <Search className="size-4 text-muted-foreground" />
@@ -107,39 +135,64 @@ export function ShiftScreen({
                   </td>
                 </tr>
               ) : (
-                shown.map((entry) => (
-                  <tr key={entry.id} onClick={() => setOpened(entry)} className={cn("cursor-pointer border-b last:border-b-0 hover:bg-slate-50", entry.state !== "sent" && "bg-amber-50/40")}>
-                    <td className="px-4 py-2.5 tabular-nums">{timeText(entry.sale.soldAt)}</td>
-                    <td className="px-2 py-2.5 font-mono text-xs font-semibold text-primary">{entry.serverNumber ?? entry.numberText}</td>
-                    <td className="px-2 py-2.5">{entry.customerName}</td>
-                    <td className="px-2 py-2.5 text-right tabular-nums">{qty(entry.sale.items.reduce((sum, item) => sum + item.quantity, 0))}</td>
-                    <td className="px-2 py-2.5 text-right font-semibold tabular-nums">{fmt(entry.total)}</td>
-                    <td className="px-2 py-2.5 text-muted-foreground">{paymentText(entry, till)}</td>
-                    <td className="px-4 py-2.5">
-                      {entry.state === "sent" ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
-                          <Check className="size-3.5" />
-                          отправлен
-                        </span>
-                      ) : entry.state === "pending" ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
-                          <Clock className="size-3.5" />
-                          ждёт связи
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-red-600" title={entry.error ?? undefined}>
-                          <AlertTriangle className="size-3.5" />
-                          не принят
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                shown.map((row) =>
+                  row.kind === "sale" ? (
+                    <tr
+                      key={row.entry.id}
+                      onClick={() => setOpened(row.entry)}
+                      className={cn("cursor-pointer border-b last:border-b-0 hover:bg-slate-50", row.entry.state !== "sent" && "bg-amber-50/40")}
+                    >
+                      <td className="px-4 py-2.5 tabular-nums">{timeText(row.entry.sale.soldAt)}</td>
+                      <td className="px-2 py-2.5 font-mono text-xs font-semibold text-primary">{row.entry.serverNumber ?? row.entry.numberText}</td>
+                      <td className="px-2 py-2.5">{row.entry.customerName}</td>
+                      <td className="px-2 py-2.5 text-right tabular-nums">{qty(row.entry.sale.items.reduce((sum, item) => sum + item.quantity, 0))}</td>
+                      <td className="px-2 py-2.5 text-right font-semibold tabular-nums">{fmt(row.entry.total)}</td>
+                      <td className="px-2 py-2.5 text-muted-foreground">{paymentText(row.entry, till)}</td>
+                      <td className="px-4 py-2.5">
+                        <StateBadge state={row.entry.state} error={row.entry.error} />
+                      </td>
+                    </tr>
+                  ) : (
+                    <tr key={row.entry.id} className={cn("border-b last:border-b-0", row.entry.state !== "sent" ? "bg-amber-50/40" : "bg-slate-50/60")}>
+                      <td className="px-4 py-2.5 tabular-nums">{timeText(row.entry.returnedAt)}</td>
+                      <td className="px-2 py-2.5">
+                        <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                          <Undo2 className="size-3" />
+                          возврат
+                        </span>{" "}
+                        <span className="font-mono text-xs font-semibold text-muted-foreground">{row.entry.receiptNumber}</span>
+                      </td>
+                      <td className="px-2 py-2.5">{row.entry.customerName}</td>
+                      <td className="px-2 py-2.5 text-right tabular-nums">−{qty(row.entry.lines.reduce((sum, line) => sum + line.quantity, 0))}</td>
+                      <td className="px-2 py-2.5 text-right font-semibold tabular-nums text-amber-800">−{fmt(row.entry.amount)}</td>
+                      <td className="px-2 py-2.5 text-muted-foreground">{returnMoneyText(row.entry, till)}</td>
+                      <td className="px-4 py-2.5">
+                        <StateBadge state={row.entry.state} error={row.entry.error} />
+                        {row.entry.state === "error" ? (
+                          <>
+                            <p className="mt-1 max-w-[240px] text-xs text-red-600">{row.entry.error}</p>
+                            {row.entry.refunded > 0 ? (
+                              <p className="mt-1 max-w-[240px] text-xs text-muted-foreground">
+                                Деньги покупателю отданы, а в системе возврата нет — сообщите руководителю.
+                              </p>
+                            ) : null}
+                            <button type="button" className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline" onClick={() => void till.retryReturn(row.entry.id)}>
+                              <RotateCcw className="size-3" />
+                              Отправить снова
+                            </button>
+                          </>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ),
+                )
               )}
             </tbody>
           </table>
         </div>
-        <p className="border-t bg-slate-50 px-4 py-2 text-xs text-muted-foreground">Клик по чеку — повторить печать, отправить в WhatsApp или сделать возврат.</p>
+        <p className="border-t bg-slate-50 px-4 py-2 text-xs text-muted-foreground">
+          Клик по чеку — повторить печать, отправить в WhatsApp или сделать возврат (можно и без интернета).
+        </p>
       </div>
 
       <div className="space-y-3">
@@ -153,6 +206,7 @@ export function ShiftScreen({
               <Row key={id} label={methodName(data.methods, id)} value={fmt(amount)} />
             ))}
             {summary.debt > 0 ? <Row label="В долг" value={fmt(summary.debt)} /> : null}
+            {returns.length > 0 ? <Row label={`Возвраты (${returns.length}) деньгами`} value={refunds > 0 ? `−${fmt(refunds)}` : "0"} /> : null}
             {open ? <Row label="На начало смены" value={fmt(open.openingCounted)} /> : null}
             <Row label="Наличные по учёту" value={fmt(data.shift.cash)} strong />
           </dl>
@@ -170,7 +224,7 @@ export function ShiftScreen({
               {!net.online || pending > 0 ? (
                 <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
                   <WifiOff className="mt-0.5 size-3.5 shrink-0" />
-                  Закрыть смену можно, когда все чеки уйдут в систему{pending > 0 ? `: сейчас ${pending} ждут связи` : " — нужен интернет"}. Иначе итоги кассы не сойдутся.
+                  Закрыть смену можно, когда все чеки и возвраты уйдут в систему{pending > 0 ? `: сейчас ждут связи ${pending}` : " — нужен интернет"}. Иначе итоги кассы не сойдутся.
                 </p>
               ) : null}
             </>
@@ -196,6 +250,31 @@ export function ShiftScreen({
         />
       ) : null}
     </div>
+  );
+}
+
+function StateBadge({ state, error }: { state: "pending" | "sent" | "error"; error: string | null }) {
+  if (state === "sent") {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+        <Check className="size-3.5" />
+        отправлен
+      </span>
+    );
+  }
+  if (state === "pending") {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
+        <Clock className="size-3.5" />
+        ждёт связи
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 text-xs font-medium text-red-600" title={error ?? undefined}>
+      <AlertTriangle className="size-3.5" />
+      не принят
+    </span>
   );
 }
 
@@ -250,9 +329,9 @@ function ReceiptDialog({
             <span className="flex-1" />
             <Button
               variant="outline"
-              disabled={record.state !== "sent" || !till.net.online || !till.cashier.rights.return}
-              title={record.state !== "sent" ? "Возврат — когда чек уйдёт в систему" : !till.net.online ? "Возврат — только с интернетом" : undefined}
-              onClick={() => onReturn(record.serverNumber ?? record.numberText)}
+              disabled={record.state === "error" || !till.cashier.rights.return}
+              title={record.state === "error" ? "Сначала отправьте чек снова" : !till.cashier.rights.return ? "Возвраты вам не разрешены" : undefined}
+              onClick={() => onReturn(record.numberText)}
             >
               <Undo2 />
               Возврат

@@ -401,6 +401,9 @@ export async function returnOrderGoods(
     unit: string;
     /** Where the goods come back and the money goes out: a till at another point; by default the order’s point. */
     at?: { warehouseId: string; pointName: string } | null;
+    /** A return made at a till without internet: when it was made and the money already handed back. */
+    returnedAt?: string | null;
+    refund?: number | null;
   },
 ): Promise<{ returnId: string; amount: number; refunded: number; number: string; duplicate: boolean }> {
   const order = await client.query<{
@@ -415,9 +418,10 @@ export async function returnOrderGoods(
     discount: string;
     customer_name: string;
     is_retail: boolean;
+    created_at: Date;
   }>(
     `select o.id, o.number, r.code, o.channel, o.status, o.warehouse_id, w.name as point_name, o.items_total, o.discount,
-            c.name as customer_name, c.is_retail
+            c.name as customer_name, c.is_retail, o.created_at
      from orders o
      join warehouses w on w.id = o.warehouse_id and w.company_id = o.company_id
      join customers c on c.id = o.customer_id and c.company_id = o.company_id
@@ -455,8 +459,16 @@ export async function returnOrderGoods(
   const returnedMoney = new Map(earlier.rows.map((entry) => [entry.order_item_id, Number(entry.amount)]));
   const picked: Array<{ line: (typeof lines)[number]; quantity: number; amount: number }> = [];
   for (const item of input.items) {
-    const line = isUuid(item?.orderItemId) ? byId.get(item.orderItemId) : undefined;
+    // A till without internet knows a line by its place in the receipt (as it was sent) and its goods.
+    const position = Number(item?.position);
+    const line = isUuid(item?.orderItemId)
+      ? byId.get(item.orderItemId)
+      : row.channel === "shop" && Number.isInteger(position) && position >= 1
+        ? lines[position - 1]
+        : undefined;
     if (!line) throw new ActionError("Строка чека не найдена.");
+    if (item.variantId && item.variantId !== line.variantId) throw new ActionError(`Строка чека «${line.name}» не совпадает с товаром на кассе.`);
+    if (picked.some((entry) => entry.line.id === line.id)) throw new ActionError(`«${line.name}» указан в возврате дважды.`);
     const quantity = quantityValue(item.quantity, line.name);
     if (quantity > qty3(line.quantity - line.returned) + 1e-9) {
       throw new ActionError(`«${line.name}»: вернуть можно не больше ${qty3(line.quantity - line.returned)} шт.`);
@@ -472,10 +484,15 @@ export async function returnOrderGoods(
   // Money back: not more than the customer has paid for this receipt and not got back yet.
   const money = (await orderMoney(client, companyId, [input.orderId])).get(input.orderId) ?? { paid: 0, refunded: 0 };
   const canRefund = Math.max(0, money2(money.paid - money.refunded));
-  const refunded = Math.min(amount, canRefund);
+  // A till that made the return without internet has already handed the money: not more than that.
+  const handed = input.refund === null || input.refund === undefined ? Number.POSITIVE_INFINITY : moneyValue(input.refund, "Возврат денег");
+  const refunded = Math.min(amount, canRefund, handed);
   if (refunded > 0 && !input.methodId) throw new ActionError("Выберите, как вернуть деньги.");
 
-  const docDate = todayInAppZone();
+  // The time the return was made: a till sends it later without internet; never before the sale, never ahead.
+  const madeMs = input.returnedAt ? Date.parse(input.returnedAt) : Number.NaN;
+  const madeAt = Number.isFinite(madeMs) ? new Date(Math.min(Date.now(), Math.max(madeMs, new Date(row.created_at).getTime()))) : new Date();
+  const docDate = todayInAppZone(madeAt);
   const point = input.at ?? { warehouseId: row.warehouse_id, pointName: row.point_name };
   const documentId = await postReturnDocument(client, companyId, {
     warehouseId: point.warehouseId,
@@ -509,8 +526,8 @@ export async function returnOrderGoods(
 
   const created = await client.query<{ id: string }>(
     `insert into order_returns (company_id, order_id, warehouse_id, register_id, amount, refunded, reason, device_return_id,
-                                stock_document_id, operation_id, created_by, created_by_name)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                                stock_document_id, operation_id, created_by, created_by_name, created_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
      returning id`,
     [
       companyId,
@@ -525,6 +542,7 @@ export async function returnOrderGoods(
       operationId,
       input.actor.userId,
       input.actor.fullName?.trim() || input.actor.login,
+      madeAt.toISOString(),
     ],
   );
   const returnId = created.rows[0].id;
@@ -544,9 +562,16 @@ export async function returnOrderGoods(
       ? `вернули ${formatAmount(refunded)} ${input.unit}${refunded < amount ? `, долг меньше на ${formatAmount(money2(amount - refunded))}` : ""}`
       : `долг меньше на ${formatAmount(amount)} ${input.unit}`;
   await client.query(
-    `insert into order_events (company_id, order_id, kind, text, author_id, author_name)
-     values ($1, $2, 'return', $3, $4, $5)`,
-    [companyId, input.orderId, `Возврат: ${what}; ${moneyText}. ${reason}`.slice(0, 1000), input.actor.userId, input.actor.fullName?.trim() || input.actor.login],
+    `insert into order_events (company_id, order_id, kind, text, author_id, author_name, created_at)
+     values ($1, $2, 'return', $3, $4, $5, $6)`,
+    [
+      companyId,
+      input.orderId,
+      `Возврат: ${what}; ${moneyText}. ${reason}`.slice(0, 1000),
+      input.actor.userId,
+      input.actor.fullName?.trim() || input.actor.login,
+      madeAt.toISOString(),
+    ],
   );
   await recordAudit(
     input.actor,
@@ -555,7 +580,13 @@ export async function returnOrderGoods(
       entityType: "order",
       entityId: input.orderId,
       summary: `Возврат по ${row.channel === "shop" ? "чеку" : "заказу №"} ${numberText} на ${formatAmount(amount)} ${input.unit}: ${moneyText}`,
-      details: { items: picked.map((item) => ({ name: item.line.name, quantity: item.quantity, amount: item.amount })), amount, refunded, reason },
+      details: {
+        items: picked.map((item) => ({ name: item.line.name, quantity: item.quantity, amount: item.amount })),
+        amount,
+        refunded,
+        reason,
+        ...(input.returnedAt ? { returnedAt: madeAt.toISOString(), offline: true } : {}),
+      },
     },
     client,
   );

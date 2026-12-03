@@ -1,14 +1,14 @@
 "use client";
 
 // The till app (/kassa): sells in the shop with or without internet. It keeps goods, prices and stock of
-// the last exchange, writes receipts here first and sends them to the system when there is a connection.
+// the last exchange, writes receipts and returns here first and sends them to the system when there is a connection.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, WifiOff } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { normalizePhone } from "@/lib/phone";
-import type { PosBootstrap, PosCashier, PosSaleCustomer, PosShift, PosSyncResult } from "@/modules/pos/types";
+import type { PosBootstrap, PosCashier, PosReturnAnswer, PosSaleCustomer, PosShift, PosSyncResult } from "@/modules/pos/types";
 
 import { TillApiError, checkVerifier, makeVerifier, tillApi } from "./api";
 import { BindScreen, LoginScreen, type BindResult } from "./auth-screens";
@@ -16,7 +16,7 @@ import { cartTotals, money2, receiptNumber } from "./logic";
 import { PrintArea } from "./receipt";
 import { SaleScreen } from "./sale-screen";
 import * as store from "./store";
-import type { CartLine, ParkedCart, TillCustomerChoice, TillDevice, TillSale } from "./store";
+import type { CartLine, ParkedCart, TillCustomerChoice, TillDevice, TillReturn, TillSale } from "./store";
 
 export type NetState = {
   online: boolean;
@@ -40,12 +40,16 @@ export type Till = {
   cashier: PosCashier;
   token: string;
   sales: TillSale[];
+  returns: TillReturn[];
   parked: ParkedCart[];
   net: NetState;
   unbound: boolean;
   completeSale: (draft: SaleDraft) => Promise<TillSale>;
   sync: () => Promise<void>;
   retrySale: (id: string) => Promise<void>;
+  /** Keeps a return here (puts the goods back into the stock of the till) and sends it when it can. */
+  addReturn: (record: TillReturn) => Promise<void>;
+  retryReturn: (id: string) => Promise<void>;
   park: (cart: ParkedCart) => Promise<void>;
   unpark: (id: string) => Promise<void>;
   setShift: (shift: PosShift) => Promise<void>;
@@ -59,6 +63,9 @@ export type Till = {
 type Phase = "loading" | "bind" | "login" | "sell" | "nodata" | "broken";
 
 const VERIFIER_DAYS = 30;
+/** How often the till tries again while something waits to be sent or there is no connection. */
+const FAST_EXCHANGE_MS = 10_000;
+const EXCHANGE_MS = 60_000;
 
 /** The key a cashier is remembered by: the phone as stored, or the login as typed. */
 const loginKey = (login: string) => normalizePhone(login) ?? login.trim().toLowerCase();
@@ -71,6 +78,7 @@ export function TillApp() {
   const [device, setDevice] = useState<TillDevice | null>(null);
   const [cashier, setCashier] = useState<PosCashier | null>(null);
   const [sales, setSales] = useState<TillSale[]>([]);
+  const [returns, setReturns] = useState<TillReturn[]>([]);
   const [parked, setParked] = useState<ParkedCart[]>([]);
   const [net, setNet] = useState<NetState>({ online: true, syncing: false, lastSyncAt: null, offlineSince: null, problem: null });
   const [unbound, setUnbound] = useState(false);
@@ -81,6 +89,7 @@ export function TillApp() {
   const dataRef = useRef<PosBootstrap | null>(null);
   const deviceRef = useRef<TillDevice | null>(null);
   const salesRef = useRef<TillSale[]>([]);
+  const returnsRef = useRef<TillReturn[]>([]);
   const cashierRef = useRef<PosCashier | null>(null);
   const localLastRef = useRef(0);
   const syncingRef = useRef(false);
@@ -95,6 +104,12 @@ export function TillApp() {
     const others = salesRef.current.filter((entry) => entry.id !== record.id);
     salesRef.current = [record, ...others].sort((a, b) => b.sale.soldAt.localeCompare(a.sale.soldAt));
     setSales(salesRef.current);
+  }, []);
+
+  const replaceReturn = useCallback((record: TillReturn) => {
+    const others = returnsRef.current.filter((entry) => entry.id !== record.id);
+    returnsRef.current = [record, ...others].sort((a, b) => b.returnedAt.localeCompare(a.returnedAt));
+    setReturns(returnsRef.current);
   }, []);
 
   const bumpLast = useCallback(async (lastNumber: number) => {
@@ -126,6 +141,38 @@ export function TillApp() {
           replaceSale(next);
         }
         await bumpLast(result.lastNumber);
+      }
+
+      // Returns go after the receipts: a return made without internet may be of a receipt sent just now.
+      const waiting = returnsRef.current.filter((entry) => entry.state === "pending").sort((a, b) => a.returnedAt.localeCompare(b.returnedAt));
+      for (const record of waiting) {
+        const sale = record.saleId ? salesRef.current.find((entry) => entry.id === record.saleId) : undefined;
+        if (sale?.state === "pending") continue;
+        let next: TillReturn | null = null;
+        if (sale?.state === "error") {
+          next = { ...record, state: "error", error: `Чек ${sale.numberText} не принят системой — сначала отправьте его снова.` };
+        } else {
+          try {
+            const answer = await tillApi<PosReturnAnswer>("return", { token: bound.token, body: record.input, timeoutMs: 30_000 });
+            next = {
+              ...record,
+              state: "sent",
+              error: null,
+              sentAt: new Date().toISOString(),
+              receiptNumber: answer.number,
+              amount: answer.amount,
+              refunded: answer.refunded,
+            };
+          } catch (error) {
+            const status = error instanceof TillApiError ? error.status : 0;
+            if (status === 0 || status === 401) throw error;
+            // The receipt is not in the system yet, or the server failed: try again at the next exchange.
+            if (status === 409 || status >= 500) continue;
+            next = { ...record, state: "error", error: error instanceof Error ? error.message : "Система не приняла возврат." };
+          }
+        }
+        await store.putReturn(next);
+        replaceReturn(next);
       }
 
       const current = dataRef.current;
@@ -162,26 +209,29 @@ export function TillApp() {
     } finally {
       syncingRef.current = false;
     }
-  }, [bumpLast, replaceSale, saveData]);
+  }, [bumpLast, replaceReturn, replaceSale, saveData]);
 
   // Start: what this computer already has.
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        const [bound, saved, session, localLast, lastSyncAt, savedSales, savedParked, cart] = await Promise.all([
+        const [bound, saved, session, localLast, lastSyncAt, savedSales, savedReturns, savedParked, cart] = await Promise.all([
           store.kvGet("device"),
           store.kvGet("data"),
           store.kvGet("session"),
           store.kvGet("localLast"),
           store.kvGet("lastSyncAt"),
           store.allSales(),
+          store.allReturns(),
           store.allParked(),
           store.kvGet("cart"),
         ]);
         if (cancelled) return;
         salesRef.current = savedSales.sort((a, b) => b.sale.soldAt.localeCompare(a.sale.soldAt));
         setSales(salesRef.current);
+        returnsRef.current = savedReturns.sort((a, b) => b.returnedAt.localeCompare(a.returnedAt));
+        setReturns(returnsRef.current);
         setParked(savedParked.sort((a, b) => b.parkedAt.localeCompare(a.parkedAt)));
         localLastRef.current = localLast ?? 0;
         setInitialCart(cart ?? null);
@@ -244,20 +294,29 @@ export function TillApp() {
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);
   }, []);
 
-  // Exchange: every minute, when the connection comes back, and right after a sale.
+  // Exchange: every minute; every 10 seconds while something waits to be sent or there is no connection
+  // (the browser does not always notice the internet is back); when the connection or the window comes back;
+  // right after a sale.
+  const unsent = sales.some((entry) => entry.state === "pending") || returns.some((entry) => entry.state === "pending");
+  const fast = unsent || !net.online;
   useEffect(() => {
     if (phase !== "sell" && phase !== "login") return;
     const tick = () => void sync();
+    const visible = () => {
+      if (document.visibilityState === "visible") tick();
+    };
     const offline = () => setNet((current) => ({ ...current, online: false, offlineSince: current.offlineSince ?? new Date().toISOString() }));
-    const timer = window.setInterval(tick, 60_000);
+    const timer = window.setInterval(tick, fast ? FAST_EXCHANGE_MS : EXCHANGE_MS);
     window.addEventListener("online", tick);
     window.addEventListener("offline", offline);
+    document.addEventListener("visibilitychange", visible);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("online", tick);
       window.removeEventListener("offline", offline);
+      document.removeEventListener("visibilitychange", visible);
     };
-  }, [phase, sync]);
+  }, [fast, phase, sync]);
 
   useEffect(() => {
     if (!printing) return;
@@ -419,9 +478,64 @@ export function TillApp() {
       const next: TillSale = { ...record, state: "pending", error: null };
       await store.putSale(next);
       replaceSale(next);
+      // Returns that waited for this receipt go with it.
+      for (const entry of returnsRef.current.filter((item) => item.saleId === id && item.state === "error")) {
+        const again: TillReturn = { ...entry, state: "pending", error: null };
+        await store.putReturn(again);
+        replaceReturn(again);
+      }
       await sync();
     },
-    [replaceSale, sync],
+    [replaceReturn, replaceSale, sync],
+  );
+
+  const addReturn = useCallback(
+    async (record: TillReturn) => {
+      await store.putReturn(record);
+      replaceReturn(record);
+      // Until the next exchange the till counts the goods back itself, and a smaller debt of the customer.
+      const current = dataRef.current;
+      if (current) {
+        const point = current.register.warehouseId;
+        const back = new Map<string, number>();
+        for (const line of record.lines) back.set(line.variantId, (back.get(line.variantId) ?? 0) + line.quantity);
+        const lowered = money2(record.amount - record.refunded);
+        const sale = record.saleId ? salesRef.current.find((entry) => entry.id === record.saleId) : undefined;
+        const customerId = sale && sale.sale.customer.kind !== "retail" ? sale.sale.customer.id : null;
+        await saveData({
+          ...current,
+          version: `${current.version.split("~")[0]}~local`,
+          customers:
+            lowered > 0 && customerId
+              ? current.customers.map((entry) => (entry.id === customerId ? { ...entry, debt: Math.max(0, money2(entry.debt - lowered)) } : entry))
+              : current.customers,
+          products: current.products.map((product) =>
+            product.variants.some((variant) => back.has(variant.id))
+              ? {
+                  ...product,
+                  variants: product.variants.map((variant) =>
+                    back.has(variant.id) ? { ...variant, stock: { ...variant.stock, [point]: (variant.stock[point] ?? 0) + back.get(variant.id)! } } : variant,
+                  ),
+                }
+              : product,
+          ),
+        });
+      }
+      if (record.state === "pending") void sync();
+    },
+    [replaceReturn, saveData, sync],
+  );
+
+  const retryReturn = useCallback(
+    async (id: string) => {
+      const record = returnsRef.current.find((entry) => entry.id === id);
+      if (!record || record.state !== "error") return;
+      const next: TillReturn = { ...record, state: "pending", error: null };
+      await store.putReturn(next);
+      replaceReturn(next);
+      await sync();
+    },
+    [replaceReturn, sync],
   );
 
   const park = useCallback(async (cart: ParkedCart) => {
@@ -485,7 +599,7 @@ export function TillApp() {
       </Centered>
     );
   } else if (phase === "bind") {
-    screen = <BindScreen onBound={bound} pending={sales.filter((entry) => entry.state === "pending").length} />;
+    screen = <BindScreen onBound={bound} pending={sales.filter((entry) => entry.state === "pending").length + returns.filter((entry) => entry.state === "pending").length} />;
   } else if (phase === "nodata") {
     screen = (
       <Centered>
@@ -518,12 +632,15 @@ export function TillApp() {
           cashier,
           token: device.token,
           sales,
+          returns,
           parked,
           net,
           unbound,
           completeSale,
           sync,
           retrySale,
+          addReturn,
+          retryReturn,
           park,
           unpark,
           setShift,

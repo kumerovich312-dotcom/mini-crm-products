@@ -1,9 +1,9 @@
 // Pure helpers of the till: search, sums, receipt text. No browser storage or network here.
 
 import { formatPhone } from "@/lib/phone";
-import type { PosBootstrap, PosCustomer, PosMethod, PosProduct, PosVariant } from "@/modules/pos/types";
+import type { PosBootstrap, PosCustomer, PosMethod, PosProduct, PosReceipt, PosVariant } from "@/modules/pos/types";
 
-import type { CartLine, TillSale } from "./store";
+import type { CartLine, TillReturn, TillSale } from "./store";
 
 export const money2 = (value: number) => Math.round(value * 100) / 100;
 
@@ -130,6 +130,143 @@ export function quickMethods(methods: PosMethod[], count = 4) {
 
 export function methodName(methods: PosMethod[], id: string) {
   return methods.find((method) => method.id === id)?.name ?? "оплата";
+}
+
+// ---------------------------------------------------------------------------
+// Returns: the same sums as the system counts them, so the till can return without internet.
+// ---------------------------------------------------------------------------
+
+const qty3 = (value: number) => Math.round(value * 1000) / 1000;
+
+/** A receipt line as the system writes it: the goods after the line discount. */
+export const saleItemAmount = (item: { quantity: number; price: number; discount: number }) =>
+  money2(money2(item.quantity * item.price) - item.discount);
+
+/**
+ * What each line cost the customer: the line after its own discount and its share of the receipt discount.
+ * The last line takes the rounding, so the lines add up to the receipt exactly (as in the system).
+ */
+export function receiptLineNets(amounts: number[], discount: number): number[] {
+  const itemsTotal = amounts.reduce((sum, amount) => sum + amount, 0);
+  let left = discount;
+  return amounts.map((amount, index) => {
+    const share =
+      index === amounts.length - 1 ? Math.min(left, amount) : Math.min(left, money2(itemsTotal > 0 ? (amount / itemsTotal) * discount : 0));
+    left = money2(left - share);
+    return money2(amount - share);
+  });
+}
+
+/** «Т1-0015», «т1 15» or just «15» for this till → its receipt on this computer (the printed number first). */
+export function findLocalSale(sales: TillSale[], text: string, code: string): TillSale | null {
+  const match = /^(?:([А-ЯЁA-Z][А-ЯЁA-Z0-9]{0,3})-?)?0*(\d{1,8})$/.exec(text.trim().toUpperCase().replace(/\s+/g, ""));
+  if (!match || (match[1] && match[1] !== code.toUpperCase())) return null;
+  const wanted = receiptNumber(code, Number(match[2]));
+  return sales.find((entry) => entry.numberText === wanted) ?? sales.find((entry) => entry.serverNumber === wanted) ?? null;
+}
+
+export type ReturnLine = {
+  /** The place in the receipt: 1, 2, … */
+  position: number;
+  orderItemId: string | null;
+  variantId: string;
+  name: string;
+  label: string | null;
+  quantity: number;
+  returned: number;
+  /** What the whole line cost the customer and how much of it was already given back. */
+  net: number;
+  returnedMoney: number;
+};
+
+/** A receipt to return goods from: found in the system, or on this computer (also without internet). */
+export type ReturnSource = {
+  kind: "server" | "local";
+  orderId: string | null;
+  sale: TillSale | null;
+  number: string;
+  soldAt: string;
+  customerName: string;
+  total: number;
+  /** Money that can still be handed back: paid minus already returned. */
+  canRefund: number;
+  lines: ReturnLine[];
+};
+
+const usedReturns = (returns: TillReturn[], sale: TillSale) => returns.filter((entry) => entry.saleId === sale.id && entry.state !== "error");
+
+/** A receipt of this till as the till knows it: what was paid and what its own returns already gave back. */
+export function localReturnSource(sale: TillSale, returns: TillReturn[]): ReturnSource {
+  const amounts = sale.sale.items.map(saleItemAmount);
+  const nets = receiptLineNets(amounts, sale.sale.discount);
+  const done = usedReturns(returns, sale);
+  const paid = sale.sale.payments.reduce((sum, payment) => sum + payment.amount, 0);
+  const refunded = done.reduce((sum, entry) => sum + entry.refunded, 0);
+  return {
+    kind: "local",
+    orderId: null,
+    sale,
+    number: sale.serverNumber ?? sale.numberText,
+    soldAt: sale.sale.soldAt,
+    customerName: sale.customerName,
+    total: sale.total,
+    canRefund: Math.max(0, money2(paid - refunded)),
+    lines: sale.sale.items.map((item, index) => {
+      const position = index + 1;
+      let returned = 0;
+      let returnedMoney = 0;
+      for (const entry of done) {
+        for (const line of entry.lines) {
+          if (line.position !== position) continue;
+          returned += line.quantity;
+          returnedMoney += line.amount;
+        }
+      }
+      return {
+        position,
+        orderItemId: null,
+        variantId: item.variantId,
+        name: item.name,
+        label: item.label,
+        quantity: item.quantity,
+        returned: qty3(returned),
+        net: nets[index],
+        returnedMoney: money2(returnedMoney),
+      };
+    }),
+  };
+}
+
+/** A receipt the system found: it already counts every return, here and at other tills. */
+export function serverReturnSource(receipt: PosReceipt, sale: TillSale | null): ReturnSource {
+  return {
+    kind: "server",
+    orderId: receipt.orderId,
+    sale,
+    number: receipt.number,
+    soldAt: receipt.soldAt,
+    customerName: receipt.customerName,
+    total: receipt.total,
+    canRefund: Math.max(0, receipt.paidNet),
+    lines: receipt.lines.map((line, index) => ({
+      position: index + 1,
+      orderItemId: line.orderItemId,
+      variantId: line.variantId,
+      name: line.name,
+      label: line.label,
+      quantity: line.quantity,
+      returned: line.returned,
+      net: money2(line.unitPaid * line.quantity),
+      returnedMoney: money2(line.unitPaid * line.returned),
+    })),
+  };
+}
+
+/** What these pieces of the line give back; the last pieces take what is left of the line. */
+export function returnLineAmount(line: ReturnLine, quantity: number): number {
+  const last = Math.abs(qty3(line.returned + quantity) - line.quantity) < 1e-9;
+  const amount = last ? money2(line.net - line.returnedMoney) : money2((line.net * quantity) / line.quantity);
+  return Math.max(0, amount);
 }
 
 /** The receipt as plain text: for WhatsApp. */

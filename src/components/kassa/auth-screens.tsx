@@ -93,7 +93,7 @@ export function BindScreen({ onBound, pending }: { onBound: (result: BindResult)
         </p>
         {pending > 0 ? (
           <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            На этом компьютере {pending} чек(ов) ждут отправки — они уйдут после подключения.
+            На этом компьютере ждут отправки: {pending}. Чеки и возвраты уйдут после подключения.
           </p>
         ) : null}
         <form className="mt-5 space-y-3" onSubmit={(event) => void askList(event)}>

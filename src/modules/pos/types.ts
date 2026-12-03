@@ -117,6 +117,7 @@ export type PosSyncResult = {
 
 export type PosReceiptLine = {
   orderItemId: string;
+  variantId: string;
   name: string;
   label: string | null;
   quantity: number;
@@ -136,11 +137,31 @@ export type PosReceipt = {
   lines: PosReceiptLine[];
 };
 
+/** What the system did with a return: the sum of the goods and the money given back (the rest lowered the debt). */
+export type PosReturnAnswer = { returnId: string; amount: number; refunded: number; number: string; duplicate: boolean };
+
+export type PosReturnItem = {
+  /** The line by its id in the system… */
+  orderItemId?: string | null;
+  /** …or by its place in a receipt of this till (1, 2, …) with its goods: the till may not know the ids yet. */
+  position?: number | null;
+  variantId?: string | null;
+  quantity: number;
+};
+
 export type PosReturnInput = {
+  /** The device's id of the return: sent twice — written once. */
   id: string;
-  orderId: string;
+  /** The receipt as the system found it… */
+  orderId?: string | null;
+  /** …or a receipt of this till by the device's id of the sale (a return made without internet). */
+  deviceSaleId?: string | null;
   sellerId: string;
-  items: Array<{ orderItemId: string; quantity: number }>;
+  items: PosReturnItem[];
   methodId: string | null;
   reason: string;
+  /** When the return was made at the till: one made without internet arrives later. */
+  returnedAt?: string | null;
+  /** The money the till already handed back: the system gives back no more than this. */
+  refund?: number | null;
 };

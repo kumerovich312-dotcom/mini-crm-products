@@ -179,8 +179,17 @@ export async function findReceipt(device: DeviceContext, numberText: string): Pr
   );
   const row = order.rows[0];
   if (!row) return null;
-  const items = await pool.query<{ id: string; name: string; variant_label: string | null; quantity: string; returned: string; price: string; amount: string }>(
-    "select id, name, variant_label, quantity, returned, price, amount from order_items where company_id = $1 and order_id = $2 order by sort_order",
+  const items = await pool.query<{
+    id: string;
+    variant_id: string;
+    name: string;
+    variant_label: string | null;
+    quantity: string;
+    returned: string;
+    price: string;
+    amount: string;
+  }>(
+    "select id, variant_id, name, variant_label, quantity, returned, price, amount from order_items where company_id = $1 and order_id = $2 order by sort_order",
     [device.companyId, row.id],
   );
   const nets = lineNets(items.rows.map((item) => ({ id: item.id, amount: Number(item.amount) })), Number(row.discount));
@@ -193,6 +202,7 @@ export async function findReceipt(device: DeviceContext, numberText: string): Pr
     paidNet: money2(Number(row.paid) - Number(row.refunded)),
     lines: items.rows.map((item) => ({
       orderItemId: item.id,
+      variantId: item.variant_id,
       name: item.name,
       label: item.variant_label,
       quantity: Number(item.quantity),
