@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 
 import { todayInAppZone } from "@/lib/dates";
 import { getPool } from "@/lib/db/pool";
+import { flattenCategoryTree } from "@/modules/catalog/category-tree";
 import { getCompany, listCategories } from "@/modules/catalog/queries";
 import { searchProductIds } from "@/modules/catalog/product-search";
 import { formatQuantity, parseMoney, parseQuantity, variantLabel } from "@/modules/catalog/variant-helpers";
@@ -646,6 +647,117 @@ export async function deleteStockDocument(id: string): Promise<ActionResult<null
       );
       return null;
     });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Printed forms: the count sheet and the receipt act for the supplier
+// ---------------------------------------------------------------------------
+
+export type DocumentPrintData = {
+  document: StockDocument;
+  companyName: string;
+  warehouseName: string;
+  /** Product id → its category: "Обувь / Кроссовки" and the place in the category tree (no category — last). */
+  categories: Record<string, { path: string; order: number }>;
+  canSeeCost: boolean;
+  currency: string;
+};
+
+export async function loadDocumentPrint(id: string): Promise<ActionResult<DocumentPrintData>> {
+  return runAction("Stock document print load error", async () => {
+    const context = await requirePermission("stock.view");
+    const documentId = requireUuid(id, "Документ не найден.");
+    const canSeeCost = has(context, "stock.cost");
+    const document = await readDocument(context.companyId, documentId, { withCost: canSeeCost });
+    if (!document) throw new ActionError("Документ не найден.", 404);
+    const productIds = [...new Set(document.lines.map((line) => line.productId))];
+    const [company, point, categoryList, productRows] = await Promise.all([
+      getCompany(context.companyId),
+      getWarehouse(context.companyId, document.warehouseId),
+      listCategories(context.companyId),
+      getPool().query<{ id: string; category_id: string | null }>(
+        "select id, category_id from products where company_id = $1 and id = any($2::uuid[])",
+        [context.companyId, productIds],
+      ),
+    ]);
+    const tree = new Map(flattenCategoryTree(categoryList).map((row, index) => [row.id, { path: row.path.join(" / "), order: index }]));
+    const categories: DocumentPrintData["categories"] = {};
+    for (const row of productRows.rows) {
+      categories[row.id] = (row.category_id ? tree.get(row.category_id) : undefined) ?? { path: "", order: Number.MAX_SAFE_INTEGER };
+    }
+    return {
+      document,
+      companyName: company.name,
+      warehouseName: point?.name ?? "—",
+      categories,
+      canSeeCost,
+      currency: company.currency,
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Rows from a supplier's file: each SKU or barcode → the variant it names
+// ---------------------------------------------------------------------------
+
+export type StockCodeHit = StockVariantHit & { code: string; byBarcode: boolean };
+
+/** Up to this many different codes in one request (a file of 2000 rows with SKU and barcode columns). */
+const MAX_CODES = 5000;
+
+export async function matchStockCodes(codes: string[], warehouseId: string): Promise<ActionResult<StockCodeHit[]>> {
+  return runAction("Stock code match error", async () => {
+    const context = await requirePermission("stock.draft");
+    const point = requireUuid(warehouseId, "Точка не найдена.");
+    if (!Array.isArray(codes)) throw new ActionError("Нет строк для поиска.");
+    const list = [
+      ...new Set(codes.filter((code): code is string => typeof code === "string").map((code) => code.trim()).filter((code) => code && code.length <= 100)),
+    ];
+    if (list.length === 0) return [];
+    if (list.length > MAX_CODES) throw new ActionError(`Слишком много строк за раз: не больше ${MAX_CODES} артикулов и штрих-кодов.`);
+    const canSeeCost = has(context, "stock.cost");
+    const pool = getPool();
+    const [rows, axes] = await Promise.all([
+      pool.query<{
+        code: string;
+        id: string;
+        product_id: string;
+        product_name: string;
+        options: VariantOptions;
+        sku: string;
+        barcode: string | null;
+        on_hand: string | null;
+        avg_cost: string | null;
+        price: string;
+        by_barcode: boolean;
+      }>(
+        // A barcode match wins over a SKU match when one code names two variants.
+        `select distinct on (c.code) c.code, v.id, v.product_id, p.name as product_name, v.options, v.sku, v.barcode,
+                b.quantity as on_hand, b.avg_cost, coalesce(v.price, p.price) as price,
+                coalesce(v.barcode = c.code, false) as by_barcode
+         from unnest($2::text[]) as c(code)
+         join product_variants v on v.company_id = $1 and (v.barcode = c.code or upper(v.sku) = upper(c.code))
+         join products p on p.id = v.product_id and p.company_id = v.company_id
+         left join stock_balances b on b.company_id = v.company_id and b.warehouse_id = $3 and b.variant_id = v.id
+         order by c.code, coalesce(v.barcode = c.code, false) desc, v.sort_order, v.sku`,
+        [context.companyId, list, point],
+      ),
+      variantAxisOrder(context.companyId),
+    ]);
+    return rows.rows.map((row) => ({
+      code: row.code,
+      byBarcode: row.by_barcode,
+      variantId: row.id,
+      productId: row.product_id,
+      productName: row.product_name,
+      variantTitle: variantLabel(row.options ?? {}, axes),
+      sku: row.sku,
+      barcode: row.barcode,
+      onHand: Number(row.on_hand ?? 0),
+      avgCost: canSeeCost && row.avg_cost !== null ? Number(row.avg_cost) : null,
+      price: Number(row.price),
+    }));
   });
 }
 

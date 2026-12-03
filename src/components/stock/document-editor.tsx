@@ -3,10 +3,26 @@
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Check, Info, Link2, Loader2, MoreHorizontal, PackagePlus, Save, Trash2, Undo2, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  FileSpreadsheet,
+  FileText,
+  Info,
+  Link2,
+  Loader2,
+  MoreHorizontal,
+  PackagePlus,
+  Printer,
+  Save,
+  Trash2,
+  Undo2,
+  X,
+} from "lucide-react";
 
 import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/stock/documents-list";
+import { ReceiptFileDialog, type FileLine } from "@/components/stock/receipt-file-dialog";
 import { ScanBox } from "@/components/stock/scan-box";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -97,6 +113,9 @@ type EditorLine = {
 
 const asText = (value: number | null) => (value === null ? "" : String(value));
 
+/** As many lines as the server takes in one document. */
+const MAX_LINES = 2000;
+
 function fromDocument(document: StockDocument): { header: Header; lines: EditorLine[] } {
   return {
     header: {
@@ -176,7 +195,7 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
 
   const [flash, setFlash] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
-  const [dialog, setDialog] = useState<null | "post" | "cancel" | "delete">(null);
+  const [dialog, setDialog] = useState<null | "post" | "cancel" | "delete" | "file">(null);
   const [uncounted, setUncounted] = useState<"keep" | "zero">("keep");
   const [busy, startTransition] = useTransition();
 
@@ -214,6 +233,62 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
     setDirty(true);
   }
 
+  /** A new line for a found variant (the receipt price starts at the average cost). */
+  function lineFromHit(hit: StockVariantHit): EditorLine {
+    return {
+      variantId: hit.variantId,
+      productId: hit.productId,
+      productName: hit.productName,
+      variantTitle: hit.variantTitle,
+      sku: hit.sku,
+      expected: kind === "count" ? String(hit.onHand) : "",
+      quantity: "1",
+      defect: "",
+      price: documentHasPrice(kind) && hit.avgCost !== null ? String(Math.round(hit.avgCost * 100) / 100) : "",
+      onHand: hit.onHand,
+      avgCost: hit.avgCost,
+      postedCost: null,
+      movedQuantity: null,
+    };
+  }
+
+  /** «Строки из Excel»: the invoice quantity goes to «По накладной», and to «Принято» unless it will be scanned. */
+  function addFileLines(rows: FileLine[], countLater: boolean): string | null {
+    const next = [...lines];
+    const at = new Map(next.map((line, index) => [line.variantId, index]));
+    let added = 0;
+    let updated = 0;
+    for (const row of rows) {
+      const price = canSeeCost && row.price !== null ? String(row.price) : null;
+      const index = at.get(row.hit.variantId);
+      if (index === undefined) {
+        at.set(row.hit.variantId, next.length);
+        const line = lineFromHit(row.hit);
+        next.push({ ...line, expected: String(row.quantity), quantity: countLater ? "0" : String(row.quantity), price: price ?? line.price });
+        added += 1;
+        continue;
+      }
+      const line = next[index];
+      next[index] = {
+        ...line,
+        expected: String(round3(num(readQuantity(line.expected)) + row.quantity)),
+        quantity: countLater ? (blank(line.quantity) ? "0" : line.quantity) : String(round3(num(readQuantity(line.quantity)) + row.quantity)),
+        price: price ?? line.price,
+      };
+      updated += 1;
+    }
+    if (next.length > MAX_LINES) return `В документе может быть не больше ${MAX_LINES} строк, а получится ${next.length}. Разделите файл на две приёмки.`;
+    setState((current) => ({ ...current, lines: next }));
+    setDirty(true);
+    setFlash(null);
+    setDialog(null);
+    setNotice({
+      tone: "ok",
+      text: `Из файла: новых строк ${added}${updated ? `, к уже добавленным прибавлено ${updated}` : ""}. Проверьте и сохраните черновик.`,
+    });
+    return null;
+  }
+
   /** A scan or a pick from the list: the line gets +1, a new item is added at the end. */
   function addHit(hit: StockVariantHit) {
     setState((current) => {
@@ -224,28 +299,7 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
         next[index] = { ...line, quantity: String(round3(num(readQuantity(line.quantity)) + 1)) };
         return { ...current, lines: next };
       }
-      const price = documentHasPrice(kind) && hit.avgCost !== null ? String(Math.round(hit.avgCost * 100) / 100) : "";
-      return {
-        ...current,
-        lines: [
-          ...current.lines,
-          {
-            variantId: hit.variantId,
-            productId: hit.productId,
-            productName: hit.productName,
-            variantTitle: hit.variantTitle,
-            sku: hit.sku,
-            expected: kind === "count" ? String(hit.onHand) : "",
-            quantity: "1",
-            defect: "",
-            price,
-            onHand: hit.onHand,
-            avgCost: hit.avgCost,
-            postedCost: null,
-            movedQuantity: null,
-          },
-        ],
-      };
+      return { ...current, lines: [...current.lines, lineFromHit(hit)] };
     });
     setFlash(hit.variantId);
     setDirty(true);
@@ -319,6 +373,18 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
     });
   }
 
+  /** The count sheet or the receipt act: a page of its own that reads the saved document. */
+  function openForm(form: "sheet" | "act") {
+    const href = `/print/stock/${doc.id}/${form}`;
+    if (!dirty || !canEdit) return router.push(href);
+    startTransition(async () => {
+      const saved = await saveStockDocument(doc.id, buildInput());
+      if (!saved.ok) return fail(saved.error);
+      setDirty(false);
+      router.push(href);
+    });
+  }
+
   function addPointGoods() {
     startTransition(async () => {
       if (dirty) {
@@ -338,6 +404,7 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
   // --- numbers for the footer and the posting dialog -------------------------
   const totals = computeTotals(kind, lines, draft);
   const notCounted = kind === "count" ? lines.filter((line) => blank(line.quantity)) : [];
+  const receiptGaps = kind === "receipt" && (totals.shortLines > 0 || totals.extraLines > 0 || totals.defect > 0 || totals.notInInvoice > 0);
 
   const title = `${DOCUMENT_KINDS[kind].label} ${documentNumber(kind, doc.number)}`;
   const badge =
@@ -349,6 +416,24 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
 
   const actions = (
     <>
+      {kind === "receipt" && canEdit ? (
+        <Button variant="outline" onClick={() => setDialog("file")} disabled={busy}>
+          <FileSpreadsheet />
+          Строки из Excel
+        </Button>
+      ) : null}
+      {receiptGaps ? (
+        <Button variant="outline" onClick={() => openForm("act")} disabled={busy} title="Недостача, лишнее и брак — на печать или в Excel">
+          <FileText />
+          Акт для поставщика
+        </Button>
+      ) : null}
+      {kind === "count" && lines.length > 0 ? (
+        <Button variant="outline" onClick={() => openForm("sheet")} disabled={busy} title="Список на бумаге: что считать, место для факта">
+          <Printer />
+          Лист для подсчёта
+        </Button>
+      ) : null}
       {canEdit ? (
         <Button variant="outline" onClick={save} disabled={busy || !dirty}>
           {busy ? <Loader2 className="animate-spin" /> : <Save />}
@@ -547,6 +632,9 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
             <p className="text-muted-foreground">Если часть товара уже продана или перемещена, отменить не получится.</p>
           ) : null}
         </ConfirmDialog>
+      ) : null}
+      {dialog === "file" ? (
+        <ReceiptFileDialog warehouseId={header.warehouseId} canSeeCost={canSeeCost} onAdd={addFileLines} onClose={() => setDialog(null)} />
       ) : null}
       {dialog === "delete" ? (
         <ConfirmDialog title="Удалить черновик?" confirmLabel="Удалить" danger busy={busy} onConfirm={remove} onClose={() => setDialog(null)}>
@@ -1335,7 +1423,12 @@ function Notes({
     if (parts.length > 0) {
       notes.push({ tone: "warn", text: <><b>Расхождения с накладной:</b> {parts.join(", ")}.</> });
     }
-    if (totals.defect > 0) notes.push({ tone: "info", text: "Брак не идёт в продажу: остаток увеличится только на годный товар." });
+    if (totals.defect > 0) {
+      notes.push({
+        tone: "info",
+        text: "Брак на склад не приходуется: остаток увеличится только на годный товар. Брак возвращают поставщику по «Акту для поставщика».",
+      });
+    }
   }
   if (draft && canEdit && canSeeCost && documentHasPrice(kind) && totals.noPrice > 0) {
     notes.push({
