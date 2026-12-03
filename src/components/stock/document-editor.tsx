@@ -17,9 +17,11 @@ import {
   Save,
   Trash2,
   Undo2,
+  Wallet,
   X,
 } from "lucide-react";
 
+import { SupplierPayDialog } from "@/components/money/supplier-dialogs";
 import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/stock/documents-list";
 import { ReceiptFileDialog, type FileLine } from "@/components/stock/receipt-file-dialog";
@@ -195,7 +197,7 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
 
   const [flash, setFlash] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
-  const [dialog, setDialog] = useState<null | "post" | "cancel" | "delete" | "file">(null);
+  const [dialog, setDialog] = useState<null | "post" | "cancel" | "delete" | "file" | "pay">(null);
   const [uncounted, setUncounted] = useState<"keep" | "zero">("keep");
   const [busy, startTransition] = useTransition();
 
@@ -411,7 +413,10 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
     kind === "count" && draft ? (
       <span className="rounded-md bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700">Идёт подсчёт</span>
     ) : (
-      <StatusBadge status={doc.status} />
+      <>
+        <StatusBadge status={doc.status} />
+        {data.payment ? <PaymentBadge payment={data.payment} /> : null}
+      </>
     );
 
   const actions = (
@@ -444,6 +449,12 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
         <Button onClick={() => setDialog("post")} disabled={busy}>
           <Check />
           Провести
+        </Button>
+      ) : null}
+      {data.payment && data.payment.unpaid > 0 && data.canPay && doc.supplierId ? (
+        <Button onClick={() => setDialog("pay")} disabled={busy}>
+          <Wallet />
+          Оплатить
         </Button>
       ) : null}
       {canCancel ? (
@@ -519,6 +530,8 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
           pointName={pointName}
           onChange={setHeader}
           countStartedAt={doc.countStartedAt}
+          supplierNames={data.suppliers}
+          supplierHref={data.canSeeSuppliers && doc.supplierId ? `/dashboard/suppliers/${doc.supplierId}` : null}
         />
         {canEdit ? (
           <div className="px-4 pb-4">
@@ -634,6 +647,19 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
           ) : null}
         </ConfirmDialog>
       ) : null}
+      {dialog === "pay" && doc.supplierId ? (
+        <SupplierPayDialog
+          supplierId={doc.supplierId}
+          documentId={doc.id}
+          currency={currency}
+          onClose={() => setDialog(null)}
+          onDone={(text) => {
+            setDialog(null);
+            setNotice({ tone: "ok", text });
+            router.refresh();
+          }}
+        />
+      ) : null}
       {dialog === "file" ? (
         <ReceiptFileDialog warehouseId={header.warehouseId} canSeeCost={canSeeCost} onAdd={addFileLines} onClose={() => setDialog(null)} />
       ) : null}
@@ -651,6 +677,25 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
 // ---------------------------------------------------------------------------
 // Header fields
 // ---------------------------------------------------------------------------
+
+/** A posted receipt: paid, unpaid and when, overdue. */
+function PaymentBadge({ payment }: { payment: NonNullable<StockDocumentPageData["payment"]> }) {
+  if (payment.unpaid <= 0) {
+    return <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">Оплачено</span>;
+  }
+  const due = payment.dueOn ? payment.dueOn.split("-").reverse().slice(0, 2).join(".") : null;
+  const part = payment.unpaid < payment.amount ? `не оплачено ${formatAmount(payment.unpaid)}` : "не оплачено";
+  return (
+    <span
+      className={cn(
+        "rounded-md px-2 py-0.5 text-xs font-semibold",
+        payment.overdue ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700",
+      )}
+    >
+      {payment.overdue ? `Просрочено · ${part}` : `${part.charAt(0).toUpperCase()}${part.slice(1)}${due ? ` · до ${due}` : ""}`}
+    </span>
+  );
+}
 
 function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
   return (
@@ -674,6 +719,8 @@ function HeaderFields({
   pointName,
   onChange,
   countStartedAt,
+  supplierNames,
+  supplierHref,
 }: {
   kind: DocumentKind;
   header: Header;
@@ -684,6 +731,10 @@ function HeaderFields({
   pointName: (id: string) => string;
   onChange: (patch: Partial<Header>) => void;
   countStartedAt: string | null;
+  /** Suppliers to pick from; a new name becomes a supplier when the document is posted. */
+  supplierNames: string[];
+  /** The supplier card of a posted document. */
+  supplierHref: string | null;
 }) {
   const pointSelect = (key: "warehouseId" | "toWarehouseId", label: string) => (
     <Field label={label} key={key}>
@@ -715,6 +766,27 @@ function HeaderFields({
       )}
     </Field>
   );
+  const supplierField = (placeholder: string) => (
+    <Field label="Поставщик" key="supplier">
+      {editable ? (
+        <Input
+          value={header.supplier}
+          onChange={(event) => onChange({ supplier: event.target.value })}
+          placeholder={placeholder}
+          list="supplier-names"
+          aria-label="Поставщик"
+        />
+      ) : supplierHref && header.supplier ? (
+        <ReadValue>
+          <Link href={supplierHref} className="text-primary hover:underline">
+            {header.supplier}
+          </Link>
+        </ReadValue>
+      ) : (
+        <ReadValue>{header.supplier}</ReadValue>
+      )}
+    </Field>
+  );
   const date = (
     <Field label="Дата" key="date">
       {editable ? (
@@ -729,7 +801,7 @@ function HeaderFields({
   switch (kind) {
     case "receipt":
       fields = [
-        text("supplier", "Поставщик", "Название или имя"),
+        supplierField("Выберите или впишите нового"),
         pointSelect("warehouseId", "На точку"),
         date,
         text("supplierDoc", "Накладная поставщика", "№ и дата"),
@@ -758,7 +830,7 @@ function HeaderFields({
       fields = [pointSelect("warehouseId", "На точку"), date, text("reason", "Основание", "Номер заказа, причина возврата", { className: "lg:col-span-2" })];
       break;
     case "supplier_return":
-      fields = [text("supplier", "Поставщик", "Кому возвращаем"), pointSelect("warehouseId", "С точки"), date, text("reason", "Основание", "Брак, пересорт, по договорённости")];
+      fields = [supplierField("Кому возвращаем"), pointSelect("warehouseId", "С точки"), date, text("reason", "Основание", "Брак, пересорт, по договорённости")];
       break;
     default:
       fields = [pointSelect("warehouseId", "Точка"), date];
@@ -768,6 +840,13 @@ function HeaderFields({
     <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
       {fields}
       {text("comment", "Комментарий", "Необязательно", { className: "sm:col-span-2 lg:col-span-4" })}
+      {editable && (kind === "receipt" || kind === "supplier_return") ? (
+        <datalist id="supplier-names">
+          {supplierNames.map((name) => (
+            <option key={name} value={name} />
+          ))}
+        </datalist>
+      ) : null}
       {kind === "writeoff" ? (
         <datalist id="writeoff-reasons">
           {WRITE_OFF_REASONS.map((reason) => (

@@ -11,6 +11,7 @@ import {
 import { getSession } from "@/lib/auth/session";
 import { getPool } from "@/lib/db/pool";
 import { mediaPublicUrl } from "@/lib/media-client";
+import { totalSupplierDebt } from "@/modules/money/suppliers";
 import { isRole, type Permission } from "@/server/permissions";
 import { loadPermissions } from "@/server/rights";
 import { getOwnPoint } from "@/modules/staff/queries";
@@ -26,6 +27,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   let company: { name: string; logo_path: string | null; products: number; drafts: number; staff: number } | null = null;
   let permissions: Permission[] = [];
+  let supplierDebt = 0;
   if (session.companyId) {
     // «Только своя точка»: the drafts counter shows the drafts of that point, as the documents list does.
     const own = await getOwnPoint(session.companyId, session.userId);
@@ -43,6 +45,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
     );
     company = result.rows[0] ?? null;
     if (isRole(session.role)) permissions = await loadPermissions(session.companyId, session.role);
+    // What the company owes suppliers, for those who see suppliers.
+    if (permissions.includes("suppliers.view")) supplierDebt = await totalSupplierDebt(session.companyId);
   }
 
   const info: ShellInfo = {
@@ -55,6 +59,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       products: numberFormat.format(company?.products ?? 0),
       drafts: company?.drafts ? numberFormat.format(company.drafts) : "",
       staff: company?.staff ? numberFormat.format(company.staff) : "",
+      suppliers: supplierDebt > 0 ? numberFormat.format(Math.round(supplierDebt)) : "",
     },
   };
 

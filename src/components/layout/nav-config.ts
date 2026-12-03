@@ -1,4 +1,18 @@
-import { Bot, Boxes, FileText, History, Layers, LayoutDashboard, Settings, Users, type LucideIcon } from "lucide-react";
+import {
+  ArrowLeftRight,
+  BarChart3,
+  Bot,
+  Boxes,
+  FileText,
+  History,
+  Layers,
+  LayoutDashboard,
+  Settings,
+  Truck,
+  Users,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
 
 import type { Permission, Role } from "@/server/permissions";
 
@@ -17,7 +31,9 @@ export type NavItem = {
   /** Shown only to roles with this permission. Pages check permissions again on the server. */
   permission?: Permission;
   /** Small number on the right, e.g. how many products there are. */
-  counter?: "products" | "drafts" | "staff";
+  counter?: "products" | "drafts" | "staff" | "suppliers";
+  /** The counter in red: money the company owes. */
+  counterTone?: "danger";
   /** "+" button next to the item, e.g. "new product" next to "Products". */
   quickAdd?: { href: string; label: string; permission: Permission };
 };
@@ -91,6 +107,24 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    id: "money",
+    label: "Деньги",
+    items: [
+      { id: "cash", href: "/dashboard/money", label: "Касса", icon: Wallet, exact: true, permission: "money.cash" },
+      { id: "money-operations", href: "/dashboard/money/operations", label: "Операции", icon: ArrowLeftRight, permission: "money.cash" },
+      {
+        id: "suppliers",
+        href: "/dashboard/suppliers",
+        label: "Поставщики",
+        icon: Truck,
+        permission: "suppliers.view",
+        counter: "suppliers",
+        counterTone: "danger",
+      },
+      { id: "money-report", href: "/dashboard/money/report", label: "Итоги месяца", icon: BarChart3, permission: "money.view" },
+    ],
+  },
+  {
     id: "integrations",
     label: "Интеграции",
     items: [{ id: "api", href: "/dashboard/api", label: "Боты и API", icon: Bot }],
@@ -125,5 +159,5 @@ export type ShellInfo = {
   permissions: Permission[];
   userName: string;
   /** Already formatted on the server ("1 248"), so server and browser render the same text; "" hides it. */
-  counters: { products: string; drafts: string; staff: string };
+  counters: { products: string; drafts: string; staff: string; suppliers: string };
 };

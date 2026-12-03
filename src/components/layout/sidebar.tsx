@@ -132,7 +132,11 @@ function ItemLink({
       >
         <Icon className="size-[18px] shrink-0" />
         <span className="truncate">{item.label}</span>
-        {counter ? <span className="ml-auto pl-2 text-xs tabular-nums opacity-80">{counter}</span> : null}
+        {counter ? (
+          <span className={cn("ml-auto pl-2 text-xs tabular-nums", item.counterTone === "danger" ? "font-medium text-red-600" : "opacity-80")}>
+            {counter}
+          </span>
+        ) : null}
       </Link>
       {quickAdd ? (
         <Tooltip>

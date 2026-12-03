@@ -61,6 +61,22 @@ const DEFAULTS = {
   "staff.manage": ["owner", "admin", "hr"],
   /** Access to the system: invite links, roles, close access. Only the owner gives the admin role. */
   "staff.access": ["owner", "admin"],
+  /** «Касса» of every place, all operations, «Итоги месяца». */
+  "money.view": ["owner", "admin", "accountant"],
+  /** Any приход, расход and перевод: bank, cashless, between places, opening balances. */
+  "money.manage": ["owner", "admin", "accountant"],
+  /** Work at a cash desk: приход and расход at the point, card and MKassa sales, open and close the shift. */
+  "money.cash": ["owner", "admin", "accountant", "seller", "cashier"],
+  /** Cancel an operation (a reverse one is written). */
+  "money.cancel": ["owner", "admin", "accountant"],
+  /** Categories, payment methods, shifts at the cash desks. */
+  "money.settings": ["owner", "admin"],
+  /** Suppliers and what we owe them. */
+  "suppliers.view": ["owner", "admin", "accountant"],
+  /** Add and change suppliers, their terms and opening debt. */
+  "suppliers.manage": ["owner", "admin", "accountant"],
+  /** Pay a supplier, record money a supplier gave back. */
+  "suppliers.pay": ["owner", "admin", "accountant"],
   /** Company settings, Telegram connection, API access. */
   "settings.manage": ["owner", "admin"],
   /** Read the action log. */
@@ -72,12 +88,13 @@ const DEFAULTS = {
 export type Permission = keyof typeof DEFAULTS;
 export const PERMISSIONS = Object.keys(DEFAULTS) as Permission[];
 
-export type PermissionGroup = "catalog" | "stock" | "staff" | "general";
+export type PermissionGroup = "catalog" | "stock" | "staff" | "money" | "general";
 
 export const PERMISSION_GROUPS: Array<{ id: PermissionGroup; label: string }> = [
   { id: "catalog", label: "Каталог" },
   { id: "stock", label: "Склад" },
   { id: "staff", label: "Сотрудники" },
+  { id: "money", label: "Деньги" },
   { id: "general", label: "Общее" },
 ];
 
@@ -104,6 +121,14 @@ export const PERMISSION_INFO: Record<
   "staff.view": { group: "staff", section: "Сотрудники", label: "Смотреть сотрудников", hint: "список, карточки, телефоны, история" },
   "staff.manage": { group: "staff", section: "Сотрудники", label: "Добавлять и править сотрудников", hint: "карточка, своя точка, увольнение" },
   "staff.access": { group: "staff", section: "Сотрудники", label: "Давать доступ в систему", hint: "ссылки для пароля, роли, закрыть доступ; администратора назначает только владелец" },
+  "money.view": { group: "money", section: "Касса", label: "Видеть все деньги", hint: "наличные, безналичные, расчётный счёт, все операции, итоги месяца" },
+  "money.cash": { group: "money", section: "Касса", label: "Работать на кассе", hint: "приход и расход на своей точке, оплаты картой и MKassa, смена" },
+  "money.manage": { group: "money", section: "Касса", label: "Любые операции и переводы", hint: "расчётный счёт, безналичные, переводы между местами, начальные остатки" },
+  "money.cancel": { group: "money", section: "Касса", label: "Отменять операции", hint: "обратной строкой, история остаётся" },
+  "money.settings": { group: "money", section: "Касса", label: "Статьи, способы оплаты, смены", hint: "свои статьи и способы, смены на кассах точек" },
+  "suppliers.view": { group: "money", section: "Поставщики", label: "Смотреть поставщиков и долги", hint: "сколько должны, сроки оплаты, история расчётов" },
+  "suppliers.manage": { group: "money", section: "Поставщики", label: "Добавлять и править поставщиков", hint: "контакты, отсрочка, начальный долг" },
+  "suppliers.pay": { group: "money", section: "Поставщики", label: "Оплачивать поставщикам", hint: "оплата из кассы или со счёта, возврат денег от поставщика" },
   "settings.manage": { group: "general", section: "Компания", label: "Настройки компании", hint: "реквизиты, артикулы, Telegram, доступ к API" },
   "audit.view": { group: "general", section: "Компания", label: "Журнал действий", hint: "кто, когда и что менял" },
   "roles.manage": { group: "general", section: "Компания", label: "Роли и права", hint: "только владелец, передать нельзя", ownerOnly: true },

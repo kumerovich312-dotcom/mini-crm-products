@@ -127,3 +127,12 @@ export async function createOwnerCard(
     [owner.companyId, name.slice(0, 120), owner.userId],
   );
 }
+
+/** Names of the people working now, for «Кому» of a money operation. */
+export async function workingEmployeeNames(companyId: string): Promise<string[]> {
+  const result = await getPool().query<{ full_name: string }>(
+    "select full_name from employees where company_id = $1 and fired_on is null order by full_name limit 500",
+    [companyId],
+  );
+  return result.rows.map((row) => row.full_name);
+}

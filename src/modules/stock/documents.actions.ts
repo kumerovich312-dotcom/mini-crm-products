@@ -30,6 +30,7 @@ import {
   type Warehouse,
 } from "@/modules/stock/types";
 import { getWarehouse, listWarehouses } from "@/modules/stock/warehouses";
+import { ensureSupplierByName, findSupplierId, receiptPaymentState, supplierNames } from "@/modules/money/suppliers";
 import { getOwnPoint } from "@/modules/staff/queries";
 import type { OwnPoint } from "@/modules/staff/types";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
@@ -169,6 +170,13 @@ export type StockDocumentPageData = {
   canSeeCost: boolean;
   currency: string;
   ownPoint: OwnPoint | null;
+  /** Names for «Поставщик» of a receipt or a supplier return. */
+  suppliers: string[];
+  /** The supplier card opens for those who see suppliers. */
+  canSeeSuppliers: boolean;
+  canPay: boolean;
+  /** A posted receipt: what of it is still unpaid and when it is due (for those who see suppliers). */
+  payment: { unpaid: number; amount: number; dueOn: string | null; overdue: boolean } | null;
 };
 
 export async function loadStockDocument(id: string): Promise<ActionResult<StockDocumentPageData>> {
@@ -189,6 +197,14 @@ export async function loadStockDocument(id: string): Promise<ActionResult<StockD
     const draft = document.status === "draft";
     // A transfer to the own point from another one is visible but belongs to the sending point.
     const mine = !ownPoint?.only || document.warehouseId === ownPoint.warehouseId;
+    const withSupplier = document.kind === "receipt" || document.kind === "supplier_return";
+    const canSeeSuppliers = has(context, "suppliers.view");
+    const [suppliers, state] = await Promise.all([
+      withSupplier && draft ? supplierNames(context.companyId) : Promise.resolve([]),
+      canSeeSuppliers && document.kind === "receipt" && document.status === "posted"
+        ? receiptPaymentState(context.companyId, document.id, todayInAppZone())
+        : Promise.resolve(null),
+    ]);
     return {
       document,
       warehouses,
@@ -198,6 +214,10 @@ export async function loadStockDocument(id: string): Promise<ActionResult<StockD
       canSeeCost,
       currency: company.currency,
       ownPoint,
+      suppliers,
+      canSeeSuppliers,
+      canPay: has(context, "suppliers.pay"),
+      payment: state ? { unpaid: state.unpaid, amount: state.amount, dueOn: state.dueOn, overdue: state.overdue } : null,
     };
   });
 }
@@ -444,9 +464,21 @@ async function saveDraft(client: PoolClient, context: CompanyContext, documentId
   await client.query(
     `update stock_documents
      set doc_date = $3, warehouse_id = $4, to_warehouse_id = $5, supplier = $6, supplier_doc = $7, reason = $8, comment = $9,
+         supplier_id = $10,
          count_started_at = case when kind = 'count' and warehouse_id <> $4 then now() else count_started_at end
      where company_id = $1 and id = $2`,
-    [context.companyId, documentId, docDate, warehouse.id, toWarehouseId, supplier, supplierDoc, reason, comment],
+    [
+      context.companyId,
+      documentId,
+      docDate,
+      warehouse.id,
+      toWarehouseId,
+      supplier,
+      supplierDoc,
+      reason,
+      comment,
+      await findSupplierId(client, context.companyId, supplier),
+    ],
   );
   await client.query("delete from stock_document_lines where document_id = $1 and company_id = $2", [
     documentId,
@@ -556,6 +588,16 @@ export async function postStockDocument(id: string, options: PostOptions = {}): 
             `Не хватает товара на «${warehouse.name}»: ${await describeProblems(context.companyId, short.rows, client, "нужно")}.`,
           );
         }
+      }
+
+      // A supplier named for the first time becomes a supplier card when the goods actually come.
+      if ((doc.kind === "receipt" || doc.kind === "supplier_return") && doc.supplier && !doc.supplierId) {
+        const supplier = await ensureSupplierByName(client, context, doc.supplier, `из документа ${label}`);
+        await client.query("update stock_documents set supplier_id = $3 where company_id = $1 and id = $2", [
+          context.companyId,
+          documentId,
+          supplier.id,
+        ]);
       }
 
       await client.query("select stock_post_document($1, $2, $3, $4)", [

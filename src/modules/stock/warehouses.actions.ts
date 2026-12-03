@@ -7,6 +7,8 @@ import { has } from "@/server/permissions";
 import { WAREHOUSE_KINDS, WAREHOUSE_KIND_LABELS, type WarehouseKind, type WarehouseRow } from "@/modules/stock/types";
 import { getWarehouse, listWarehouseRows } from "@/modules/stock/warehouses";
 import { getCompany } from "@/modules/catalog/queries";
+import { deskState, removeUnusedDesk } from "@/modules/money/places";
+import { currencyLabel, formatAmount } from "@/lib/money";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -231,6 +233,14 @@ export async function archiveWarehouse(id: string): Promise<ActionResult<null>> 
         );
       }
       if (drafts > 0) throw new ActionError(`По точке есть черновики документов (${drafts}). Проведите или удалите их.`);
+      const desk = await deskState(client, context.companyId, target);
+      if (desk.balance > 0) {
+        const unit = currencyLabel((await getCompany(context.companyId)).currency);
+        throw new ActionError(
+          `В кассе точки ещё ${formatAmount(desk.balance)} ${unit}. Сначала переведите деньги в другую кассу или на счёт («Касса» → «Перевод»).`,
+        );
+      }
+      if (desk.shiftOpen) throw new ActionError("На кассе точки открыта смена. Сначала закройте её.");
       await client.query("update warehouses set archived_at = now() where company_id = $1 and id = $2", [context.companyId, target]);
       await recordAudit(
         context,
@@ -293,6 +303,7 @@ export async function deleteWarehouse(id: string): Promise<ActionResult<null>> {
         [context.companyId, target],
       );
       if (used.rowCount) throw new ActionError("По этой точке есть документы — её нельзя удалить, только убрать в архив.");
+      await removeUnusedDesk(client, context.companyId, target);
       await client.query("delete from warehouses where company_id = $1 and id = $2", [context.companyId, target]);
       await recordAudit(
         context,

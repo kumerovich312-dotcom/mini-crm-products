@@ -22,6 +22,16 @@ const RULE_MESSAGES: Record<string, string> = {
   stock_document_empty: "В документе нет ни одной строки с количеством.",
   stock_writeoff_reason: "Укажите причину списания.",
   warehouse_archived: "Точка в архиве. Сначала верните её из архива.",
+  money_not_enough: "Не хватает денег: остаток не может уйти в минус.",
+  money_via_operations: "Остаток денег меняется только операцией: приходом, расходом или переводом.",
+  money_operation_locked: "Операцию нельзя изменить или удалить — только отменить обратной строкой.",
+  money_reversal_mismatch: "Строка отмены должна повторять отменяемую операцию.",
+  money_method_place: "Способ оплаты ведёт в другое место: наличные — в кассу точки, карта и переводы — в безналичные, банковский перевод — на расчётный счёт.",
+  money_method_income_only: "Этот способ оплаты — только для прихода.",
+  money_category_direction: "Статья прихода не подходит для расхода, и наоборот.",
+  money_supplier_required: "Для оплаты поставщику выберите поставщика.",
+  payment_method_used: "Способом уже платили — куда ложатся деньги, у него не меняется.",
+  cash_shift_locked: "Закрытая смена не меняется.",
 };
 
 // Constraints whose violation the user can cause (unique codes, formats), by constraint name.
@@ -47,6 +57,15 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
   employees_fired_after_hired: "Дата увольнения раньше даты приёма.",
   employees_own_point_needs_point: "Чтобы работать только на своей точке, выберите точку.",
   staff_invites_open_key: "Ссылку только что дали. Обновите страницу.",
+  suppliers_company_name_key: "Поставщик с таким названием уже есть (возможно, в архиве).",
+  payment_methods_company_name_key: "Способ оплаты с таким названием уже есть (возможно, скрытый).",
+  money_categories_company_name_key: "Статья с таким названием уже есть (возможно, скрытая).",
+  cash_shifts_open_key: "Смена на этой кассе уже открыта. Обновите страницу.",
+  money_operations_reverses_key: "Операция уже отменена.",
+  money_operations_category_fk: "По статье есть операции — её можно только скрыть.",
+  money_operations_method_fk: "Способом уже платили — его можно только скрыть.",
+  money_accounts_warehouse_fk: "У точки есть касса с операциями — её нельзя удалить, только убрать в архив.",
+  stock_documents_supplier_fk: "Поставщик не найден.",
 };
 
 /** The Russian message for a database rule violation, or null for any other error. */

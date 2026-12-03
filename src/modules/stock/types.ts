@@ -158,6 +158,8 @@ export type StockDocument = {
   warehouseId: string;
   toWarehouseId: string | null;
   supplier: string | null;
+  /** The supplier card the name leads to (receipts and supplier returns). */
+  supplierId: string | null;
   supplierDoc: string | null;
   reason: string | null;
   comment: string | null;

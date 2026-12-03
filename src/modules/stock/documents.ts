@@ -35,6 +35,7 @@ type DocumentDbRow = {
   warehouse_id: string;
   to_warehouse_id: string | null;
   supplier: string | null;
+  supplier_id: string | null;
   supplier_doc: string | null;
   reason: string | null;
   comment: string | null;
@@ -59,7 +60,7 @@ export async function readDocument(
   const runner = options.runner ?? getPool();
   const docResult = await runner.query<DocumentDbRow>(
     `select id, kind, number, status, to_char(doc_date, 'YYYY-MM-DD') as doc_date, warehouse_id, to_warehouse_id,
-            supplier, supplier_doc, reason, comment, source, count_started_at, created_by_name, created_at,
+            supplier, supplier_id, supplier_doc, reason, comment, source, count_started_at, created_by_name, created_at,
             posted_by_name, posted_at, cancelled_by_name, cancelled_at
      from stock_documents
      where company_id = $1 and id = $2
@@ -120,6 +121,7 @@ export async function readDocument(
     warehouseId: doc.warehouse_id,
     toWarehouseId: doc.to_warehouse_id,
     supplier: doc.supplier,
+    supplierId: doc.supplier_id,
     supplierDoc: doc.supplier_doc,
     reason: doc.reason,
     comment: doc.comment,
