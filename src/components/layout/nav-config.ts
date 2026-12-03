@@ -3,6 +3,8 @@ import {
   BarChart3,
   Bot,
   Boxes,
+  CalendarDays,
+  Coins,
   FileText,
   History,
   Layers,
@@ -104,6 +106,8 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Команда",
     items: [
       { id: "staff", href: "/dashboard/staff", label: "Сотрудники", icon: Users, permission: "staff.view", counter: "staff" },
+      { id: "timesheet", href: "/dashboard/timesheet", label: "Табель", icon: CalendarDays, permission: "payroll.view" },
+      { id: "payroll", href: "/dashboard/payroll", label: "Зарплата", icon: Coins, permission: "payroll.view" },
     ],
   },
   {

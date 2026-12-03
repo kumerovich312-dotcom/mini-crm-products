@@ -21,6 +21,15 @@ const ENTITY_LABELS: Record<string, string> = {
   company: "Компания",
   label_template: "Этикетка",
   synonym_group: "Синонимы",
+  warehouse: "Склад",
+  stock_document: "Документ склада",
+  employee: "Сотрудник",
+  cash_shift: "Смена",
+  money_account: "Счёт",
+  money_category: "Статья",
+  money_operation: "Операция",
+  supplier: "Поставщик",
+  payroll_period: "Зарплата",
 };
 
 const FIELD_LABELS: Record<string, string> = {

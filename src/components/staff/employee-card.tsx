@@ -39,9 +39,11 @@ import {
   type EmployeeCardData,
 } from "@/modules/staff/staff.actions";
 import type { EmployeeInput, EmployeeRow, InviteLink } from "@/modules/staff/types";
+import { SalaryTab } from "@/components/payroll/scheme-dialog";
+import type { SalaryTabData } from "@/modules/payroll/types";
 import { Field, FireDialog, InviteDialog, RoleDialog, RoleSelect, TIME_ZONE, dateLabel, shortMoment } from "@/components/staff/staff-parts";
 
-type Tab = "card" | "history";
+type Tab = "card" | "salary" | "history";
 
 function formOf(employee: EmployeeRow): EmployeeInput {
   return {
@@ -69,7 +71,18 @@ function sameForm(a: EmployeeInput, b: EmployeeInput) {
   );
 }
 
-export function EmployeeCard({ data, today }: { data: EmployeeCardData; today: string }) {
+export function EmployeeCard({
+  data,
+  today,
+  salary = null,
+  initialTab = "card",
+}: {
+  data: EmployeeCardData;
+  today: string;
+  /** The «Зарплата» tab, for those who see payroll. */
+  salary?: SalaryTabData | null;
+  initialTab?: Tab;
+}) {
   const router = useRouter();
   const employee = data.employee;
   const isSelf = employee.userId === data.selfUserId;
@@ -78,7 +91,7 @@ export function EmployeeCard({ data, today }: { data: EmployeeCardData; today: s
   const canAccess = data.canAccess && !employee.isOwner && !isSelf && !adminLocked;
   const roleEditable = canAccess && !employee.firedOn && (employee.access === "active" || employee.access === "invited");
 
-  const [tab, setTab] = useState<Tab>("card");
+  const [tab, setTab] = useState<Tab>(initialTab === "salary" && !salary ? "card" : initialTab);
   const [form, setForm] = useState<EmployeeInput>(() => formOf(employee));
   const [role, setRole] = useState<Role | null>(employee.role);
   const [busy, setBusy] = useState<string | null>(null);
@@ -204,6 +217,7 @@ export function EmployeeCard({ data, today }: { data: EmployeeCardData; today: s
           {(
             [
               ["card", "Карточка"],
+              ...(salary ? ([["salary", "Зарплата"]] as Array<[Tab, string]>) : []),
               ["history", "История"],
             ] as Array<[Tab, string]>
           ).map(([id, label]) => (
@@ -415,6 +429,8 @@ export function EmployeeCard({ data, today }: { data: EmployeeCardData; today: s
             </div>
           </Section>
         </div>
+      ) : tab === "salary" && salary ? (
+        <SalaryTab employeeId={employee.id} data={salary} />
       ) : (
         <History items={data.history} />
       )}

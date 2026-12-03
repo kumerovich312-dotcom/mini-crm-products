@@ -47,16 +47,20 @@ export function PrintPage({
   back,
   options,
   actions,
+  landscape = false,
   children,
 }: {
   back: { href: string; label: string };
   options?: React.ReactNode;
   actions?: React.ReactNode;
+  /** A4 on its side: wide tables such as the timesheet. */
+  landscape?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <div className="min-h-screen bg-slate-200/70 print:min-h-0 print:bg-white">
-      <style>{PRINT_CSS}</style>
+      <style>{landscape ? `${PRINT_CSS}
+@page { size: A4 landscape; margin: 10mm; }` : PRINT_CSS}</style>
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-x-5 gap-y-2 border-b bg-white px-6 py-3 shadow-sm print:hidden">
         <Link href={back.href} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           <ChevronLeft className="size-4" />
@@ -72,7 +76,13 @@ export function PrintPage({
           </Button>
         </div>
       </div>
-      <div className="print-sheet mx-auto my-6 min-h-[297mm] w-[210mm] bg-white px-[14mm] py-[12mm] text-[12.5px] leading-snug text-black shadow-lg">
+      <div
+        className={
+          landscape
+            ? "print-sheet mx-auto my-6 min-h-[210mm] w-[297mm] bg-white px-[10mm] py-[10mm] text-[12px] leading-snug text-black shadow-lg"
+            : "print-sheet mx-auto my-6 min-h-[297mm] w-[210mm] bg-white px-[14mm] py-[12mm] text-[12.5px] leading-snug text-black shadow-lg"
+        }
+      >
         {children}
       </div>
     </div>

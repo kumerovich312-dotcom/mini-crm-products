@@ -32,6 +32,10 @@ const RULE_MESSAGES: Record<string, string> = {
   money_supplier_required: "Для оплаты поставщику выберите поставщика.",
   payment_method_used: "Способом уже платили — куда ложатся деньги, у него не меняется.",
   cash_shift_locked: "Закрытая смена не меняется.",
+  money_employee_required: "Для выплаты зарплаты выберите сотрудника.",
+  payroll_month_closed: "Месяц закрыт: его табель, премии, штрафы и схемы оплаты не меняются. Поправку внесите в следующий месяц.",
+  payroll_month_order: "Месяцы закрываются по порядку: более поздний месяц уже закрыт.",
+  payroll_payment_locked: "Выплату нельзя изменить — только отменить её операцию в деньгах.",
 };
 
 // Constraints whose violation the user can cause (unique codes, formats), by constraint name.
@@ -66,6 +70,10 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
   money_operations_method_fk: "Способом уже платили — его можно только скрыть.",
   money_accounts_warehouse_fk: "У точки есть касса с операциями — её нельзя удалить, только убрать в архив.",
   stock_documents_supplier_fk: "Поставщик не найден.",
+  salary_schemes_employee_month_key: "С этого месяца у сотрудника уже есть схема оплаты. Обновите страницу.",
+  salary_scheme_pieces_name_key: "Сдельные работы не должны повторяться по названию.",
+  payroll_lines_shift_key: "Недостачу этой смены уже удержали.",
+  payroll_periods_pkey: "Месяц уже закрыт. Обновите страницу.",
 };
 
 /** The Russian message for a database rule violation, or null for any other error. */

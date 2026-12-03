@@ -61,6 +61,16 @@ const DEFAULTS = {
   "staff.manage": ["owner", "admin", "hr"],
   /** Access to the system: invite links, roles, close access. Only the owner gives the admin role. */
   "staff.access": ["owner", "admin"],
+  /** «Зарплата»: the month, each employee’s calculation, payslips. */
+  "payroll.view": ["owner", "admin", "accountant", "hr"],
+  /** «Табель»: выходы, выходные, больничные, отпуска. */
+  "payroll.timesheet": ["owner", "admin", "hr"],
+  /** How each employee is paid, премии, штрафы, сдельно. */
+  "payroll.manage": ["owner", "admin", "accountant", "hr"],
+  /** Pay salary and advances: a «расход» from a cash desk or an account. */
+  "payroll.pay": ["owner", "admin", "accountant"],
+  /** Close the month: its calculation does not change any more. */
+  "payroll.close": ["owner", "accountant"],
   /** «Касса» of every place, all operations, «Итоги месяца». */
   "money.view": ["owner", "admin", "accountant"],
   /** Any приход, расход and перевод: bank, cashless, between places, opening balances. */
@@ -121,6 +131,11 @@ export const PERMISSION_INFO: Record<
   "staff.view": { group: "staff", section: "Сотрудники", label: "Смотреть сотрудников", hint: "список, карточки, телефоны, история" },
   "staff.manage": { group: "staff", section: "Сотрудники", label: "Добавлять и править сотрудников", hint: "карточка, своя точка, увольнение" },
   "staff.access": { group: "staff", section: "Сотрудники", label: "Давать доступ в систему", hint: "ссылки для пароля, роли, закрыть доступ; администратора назначает только владелец" },
+  "payroll.view": { group: "staff", section: "Зарплата", label: "Смотреть зарплату", hint: "начислено, выплачено, долги, расчётные листки" },
+  "payroll.timesheet": { group: "staff", section: "Зарплата", label: "Вести табель", hint: "выходы, выходные, больничные и отпуска" },
+  "payroll.manage": { group: "staff", section: "Зарплата", label: "Схемы оплаты, премии и штрафы", hint: "оклад, за выход, процент, сдельно; удержание недостачи" },
+  "payroll.pay": { group: "staff", section: "Зарплата", label: "Выплачивать зарплату", hint: "зарплата и авансы из кассы или со счёта" },
+  "payroll.close": { group: "staff", section: "Зарплата", label: "Закрывать месяц", hint: "после закрытия расчёт месяца не меняется" },
   "money.view": { group: "money", section: "Касса", label: "Видеть все деньги", hint: "наличные, безналичные, расчётный счёт, все операции, итоги месяца" },
   "money.cash": { group: "money", section: "Касса", label: "Работать на кассе", hint: "приход и расход на своей точке, оплаты картой и MKassa, смена" },
   "money.manage": { group: "money", section: "Касса", label: "Любые операции и переводы", hint: "расчётный счёт, безналичные, переводы между местами, начальные остатки" },
