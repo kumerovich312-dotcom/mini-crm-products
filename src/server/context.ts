@@ -6,7 +6,8 @@ export type { Permission, Role } from "@/server/permissions";
 
 export type CompanyContext = {
   userId: string;
-  email: string;
+  /** Email or phone the user logs in with; shown where there is no name. */
+  login: string;
   companyId: string;
   role: Role;
   fullName: string | null;
@@ -34,7 +35,7 @@ export async function requireCompany(): Promise<CompanyContext> {
 
   return {
     userId: session.userId,
-    email: session.email,
+    login: session.login,
     companyId: session.companyId,
     role: session.role,
     fullName: session.fullName,

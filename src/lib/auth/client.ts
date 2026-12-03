@@ -1,6 +1,6 @@
 // Browser helpers for the explicit auth routes under /api/auth.
 
-type AuthUser = { id: string; email: string };
+type AuthUser = { id: string; email: string | null };
 type AuthResult = { user: AuthUser | null; error: string | null };
 
 async function post(path: string, body?: unknown): Promise<AuthResult> {
@@ -20,7 +20,8 @@ async function post(path: string, body?: unknown): Promise<AuthResult> {
   }
 }
 
-export function signIn(credentials: { email: string; password: string }) {
+/** `login` is an email or a phone number. */
+export function signIn(credentials: { login: string; password: string }) {
   return post("/api/auth/login", credentials);
 }
 

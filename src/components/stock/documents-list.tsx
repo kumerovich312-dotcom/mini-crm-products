@@ -67,7 +67,7 @@ export function DocumentsList({ data }: { data: DocumentsPageData }) {
   const pathname = usePathname();
   const params = useSearchParams();
   const [search, setSearch] = useState(params.get("q") ?? "");
-  const newDocument = useNewDocument(data.warehouses, data.categories);
+  const newDocument = useNewDocument(data.warehouses, data.categories, data.ownPoint);
   const kind = params.get("kind") ?? "";
   const months = monthOptions();
 
@@ -122,6 +122,14 @@ export function DocumentsList({ data }: { data: DocumentsPageData }) {
           ) : null}
         </div>
         <div className="flex flex-wrap gap-2 border-b p-3">
+          {data.ownPoint?.only ? (
+            <span
+              className="inline-flex h-10 items-center gap-2 rounded-md border border-violet-200 bg-violet-50 px-3 text-sm text-violet-800"
+              title="Видны документы своей точки и перемещения на неё"
+            >
+              Только своя точка: <b className="font-semibold">{data.ownPoint.warehouseName}</b>
+            </span>
+          ) : null}
           {data.product ? (
             <span className="inline-flex h-10 items-center gap-2 rounded-md border border-primary/30 bg-primary/5 pl-3 pr-1 text-sm">
               <Package className="size-4 text-primary" />

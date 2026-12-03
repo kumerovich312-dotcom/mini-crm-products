@@ -37,6 +37,7 @@ import { selectClassName } from "@/components/ui/select-style";
 import { cn } from "@/lib/utils";
 import { createStockDocument } from "@/modules/stock/documents.actions";
 import { DOCUMENT_KINDS, type DocumentKind, type Warehouse } from "@/modules/stock/types";
+import type { OwnPoint } from "@/modules/staff/types";
 import type { Category } from "@/types/database";
 
 export const KIND_ICONS: Record<DocumentKind, { icon: LucideIcon; tone: string }> = {
@@ -68,7 +69,7 @@ const MENU_KINDS: DocumentKind[][] = [
 ];
 
 /** Creates a draft and opens it; a count first asks which point and what to count. */
-export function useNewDocument(warehouses: Warehouse[], categories: Category[]) {
+export function useNewDocument(warehouses: Warehouse[], categories: Category[], ownPoint: OwnPoint | null = null) {
   const router = useRouter();
   const [busy, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -94,6 +95,7 @@ export function useNewDocument(warehouses: Warehouse[], categories: Category[]) 
     <CountStartDialog
       warehouses={warehouses}
       categories={categories}
+      ownPoint={ownPoint}
       onClose={() => setCountOpen(false)}
       onCreated={(id) => router.push(`/dashboard/stock/documents/${id}`)}
     />
@@ -142,16 +144,21 @@ export function NewDocumentMenu({
 function CountStartDialog({
   warehouses,
   categories,
+  ownPoint,
   onClose,
   onCreated,
 }: {
   warehouses: Warehouse[];
   categories: Category[];
+  ownPoint: OwnPoint | null;
   onClose: () => void;
   onCreated: (id: string) => void;
 }) {
-  const active = warehouses.filter((point) => !point.archivedAt);
-  const [warehouseId, setWarehouseId] = useState((active.find((point) => point.isMain) ?? active[0])?.id ?? "");
+  // «Только своя точка»: only the own point; otherwise the own point (or the main one) first.
+  const active = warehouses.filter((point) => !point.archivedAt && (!ownPoint?.only || point.id === ownPoint.warehouseId));
+  const [warehouseId, setWarehouseId] = useState(
+    (active.find((point) => point.id === ownPoint?.warehouseId) ?? active.find((point) => point.isMain) ?? active[0])?.id ?? "",
+  );
   const [mode, setMode] = useState<"all" | "category" | "empty">("all");
   const [categoryId, setCategoryId] = useState("");
   const [error, setError] = useState<string | null>(null);

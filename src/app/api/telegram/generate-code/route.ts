@@ -41,7 +41,7 @@ export async function POST(request: Request) {
         {
           companyId: session.companyId,
           userId: session.userId,
-          email: session.email,
+          login: session.login,
           fullName: session.fullName,
           role: session.role,
         },

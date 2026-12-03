@@ -14,6 +14,8 @@ import {
   type Warehouse,
 } from "@/modules/stock/types";
 import { getWarehouse, listWarehouses } from "@/modules/stock/warehouses";
+import { getOwnPoint } from "@/modules/staff/queries";
+import type { OwnPoint } from "@/modules/staff/types";
 import { todayInAppZone } from "@/lib/dates";
 import { getPool } from "@/lib/db/pool";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
@@ -46,6 +48,8 @@ export type StockPageData = {
   /** May change «Мин.». */
   canSetMin: boolean;
   currency: string;
+  /** The own point: new documents open there (see «Сотрудники»). */
+  ownPoint: OwnPoint | null;
 };
 
 /** «Остатки»: products by name, a column per point, totals for the whole company. */
@@ -60,12 +64,13 @@ export async function loadStockPage(input: StockPageInput): Promise<ActionResult
     const categoryId = typeof input.categoryId === "string" && UUID_PATTERN.test(input.categoryId) ? input.categoryId : null;
     const query = typeof input.query === "string" ? input.query.trim().slice(0, 100) : "";
 
-    const [warehouses, grid, totals, categories, company] = await Promise.all([
+    const [warehouses, grid, totals, categories, company, ownPoint] = await Promise.all([
       listWarehouses(context.companyId),
       listStockGrid(context.companyId, { query, categoryId, availability }, page, canSeeCost),
       stockTotals(context.companyId, canSeeCost),
       listCategories(context.companyId),
       getCompany(context.companyId),
+      getOwnPoint(context.companyId, context.userId),
     ]);
     return {
       warehouses,
@@ -79,6 +84,7 @@ export async function loadStockPage(input: StockPageInput): Promise<ActionResult
       canManagePoints: has(context, "stock.warehouses"),
       canSetMin: has(context, "stock.min"),
       currency: company.currency,
+      ownPoint,
     };
   });
 }
@@ -315,12 +321,16 @@ export async function adjustVariantStock(input: AdjustStockInput): Promise<Actio
     const quantity = parseQuantity(input.quantity);
     if (quantity === null) throw new ActionError("Остаток — число 0 или больше, до 3 знаков после запятой.");
     const comment = typeof input.comment === "string" ? input.comment.trim().replace(/\s+/g, " ").slice(0, 500) || null : null;
-    const actor = context.fullName?.trim() || context.email;
+    const actor = context.fullName?.trim() || context.login;
 
     return withTransaction(async (client) => {
       const point = await getWarehouse(context.companyId, input.warehouseId, client);
       if (!point) throw new ActionError("Точка не найдена.", 404);
       if (point.archivedAt) throw new ActionError(`Точка «${point.name}» в архиве.`);
+      const own = await getOwnPoint(context.companyId, context.userId, client);
+      if (own?.only && own.warehouseId !== point.id) {
+        throw new ActionError(`Вы работаете только со своей точкой «${own.warehouseName}».`, 403);
+      }
       const variant = await client.query<{ product_name: string; options: VariantOptions; sku: string }>(
         `select p.name as product_name, v.options, v.sku
          from product_variants v join products p on p.id = v.product_id and p.company_id = v.company_id

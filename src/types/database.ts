@@ -30,7 +30,7 @@ export interface Profile {
   id: string;
   user_id: string;
   company_id: string;
-  email: string;
+  email: string | null;
   full_name: string | null;
   role: Role;
   created_at: string;

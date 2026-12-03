@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth/session";
 import { createId } from "@/lib/create-id";
 import { getPool } from "@/lib/db/pool";
+import { createOwnerCard } from "@/modules/staff/queries";
 import { checkRateLimit, getRequestIp, rateLimitHeaders } from "@/lib/rate-limit";
 
 const LIMIT = 20;
@@ -55,6 +56,7 @@ export async function POST(request: Request) {
        values ($1, $2, $3, $4, 'owner') returning *`,
       [session.userId, company.id, session.email, fullName],
     );
+    await createOwnerCard(client, { companyId: company.id, userId: session.userId, fullName, login: session.login });
     await client.query("commit");
     return NextResponse.json({ profile: profileResult.rows[0], company, existing: false });
   } catch (error) {

@@ -30,6 +30,8 @@ import {
   type Warehouse,
 } from "@/modules/stock/types";
 import { getWarehouse, listWarehouses } from "@/modules/stock/warehouses";
+import { getOwnPoint } from "@/modules/staff/queries";
+import type { OwnPoint } from "@/modules/staff/types";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { recordAudit } from "@/server/audit";
 import { ActionError, requirePermission, type CompanyContext } from "@/server/context";
@@ -40,7 +42,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const MAX_LINES = 2000;
 const STATUSES: DocumentStatus[] = ["draft", "posted", "cancelled"];
 
-const actorName = (context: CompanyContext) => context.fullName?.trim() || context.email;
+const actorName = (context: CompanyContext) => context.fullName?.trim() || context.login;
 
 function requireUuid(value: unknown, message: string): string {
   if (typeof value !== "string" || !UUID_PATTERN.test(value)) throw new ActionError(message, 404);
@@ -61,6 +63,23 @@ function cleanDate(value: unknown): string {
     throw new ActionError("Укажите дату документа.");
   }
   return value;
+}
+
+/** The user's own point (see «Сотрудники»): new documents open there; with `only` the user works only there. */
+function ownPointOf(context: CompanyContext, client?: PoolClient): Promise<OwnPoint | null> {
+  return getOwnPoint(context.companyId, context.userId, client);
+}
+
+/** With «Только своя точка» documents are made, changed, posted and cancelled only at the own point. */
+function requireOwnPoint(own: OwnPoint | null, warehouseId: string) {
+  if (own?.only && warehouseId !== own.warehouseId) {
+    throw new ActionError(`Вы работаете только со своей точкой «${own.warehouseName}». Этот документ — другой точки.`, 403);
+  }
+}
+
+/** Whether a user who works only at the own point may open the document: it is from or to that point. */
+function seesDocument(own: OwnPoint | null, doc: { warehouseId: string; toWarehouseId: string | null }) {
+  return !own?.only || doc.warehouseId === own.warehouseId || doc.toWarehouseId === own.warehouseId;
 }
 
 /** A point of the company that is not archived. */
@@ -90,6 +109,7 @@ export type DocumentsPageData = {
   currency: string;
   /** The product the list is narrowed to (?product=…). */
   product: { id: string; name: string; sku: string } | null;
+  ownPoint: OwnPoint | null;
 };
 
 export async function loadDocumentsPage(input: DocumentsPageInput): Promise<ActionResult<DocumentsPageData>> {
@@ -105,6 +125,8 @@ export async function loadDocumentsPage(input: DocumentsPageInput): Promise<Acti
     };
     const page = Number.isInteger(input.page) && input.page! > 0 ? input.page! : 1;
     const canSeeCost = has(context, "stock.cost");
+    const ownPoint = await ownPointOf(context);
+    if (ownPoint?.only) filters.ownPointId = ownPoint.warehouseId;
     const [list, warehouses, categories, company, product] = await Promise.all([
       listDocuments(context.companyId, filters, page, canSeeCost),
       listWarehouses(context.companyId, { includeArchived: true }),
@@ -129,6 +151,7 @@ export async function loadDocumentsPage(input: DocumentsPageInput): Promise<Acti
       canSeeCost,
       currency: company.currency,
       product,
+      ownPoint,
     };
   });
 }
@@ -145,6 +168,7 @@ export type StockDocumentPageData = {
   canCancel: boolean;
   canSeeCost: boolean;
   currency: string;
+  ownPoint: OwnPoint | null;
 };
 
 export async function loadStockDocument(id: string): Promise<ActionResult<StockDocumentPageData>> {
@@ -152,21 +176,28 @@ export async function loadStockDocument(id: string): Promise<ActionResult<StockD
     const context = await requirePermission("stock.view");
     const documentId = requireUuid(id, "Документ не найден.");
     const canSeeCost = has(context, "stock.cost");
-    const [document, warehouses, company] = await Promise.all([
+    const [document, warehouses, company, ownPoint] = await Promise.all([
       readDocument(context.companyId, documentId, { withCost: canSeeCost }),
       listWarehouses(context.companyId, { includeArchived: true }),
       getCompany(context.companyId),
+      ownPointOf(context),
     ]);
     if (!document) throw new ActionError("Документ не найден.", 404);
+    if (!seesDocument(ownPoint, document)) {
+      throw new ActionError(`Документ другой точки. Вы работаете только со своей точкой «${ownPoint?.warehouseName}».`, 403);
+    }
     const draft = document.status === "draft";
+    // A transfer to the own point from another one is visible but belongs to the sending point.
+    const mine = !ownPoint?.only || document.warehouseId === ownPoint.warehouseId;
     return {
       document,
       warehouses,
-      canEdit: draft && has(context, "stock.draft"),
-      canPost: draft && has(context, "stock.post"),
-      canCancel: document.status === "posted" && has(context, "stock.cancel"),
+      canEdit: mine && draft && has(context, "stock.draft"),
+      canPost: mine && draft && has(context, "stock.post"),
+      canCancel: mine && document.status === "posted" && has(context, "stock.cancel"),
       canSeeCost,
       currency: company.currency,
+      ownPoint,
     };
   });
 }
@@ -190,7 +221,11 @@ export async function createStockDocument(input: NewDocumentInput): Promise<Acti
       const points = await listWarehouses(context.companyId, {}, client);
       if (points.length === 0) throw new ActionError("Сначала добавьте склад или магазин в «Склады и точки».");
       const main = points.find((point) => point.isMain) ?? points[0];
-      const from = input.warehouseId ? await requireActiveWarehouse(client, context.companyId, input.warehouseId) : main;
+      const own = await ownPointOf(context, client);
+      const from = input.warehouseId
+        ? await requireActiveWarehouse(client, context.companyId, input.warehouseId)
+        : (points.find((point) => point.id === own?.warehouseId) ?? main);
+      requireOwnPoint(own, from.id);
       let to: Warehouse | null = null;
       if (kind === "transfer") {
         if (input.toWarehouseId) to = await requireActiveWarehouse(client, context.companyId, input.toWarehouseId, "Точка назначения");
@@ -278,6 +313,7 @@ export async function addCountScope(
       if (!row) throw new ActionError("Документ не найден.", 404);
       if (row.status !== "draft") throw new ActionError("Документ уже проведён или отменён.");
       if (row.kind !== "count") throw new ActionError("Добавить товары точки можно только в инвентаризацию.");
+      requireOwnPoint(await ownPointOf(context, client), row.warehouse_id);
       const categoryId = scope?.categoryId ? requireUuid(scope.categoryId, "Категория не найдена.") : null;
       return { added: await addCountLines(client, context.companyId, documentId, row.warehouse_id, categoryId) };
     });
@@ -302,6 +338,8 @@ async function saveDraft(client: PoolClient, context: CompanyContext, documentId
   if (!doc) throw new ActionError("Документ не найден.", 404);
   if (doc.status !== "draft") throw new ActionError("Документ уже проведён или отменён — его нельзя менять.");
   const kind = doc.kind;
+  const own = await ownPointOf(context, client);
+  requireOwnPoint(own, doc.warehouse_id);
 
   const docDate = cleanDate(input?.docDate);
   const warehouse =
@@ -309,6 +347,7 @@ async function saveDraft(client: PoolClient, context: CompanyContext, documentId
       ? await getWarehouse(context.companyId, doc.warehouse_id, client)
       : await requireActiveWarehouse(client, context.companyId, input.warehouseId);
   if (!warehouse) throw new ActionError("Точка не найдена.", 404);
+  requireOwnPoint(own, warehouse.id);
   let toWarehouseId: string | null = null;
   if (kind === "transfer") {
     const to = await requireActiveWarehouse(client, context.companyId, input.toWarehouseId, "Точка назначения");
@@ -478,6 +517,7 @@ export async function postStockDocument(id: string, options: PostOptions = {}): 
       const doc = await readDocument(context.companyId, documentId, { runner: client, lock: true, withCost: true });
       if (!doc) throw new ActionError("Документ не найден.", 404);
       if (doc.status !== "draft") throw new ActionError("Документ уже проведён или отменён.");
+      requireOwnPoint(await ownPointOf(context, client), doc.warehouseId);
       const label = `${DOCUMENT_KINDS[doc.kind].label} ${documentNumber(doc.kind, doc.number)}`;
       const warehouse = await getWarehouse(context.companyId, doc.warehouseId, client);
       if (!warehouse) throw new ActionError("Точка не найдена.", 404);
@@ -571,6 +611,7 @@ export async function cancelStockDocument(id: string): Promise<ActionResult<null
       const doc = await readDocument(context.companyId, documentId, { runner: client, lock: true });
       if (!doc) throw new ActionError("Документ не найден.", 404);
       if (doc.status !== "posted") throw new ActionError("Отменить можно только проведённый документ.");
+      requireOwnPoint(await ownPointOf(context, client), doc.warehouseId);
       const label = `${DOCUMENT_KINDS[doc.kind].label} ${documentNumber(doc.kind, doc.number)}`;
 
       // Goods that came in must still be there to be taken back out.
@@ -633,6 +674,7 @@ export async function deleteStockDocument(id: string): Promise<ActionResult<null
       if (doc.status !== "draft") {
         throw new ActionError(`Документ ${DOCUMENT_STATUS_LABELS[doc.status].toLowerCase()} — его можно только отменить.`);
       }
+      requireOwnPoint(await ownPointOf(context, client), doc.warehouseId);
       await client.query("delete from stock_documents where company_id = $1 and id = $2", [context.companyId, documentId]);
       await recordAudit(
         context,
@@ -671,6 +713,7 @@ export async function loadDocumentPrint(id: string): Promise<ActionResult<Docume
     const canSeeCost = has(context, "stock.cost");
     const document = await readDocument(context.companyId, documentId, { withCost: canSeeCost });
     if (!document) throw new ActionError("Документ не найден.", 404);
+    if (!seesDocument(await ownPointOf(context), document)) throw new ActionError("Документ другой точки.", 403);
     const productIds = [...new Set(document.lines.map((line) => line.productId))];
     const [company, point, categoryList, productRows] = await Promise.all([
       getCompany(context.companyId),

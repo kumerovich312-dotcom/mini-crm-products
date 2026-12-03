@@ -55,6 +55,12 @@ const DEFAULTS = {
   "stock.min": ["owner", "admin", "storekeeper"],
   /** Warehouses and points: add, rename, order, archive. */
   "stock.warehouses": ["owner", "admin"],
+  /** «Сотрудники»: the list and the cards. */
+  "staff.view": ["owner", "admin", "hr", "accountant"],
+  /** Add employees, change their cards, own point, fire and take back. */
+  "staff.manage": ["owner", "admin", "hr"],
+  /** Access to the system: invite links, roles, close access. Only the owner gives the admin role. */
+  "staff.access": ["owner", "admin"],
   /** Company settings, Telegram connection, API access. */
   "settings.manage": ["owner", "admin"],
   /** Read the action log. */
@@ -66,11 +72,12 @@ const DEFAULTS = {
 export type Permission = keyof typeof DEFAULTS;
 export const PERMISSIONS = Object.keys(DEFAULTS) as Permission[];
 
-export type PermissionGroup = "catalog" | "stock" | "general";
+export type PermissionGroup = "catalog" | "stock" | "staff" | "general";
 
 export const PERMISSION_GROUPS: Array<{ id: PermissionGroup; label: string }> = [
   { id: "catalog", label: "Каталог" },
   { id: "stock", label: "Склад" },
+  { id: "staff", label: "Сотрудники" },
   { id: "general", label: "Общее" },
 ];
 
@@ -94,6 +101,9 @@ export const PERMISSION_INFO: Record<
   "stock.cancel": { group: "stock", section: "Документы", label: "Отменять проведённые", hint: "обратными движениями, история остаётся" },
   "stock.adjust": { group: "stock", section: "Документы", label: "Поправить остаток в карточке", hint: "сам создаёт и проводит корректировку" },
   "stock.warehouses": { group: "stock", section: "Настройка", label: "Склады и точки", hint: "добавить, переименовать, порядок, в архив" },
+  "staff.view": { group: "staff", section: "Сотрудники", label: "Смотреть сотрудников", hint: "список, карточки, телефоны, история" },
+  "staff.manage": { group: "staff", section: "Сотрудники", label: "Добавлять и править сотрудников", hint: "карточка, своя точка, увольнение" },
+  "staff.access": { group: "staff", section: "Сотрудники", label: "Давать доступ в систему", hint: "ссылки для пароля, роли, закрыть доступ; администратора назначает только владелец" },
   "settings.manage": { group: "general", section: "Компания", label: "Настройки компании", hint: "реквизиты, артикулы, Telegram, доступ к API" },
   "audit.view": { group: "general", section: "Компания", label: "Журнал действий", hint: "кто, когда и что менял" },
   "roles.manage": { group: "general", section: "Компания", label: "Роли и права", hint: "только владелец, передать нельзя", ownerOnly: true },

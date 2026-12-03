@@ -515,6 +515,7 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
           header={header}
           editable={canEdit}
           points={points}
+          onlyPointId={data.ownPoint?.only ? data.ownPoint.warehouseId : null}
           pointName={pointName}
           onChange={setHeader}
           countStartedAt={doc.countStartedAt}
@@ -669,6 +670,7 @@ function HeaderFields({
   header,
   editable,
   points,
+  onlyPointId,
   pointName,
   onChange,
   countStartedAt,
@@ -677,6 +679,8 @@ function HeaderFields({
   header: Header;
   editable: boolean;
   points: StockDocumentPageData["warehouses"];
+  /** «Только своя точка»: the document stays at this point («Куда» of a transfer is any). */
+  onlyPointId: string | null;
   pointName: (id: string) => string;
   onChange: (patch: Partial<Header>) => void;
   countStartedAt: string | null;
@@ -687,7 +691,11 @@ function HeaderFields({
         <select className={selectClassName} value={header[key]} onChange={(event) => onChange({ [key]: event.target.value })} aria-label={label}>
           {key === "toWarehouseId" && !header.toWarehouseId ? <option value="">Выберите точку</option> : null}
           {points.map((point) => (
-            <option key={point.id} value={point.id} disabled={Boolean(point.archivedAt)}>
+            <option
+              key={point.id}
+              value={point.id}
+              disabled={Boolean(point.archivedAt) || (key === "warehouseId" && onlyPointId !== null && point.id !== onlyPointId)}
+            >
               {point.name}
               {point.archivedAt ? " (в архиве)" : ""}
             </option>

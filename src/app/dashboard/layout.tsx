@@ -13,6 +13,7 @@ import { getPool } from "@/lib/db/pool";
 import { mediaPublicUrl } from "@/lib/media-client";
 import { isRole, type Permission } from "@/server/permissions";
 import { loadPermissions } from "@/server/rights";
+import { getOwnPoint } from "@/modules/staff/queries";
 
 export const dynamic = "force-dynamic";
 
@@ -23,16 +24,22 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const session = await getSession();
   if (!session) redirect("/login");
 
-  let company: { name: string; logo_path: string | null; products: number; drafts: number } | null = null;
+  let company: { name: string; logo_path: string | null; products: number; drafts: number; staff: number } | null = null;
   let permissions: Permission[] = [];
   if (session.companyId) {
-    const result = await getPool().query<{ name: string; logo_path: string | null; products: number; drafts: number }>(
+    // «Только своя точка»: the drafts counter shows the drafts of that point, as the documents list does.
+    const own = await getOwnPoint(session.companyId, session.userId);
+    const onlyPoint = own?.only ? own.warehouseId : null;
+    const result = await getPool().query<{ name: string; logo_path: string | null; products: number; drafts: number; staff: number }>(
       `select c.name, c.logo_path,
               (select count(*)::int from products p where p.company_id = c.id) as products,
-              (select count(*)::int from stock_documents d where d.company_id = c.id and d.status = 'draft') as drafts
+              (select count(*)::int from stock_documents d
+               where d.company_id = c.id and d.status = 'draft'
+                 and ($2::uuid is null or d.warehouse_id = $2 or d.to_warehouse_id = $2)) as drafts,
+              (select count(*)::int from employees e where e.company_id = c.id and e.fired_on is null) as staff
        from companies c
        where c.id = $1`,
-      [session.companyId],
+      [session.companyId, onlyPoint],
     );
     company = result.rows[0] ?? null;
     if (isRole(session.role)) permissions = await loadPermissions(session.companyId, session.role);
@@ -43,10 +50,11 @@ export default async function DashboardLayout({ children }: { children: React.Re
     logoUrl: company?.logo_path ? mediaPublicUrl(company.logo_path) : null,
     role: isRole(session.role) ? session.role : null,
     permissions,
-    userName: session.fullName?.trim() || session.email,
+    userName: session.fullName?.trim() || session.login,
     counters: {
       products: numberFormat.format(company?.products ?? 0),
       drafts: company?.drafts ? numberFormat.format(company.drafts) : "",
+      staff: company?.staff ? numberFormat.format(company.staff) : "",
     },
   };
 

@@ -7,7 +7,7 @@ import { isRole, type Role } from "@/server/permissions";
 import type { Company } from "@/types/database";
 
 export type CurrentAccount = {
-  user: { id: string; email: string } | null;
+  user: { id: string; email: string | null } | null;
   profile: { fullName: string | null; role: Role } | null;
   company: Company | null;
 };

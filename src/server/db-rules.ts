@@ -42,6 +42,11 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
   stock_documents_to_warehouse_fk: "По этой точке есть документы — её нельзя удалить, только убрать в архив.",
   stock_movements_warehouse_fk: "По этой точке были движения — её нельзя удалить, только убрать в архив.",
   stock_balances_warehouse_fk: "По этой точке были движения — её нельзя удалить, только убрать в архив.",
+  employees_company_phone_key: "Сотрудник с таким телефоном уже есть (возможно, среди уволенных).",
+  users_phone_key: "Этот номер уже используется для входа другим пользователем.",
+  employees_fired_after_hired: "Дата увольнения раньше даты приёма.",
+  employees_own_point_needs_point: "Чтобы работать только на своей точке, выберите точку.",
+  staff_invites_open_key: "Ссылку только что дали. Обновите страницу.",
 };
 
 /** The Russian message for a database rule violation, or null for any other error. */

@@ -163,6 +163,8 @@ export type DocumentListFilters = {
   query?: string | null;
   /** Only documents with this product (any of its variants): «Все документы по товару» from the card. */
   productId?: string | null;
+  /** «Только своя точка»: documents from or to this point only; set by the server, never from the URL. */
+  ownPointId?: string | null;
 };
 
 export const DOCUMENTS_PAGE_SIZE = 50;
@@ -181,6 +183,10 @@ function listWhere(companyId: string, filters: DocumentListFilters, withKind: bo
   if (filters.status) where.push(`d.status = ${add(filters.status)}`);
   if (filters.warehouseId) {
     const ref = add(filters.warehouseId);
+    where.push(`(d.warehouse_id = ${ref} or d.to_warehouse_id = ${ref})`);
+  }
+  if (filters.ownPointId) {
+    const ref = add(filters.ownPointId);
     where.push(`(d.warehouse_id = ${ref} or d.to_warehouse_id = ${ref})`);
   }
   if (filters.productId) {
@@ -312,4 +318,13 @@ export async function listDocuments(
       lines: row.lines,
     })),
   };
+}
+
+/** Drafts a user created and nobody has posted yet: the «Уволить» dialog warns about them. */
+export async function countDraftsBy(companyId: string, userId: string, runner: Runner = getPool()): Promise<number> {
+  const result = await runner.query<{ count: number }>(
+    "select count(*)::int as count from stock_documents where company_id = $1 and created_by = $2 and status = 'draft'",
+    [companyId, userId],
+  );
+  return result.rows[0].count;
 }

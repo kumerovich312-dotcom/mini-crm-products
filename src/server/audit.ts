@@ -28,7 +28,7 @@ export async function recordAudit(context: AuditActor, entry: AuditEntry, runner
     [
       context.companyId,
       context.userId,
-      context.fullName?.trim() || context.email,
+      context.fullName?.trim() || context.login,
       entry.action,
       entry.entityType,
       entry.entityId ?? null,
@@ -56,7 +56,7 @@ export async function recordAuditMany(
     [
       context.companyId,
       context.userId,
-      context.fullName?.trim() || context.email,
+      context.fullName?.trim() || context.login,
       entries.map((entry) => entry.action),
       entries.map((entry) => entry.entityType),
       entries.map((entry) => entry.entityId ?? null),

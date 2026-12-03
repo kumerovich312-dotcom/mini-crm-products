@@ -12,7 +12,7 @@ import { has } from "@/server/permissions";
 
 export type InitialStockLine = { variantId: string; quantity: number };
 
-const actorName = (context: CompanyContext) => context.fullName?.trim() || context.email;
+const actorName = (context: CompanyContext) => context.fullName?.trim() || context.login;
 
 /**
  * Stock typed when a product or a variant is created: a posted «Оприходование» on the main point

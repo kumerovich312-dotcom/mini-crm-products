@@ -160,7 +160,7 @@ export function StockGrid({ data }: { data: StockPageData }) {
   const params = useSearchParams();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState(params.get("q") ?? "");
-  const newDocument = useNewDocument(data.warehouses, data.categories);
+  const newDocument = useNewDocument(data.warehouses, data.categories, data.ownPoint);
   // A changed «Мин.» shows at once; the page data comes again with router.refresh().
   const [minimums, setMinimums] = useState<Record<string, number | null>>({});
   const [source, setSource] = useState(data);

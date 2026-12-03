@@ -10,7 +10,10 @@ const SESSION_DAYS = 30;
 
 export type AppSession = {
   userId: string;
-  email: string;
+  email: string | null;
+  phone: string | null;
+  /** What the user logs in with: the email, or the phone when there is no email. */
+  login: string;
   companyId: string | null;
   fullName: string | null;
   role: string | null;
@@ -29,6 +32,7 @@ export async function createSession(userId: string, client?: PoolClient) {
     tokenHash(token),
     expiresAt,
   ]);
+  await runner.query("update users set last_login_at = now() where id = $1", [userId]);
 
   const store = await cookies();
   store.set(SESSION_COOKIE, token, {
@@ -48,6 +52,8 @@ export async function getSession(): Promise<AppSession | null> {
     `select
        u.id as "userId",
        u.email,
+       u.phone,
+       coalesce(u.email, u.phone) as login,
        p.company_id as "companyId",
        p.full_name as "fullName",
        p.role
@@ -55,10 +61,17 @@ export async function getSession(): Promise<AppSession | null> {
      join users u on u.id = s.user_id
      left join profiles p on p.user_id = u.id
      where s.token_hash = $1 and s.expires_at > now()
+       -- Access closed or the employee fired: the session no longer works.
+       and p.disabled_at is null
      limit 1`,
     [tokenHash(token)],
   );
   return result.rows[0] ?? null;
+}
+
+/** Signs the user out on every device: after access is closed or the password is changed. */
+export async function deleteUserSessions(userId: string, client?: PoolClient) {
+  await (client ?? getPool()).query("delete from sessions where user_id = $1", [userId]);
 }
 
 export async function deleteSession() {
