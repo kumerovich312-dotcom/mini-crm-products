@@ -8,6 +8,7 @@ import { sum } from "@/modules/money/access";
 import { insertOperation } from "@/modules/money/operations";
 import { cashMethodId, systemCategoryId } from "@/modules/money/settings";
 import { readOpenShift } from "@/modules/money/shifts";
+import { noticeCashShortage } from "@/modules/telegram/notices";
 import { recordAudit, type AuditActor } from "@/server/audit";
 import { ActionError } from "@/server/context";
 
@@ -130,5 +131,17 @@ export async function closeDeskShift(
     },
     client,
   );
+  if (difference < 0) {
+    await noticeCashShortage(client, {
+      companyId,
+      shiftId: shift.id,
+      warehouseId: desk.warehouseId,
+      pointName: desk.pointName,
+      shortage: -difference,
+      unit,
+      closedBy: name,
+      actorUserId: actor.userId,
+    });
+  }
   return { difference };
 }

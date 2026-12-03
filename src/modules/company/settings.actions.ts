@@ -1,8 +1,6 @@
 "use server";
 
-import { getPool } from "@/lib/db/pool";
 import { mediaPublicUrl } from "@/lib/media-client";
-import { logAppError } from "@/lib/errors";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { diffFields, recordAudit } from "@/server/audit";
 import { getCompany } from "@/modules/catalog/queries";
@@ -90,31 +88,14 @@ function cleanInput(input: CompanySettingsInput) {
   return { name, slug, skuPrefix, skuNumberDigits, skuNextNumber, variantSkuMode, currency };
 }
 
-/** Company settings and whether a Telegram chat is connected. Readable by every member of the company. */
-export async function getCompanySettings(): Promise<
-  ActionResult<{ company: CompanySettings; isTelegramConnected: boolean; logoUrl: string | null }>
-> {
+/** Company settings and its logo. Readable by every member of the company. */
+export async function getCompanySettings(): Promise<ActionResult<{ company: CompanySettings; logoUrl: string | null }>> {
   return runAction("Settings load error", async () => {
     const { companyId } = await requireCompany();
     const fullCompany = await getCompany(companyId);
     const company = pickSettings(fullCompany);
     const logoUrl = fullCompany.logo_path ? mediaPublicUrl(fullCompany.logo_path) : null;
-
-    let isTelegramConnected = false;
-    try {
-      const result = await getPool().query<{ connected: boolean }>(
-        `select exists (
-           select 1 from telegram_connections where company_id = $1 and is_active
-         ) as connected`,
-        [companyId],
-      );
-      isTelegramConnected = result.rows[0]?.connected ?? false;
-    } catch (error) {
-      // The connection status is informational; the settings form still loads without it.
-      logAppError("Settings telegram connection load error", error);
-    }
-
-    return { company, isTelegramConnected, logoUrl };
+    return { company, logoUrl };
   });
 }
 

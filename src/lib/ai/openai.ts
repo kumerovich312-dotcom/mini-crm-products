@@ -4,11 +4,13 @@ import { logAppError } from "@/lib/errors";
 //   OPENAI_API_KEY   — the key; without it the AI buttons are shown as not connected;
 //   AI_ENABLED=false — turns AI off while keeping the key;
 //   AI_TEXT_MODEL    — the model (as in the Telegram bot), default gpt-5-mini;
-//   OPENAI_BASE_URL  — another OpenAI-compatible address (proxy), default https://api.openai.com/v1.
+//   OPENAI_BASE_URL  — another OpenAI-compatible address (proxy), default https://api.openai.com/v1;
+//   AI_TRANSCRIBE_MODEL — speech to text for voice messages of the staff bot, default gpt-4o-mini-transcribe.
 // The key never leaves the server and is never logged.
 
 const DEFAULT_MODEL = "gpt-5-mini";
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
+const DEFAULT_TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe";
 
 type AiConfig = { apiKey: string; model: string; baseUrl: string };
 
@@ -49,6 +51,8 @@ export type AiJsonRequest = {
   text: string;
   /** A small picture as a data URL (data:image/jpeg;base64,…). */
   image?: string | null;
+  /** high: the picture is looked at closely, e.g. to read the digits of a barcode. Default low. */
+  imageDetail?: "low" | "high";
   /** Name and JSON schema of the answer (structured output, strict). */
   schemaName: string;
   schema: Record<string, unknown>;
@@ -72,7 +76,7 @@ export async function requestAiJson<T>(request: AiJsonRequest): Promise<T> {
   if (!config) throw new AiRequestError("ИИ не подключён: на сервере не задан ключ OpenAI.", "config");
 
   const content: Array<Record<string, unknown>> = [{ type: "text", text: request.text }];
-  if (request.image) content.push({ type: "image_url", image_url: { url: request.image, detail: "low" } });
+  if (request.image) content.push({ type: "image_url", image_url: { url: request.image, detail: request.imageDetail ?? "low" } });
 
   const body: Record<string, unknown> = {
     model: config.model,
@@ -136,4 +140,38 @@ export async function requestAiJson<T>(request: AiJsonRequest): Promise<T> {
     }
   }
   throw new AiRequestError("ИИ сейчас не отвечает. Попробуйте ещё раз через минуту.", "unavailable");
+}
+
+/** Speech to text: a voice message (Telegram sends OGG/Opus) in Russian or Kyrgyz. */
+export async function transcribeAudio(audio: Buffer, fileName = "voice.ogg"): Promise<string> {
+  const config = aiConfig();
+  if (!config) throw new AiRequestError("ИИ не подключён: на сервере не задан ключ OpenAI.", "config");
+  const form = new FormData();
+  form.append("file", new Blob([new Uint8Array(audio)], { type: "audio/ogg" }), fileName);
+  form.append("model", process.env.AI_TRANSCRIBE_MODEL?.trim() || DEFAULT_TRANSCRIBE_MODEL);
+  form.append("response_format", "json");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60_000);
+  try {
+    const response = await fetch(`${config.baseUrl}/audio/transcriptions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${config.apiKey}` },
+      body: form,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      const known = errorForStatus(response.status, text);
+      logAppError("OpenAI transcription refused", { status: response.status, body: text.slice(0, 500) });
+      throw known ?? new AiRequestError("Не удалось разобрать голосовое. Напишите текстом.", "unavailable");
+    }
+    const payload = JSON.parse(text) as { text?: string };
+    return (payload.text ?? "").trim();
+  } catch (error) {
+    if (error instanceof AiRequestError) throw error;
+    logAppError("OpenAI transcription error", error);
+    throw new AiRequestError("Не удалось разобрать голосовое. Напишите текстом.", "unavailable");
+  } finally {
+    clearTimeout(timer);
+  }
 }

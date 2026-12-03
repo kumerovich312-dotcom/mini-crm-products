@@ -9,7 +9,7 @@ import type { PoolClient } from "pg";
 
 import { todayInAppZone } from "@/lib/dates";
 import { formatAmount } from "@/lib/money";
-import { normalizePhone } from "@/lib/phone";
+import { formatPhone, normalizePhone } from "@/lib/phone";
 import { findOrCreateCustomer, readCustomer } from "@/modules/customers/customers";
 import { orderMoney, writeOrderMoney } from "@/modules/money/sales-money";
 import { orderNumberText } from "@/modules/orders/sql";
@@ -29,6 +29,7 @@ import {
 } from "@/modules/orders/types";
 import { itemsText, variantSnapshots } from "@/modules/orders/variants";
 import { postSaleDocument, reserveStock } from "@/modules/stock/sales";
+import { noticeNewOrder } from "@/modules/telegram/notices";
 import { recordAudit, type AuditActor } from "@/server/audit";
 import { ActionError } from "@/server/context";
 
@@ -371,11 +372,11 @@ export async function saveOrder(
   const managerName = managerId === actor.userId ? actorLabel(actor) : await personName(client, companyId, managerId);
   if (!managerName) throw new ActionError("Менеджер не найден в компании.");
 
-  let customer: { id: string; name: string; isRetail: boolean };
+  let customer: { id: string; name: string; isRetail: boolean; phone: string | null };
   if (data.customerId) {
     const found = await readCustomer(client, companyId, data.customerId);
     if (!found) throw new ActionError("Клиент не найден.");
-    customer = { id: found.id, name: found.name, isRetail: found.isRetail };
+    customer = { id: found.id, name: found.name, isRetail: found.isRetail, phone: found.phone };
   } else {
     const created = await findOrCreateCustomer(client, companyId, {
       name: data.newCustomer!.name,
@@ -383,7 +384,7 @@ export async function saveOrder(
       source: data.channel,
       createdBy: actor.userId,
     });
-    customer = { id: created.id, name: created.name, isRetail: false };
+    customer = { id: created.id, name: created.name, isRetail: false, phone: data.newCustomer!.phone };
     if (created.created) {
       await recordAudit(
         actor,
@@ -469,6 +470,21 @@ export async function saveOrder(
       },
       client,
     );
+    await noticeNewOrder(client, {
+      companyId,
+      orderId,
+      numberText,
+      channelLabel: CHANNEL_LABELS[data.channel],
+      customerName: customer.name,
+      customerPhone: customer.phone ? formatPhone(customer.phone) : null,
+      items: items.map((item) => ({ name: item.name, label: item.label, quantity: item.quantity })),
+      total: data.total,
+      unit,
+      deliveryLabel: DELIVERY_LABELS[data.delivery],
+      pointName: point.name,
+      managerId,
+      actorUserId: actor.userId,
+    });
     return { id: orderId, number: numberText, short };
   }
 

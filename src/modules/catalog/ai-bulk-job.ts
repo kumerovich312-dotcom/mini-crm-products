@@ -12,10 +12,11 @@ import { flattenCategoryTree } from "@/modules/catalog/category-tree";
 import { listCategories } from "@/modules/catalog/queries";
 import { withTransaction } from "@/server/action";
 import { recordAudit, type AuditActor } from "@/server/audit";
-import { cancelJobGroup, PermanentJobError, type Job, type JobHandler } from "@/server/jobs";
+import { cancelJobGroup, enqueueJob, PermanentJobError, type Job, type JobHandler } from "@/server/jobs";
 import { isRole } from "@/server/permissions";
 
-// «Описания с ИИ» in the queue: one job per product ("catalog.ai_description", group = the run).
+// «Описания с ИИ» in the queue: one job per product ("catalog.ai_description", group = the run; a product
+// made in the staff Telegram bot gets a job of its own, without a run, see queueProductTexts()).
 // The job asks the AI for the run's parts and saves them at once with the «ИИ · проверить» mark and
 // a log row in the name of whoever started the run. What the AI does not know it leaves out.
 // No "use server": the worker and ai-bulk.actions.ts call it.
@@ -65,6 +66,9 @@ export function partsToWrite(run: { parts: AiBulkPart[]; only_empty: boolean }, 
   );
 }
 
+/** What a job needs of its run; id null — a job of one product without a run. */
+type JobRun = Pick<RunRow, "company_id" | "started_by" | "started_by_name" | "parts" | "only_empty" | "tone"> & { id: string | null };
+
 async function loadRun(runner: Runner, companyId: string, runId: string, lock = false) {
   const result = await runner.query<RunRow>(
     `select id, company_id, started_by, started_by_name, parts, only_empty, tone, total, skipped, status, stop_reason,
@@ -76,7 +80,7 @@ async function loadRun(runner: Runner, companyId: string, runId: string, lock = 
 }
 
 /** The person who started the run, as the action log shows them. */
-async function runActor(runner: Runner, run: RunRow): Promise<AuditActor | null> {
+async function runActor(runner: Runner, run: JobRun): Promise<AuditActor | null> {
   if (!run.started_by) return null;
   const result = await runner.query<{ role: string; full_name: string | null; login: string }>(
     `select pr.role, pr.full_name, coalesce(u.email, u.phone, pr.email, '') as login
@@ -199,11 +203,52 @@ async function finishRunIfDone(companyId: string, runId: string) {
 
 const skipped = (reason: string) => ({ outcome: "skipped", reason });
 
+/** The run of the job, or what the job itself carries when it has none; null — the run was stopped. */
+async function jobRun(job: Job): Promise<JobRun | null> {
+  if (job.groupId) {
+    const run = await loadRun(getPool(), job.companyId, job.groupId);
+    return run && run.status === "running" ? run : null;
+  }
+  const payload = job.payload;
+  const parts = (Array.isArray(payload.parts) ? payload.parts : []).filter((part): part is AiBulkPart =>
+    AI_BULK_PARTS.some((item) => item.key === part),
+  );
+  return {
+    id: null,
+    company_id: job.companyId,
+    started_by: typeof payload.startedBy === "string" ? payload.startedBy : null,
+    started_by_name: String(payload.startedByName ?? ""),
+    parts: parts.length > 0 ? parts : AI_BULK_PARTS.map((item) => item.key),
+    only_empty: payload.onlyEmpty !== false,
+    tone: AI_TONES.find((tone) => tone.key === payload.tone)?.key ?? AI_TONES[0].key,
+  };
+}
+
+/** Texts for one new product, e.g. made in the staff Telegram bot: short, description, keywords, where empty. */
+export async function queueProductTexts(runner: Runner, input: { companyId: string; productId: string; actor: AuditActor }) {
+  return enqueueJob(
+    {
+      companyId: input.companyId,
+      kind: AI_DESCRIPTION_JOB,
+      payload: {
+        productId: input.productId,
+        startedBy: input.actor.userId,
+        startedByName: input.actor.fullName?.trim() || input.actor.login,
+        parts: AI_BULK_PARTS.map((item) => item.key),
+        onlyEmpty: true,
+        tone: AI_TONES[0].key,
+      },
+      dedupeKey: `product:${input.productId}`,
+      maxAttempts: 3,
+    },
+    runner,
+  );
+}
+
 async function runJob(job: Job) {
   const productId = String(job.payload.productId ?? "");
-  if (!job.groupId) throw new PermanentJobError("Задача без запуска.");
-  const run = await loadRun(getPool(), job.companyId, job.groupId);
-  if (!run || run.status !== "running") return skipped("описания остановили");
+  const run = await jobRun(job);
+  if (!run) return skipped("описания остановили");
 
   const found = await getPool().query<ProductTexts>(
     `select id, name, sku, category_id, short_description, description, keywords
@@ -239,7 +284,7 @@ async function runJob(job: Job) {
   } catch (error) {
     if (error instanceof AiRequestError) {
       if (error.failure === "config") {
-        await stopRun(job.companyId, run.id, error.message);
+        if (run.id) await stopRun(job.companyId, run.id, error.message);
         throw new PermanentJobError(error.message);
       }
       if (error.failure === "content") throw new PermanentJobError(error.message);
@@ -268,7 +313,7 @@ async function runJob(job: Job) {
 
     const actor = await runActor(client, run);
     if (!actor) {
-      await stopRun(job.companyId, run.id, "Сотрудника, который запустил описания, больше нет в компании.");
+      if (run.id) await stopRun(job.companyId, run.id, "Сотрудника, который запустил описания, больше нет в компании.");
       throw new PermanentJobError("Нет сотрудника, который запустил описания.");
     }
 
@@ -297,7 +342,7 @@ async function runJob(job: Job) {
         entityType: "product",
         entityId: productId,
         summary: `ИИ написал для товара «${current.name}» (${current.sku}): ${names.join(", ")} — нужно проверить`,
-        details: { changes, ai_run: run.id },
+        details: run.id ? { changes, ai_run: run.id } : { changes },
       },
       client,
     );

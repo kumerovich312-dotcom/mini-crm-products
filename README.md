@@ -37,22 +37,21 @@ npm start
 `UPLOAD_DIR`, например `/var/lib/mini-crm/uploads`, и публичный HTTPS-адрес
 в `PUBLIC_APP_URL`.
 
-В `apps/telegram-bot/.env` укажите тот же `DATABASE_URL`, `UPLOAD_DIR`,
-`PUBLIC_APP_URL`, а также:
+Telegram-бот сотрудников — отдельный процесс `apps/telegram-bot` без своей базы:
+он спрашивает систему через `/api/internal/telegram`. В `.env.local` системы:
+`TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `INTERNAL_API_SECRET` (от 32 случайных
+знаков) и при необходимости `OPENAI_API_KEY` (голос и новый товар по фото).
+В `apps/telegram-bot/.env` (образец — `apps/telegram-bot/.env.example`):
 
-- `TELEGRAM_BOT_TOKEN`;
-- `TELEGRAM_WEBHOOK_SECRET`;
-- при необходимости `OPENAI_API_KEY` и `AI_ENABLED=true`.
-
-Зарегистрируйте публичный webhook:
-
-```powershell
-node scripts/set-telegram-webhook.mjs
-```
+- тот же `TELEGRAM_BOT_TOKEN` и тот же `INTERNAL_API_SECRET`;
+- `CRM_URL=http://127.0.0.1:3000`;
+- `BOT_MODE=webhook`, `TELEGRAM_WEBHOOK_SECRET` (от 16 знаков) и
+  `TELEGRAM_WEBHOOK_URL` — публичный HTTPS-адрес `/telegram/webhook`.
+  Бот сам регистрирует webhook при запуске.
 
 Nginx должен проксировать `/telegram/webhook` на `127.0.0.1:3100`, а
 веб-приложение — на `127.0.0.1:3000`. Каталог `UPLOAD_DIR` должен быть
-доступен на запись пользователю обоих процессов.
+доступен на запись пользователю веб-приложения.
 
 ## Production
 

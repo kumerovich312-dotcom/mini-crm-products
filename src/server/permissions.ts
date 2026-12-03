@@ -63,6 +63,8 @@ const DEFAULTS = {
   "staff.manage": ["owner", "admin", "hr"],
   /** Access to the system: invite links, roles, close access. Only the owner gives the admin role. */
   "staff.access": ["owner", "admin"],
+  /** «Telegram» in the employee card: the link for the staff bot, notifications, «Отключить». */
+  "staff.telegram": ["owner", "admin"],
   /** «Зарплата»: the month, each employee’s calculation, payslips. */
   "payroll.view": ["owner", "admin", "accountant", "hr"],
   /** «Табель»: выходы, выходные, больничные, отпуска. */
@@ -161,6 +163,12 @@ export const PERMISSION_INFO: Record<
   "stock.warehouses": { group: "stock", section: "Настройка", label: "Склады и точки", hint: "добавить, переименовать, порядок, в архив" },
   "staff.view": { group: "staff", section: "Сотрудники", label: "Смотреть сотрудников", hint: "список, карточки, телефоны, история" },
   "staff.manage": { group: "staff", section: "Сотрудники", label: "Добавлять и править сотрудников", hint: "карточка, своя точка, увольнение" },
+  "staff.telegram": {
+    group: "staff",
+    section: "Сотрудники",
+    label: "Подключать Telegram-бот",
+    hint: "ссылка для бота сотрудников, уведомления, отключение; бот работает по правам роли сотрудника",
+  },
   "staff.access": { group: "staff", section: "Сотрудники", label: "Давать доступ в систему", hint: "ссылки для пароля, роли, закрыть доступ; администратора назначает только владелец" },
   "payroll.view": { group: "staff", section: "Зарплата", label: "Смотреть зарплату", hint: "начислено, выплачено, долги, расчётные листки" },
   "payroll.timesheet": { group: "staff", section: "Зарплата", label: "Вести табель", hint: "выходы, выходные, больничные и отпуска" },

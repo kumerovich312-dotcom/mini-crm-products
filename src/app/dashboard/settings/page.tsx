@@ -131,10 +131,6 @@ export default function SettingsPage() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
-  const [isTelegramConnected, setIsTelegramConnected] = useState(false);
-  const [telegramCode, setTelegramCode] = useState<string | null>(null);
-  const [telegramCodeExpiresAt, setTelegramCodeExpiresAt] = useState<string | null>(null);
-  const [isGeneratingTelegramCode, setIsGeneratingTelegramCode] = useState(false);
   // Counters as loaded: the SKU counter is sent only when changed here (it moves on as products are created).
   const [loadedSkuNextNumber, setLoadedSkuNextNumber] = useState("1");
   const [barcodeNextNumber, setBarcodeNextNumber] = useState(1);
@@ -159,13 +155,12 @@ export default function SettingsPage() {
         return;
       }
 
-      const { company, isTelegramConnected, logoUrl: currentLogoUrl } = result.data;
+      const { company, logoUrl: currentLogoUrl } = result.data;
       setLogoUrl(currentLogoUrl);
 
       setSettings(stateFromCompany(company));
       setLoadedSkuNextNumber(String(company.sku_next_number));
       setBarcodeNextNumber(company.barcode_next_number);
-      setIsTelegramConnected(isTelegramConnected);
     } catch (error) {
       logAppError("Settings load error", error);
       setPageError(getErrorMessage(error));
@@ -248,39 +243,6 @@ export default function SettingsPage() {
     }
   }
 
-  async function generateTelegramCode() {
-    setIsGeneratingTelegramCode(true);
-    setPageError(null);
-    setSuccessMessage(null);
-    setTelegramCode(null);
-    setTelegramCodeExpiresAt(null);
-
-    try {
-      // The route authenticates with the HttpOnly session cookie, which fetch sends for same-origin requests.
-      const response = await fetch("/api/telegram/generate-code", { method: "POST" });
-
-      if (response.status === 401) {
-        setPageError("Сессия пользователя не найдена. Войдите заново.");
-        return;
-      }
-
-      const payload = (await response.json()) as { code?: string; expires_at?: string; error?: string };
-
-      if (!response.ok || !payload.code) {
-        throw new Error(payload.error ?? "Не удалось сгенерировать код подключения.");
-      }
-
-      setTelegramCode(payload.code);
-      setTelegramCodeExpiresAt(payload.expires_at ?? null);
-      setSuccessMessage("Код подключения создан");
-    } catch (error) {
-      logAppError("Settings telegram code error", error);
-      setPageError(getErrorMessage(error));
-    } finally {
-      setIsGeneratingTelegramCode(false);
-    }
-  }
-
   const examplePrefix = settings.skuPrefix.trim().toUpperCase() || "ABC";
   const exampleNumber = Number(settings.skuNextNumber) >= 1 ? Number(settings.skuNextNumber) : 1;
   const exampleSku = formatSku(examplePrefix, Number(settings.skuNumberDigits), exampleNumber);
@@ -338,6 +300,12 @@ export default function SettingsPage() {
               icon={ShieldCheck}
               title="Роли и права"
               text="Что может владелец, администратор, продавец, кладовщик и другие."
+            />
+            <SettingsLink
+              href="/dashboard/staff"
+              icon={Bot}
+              title="Telegram-бот сотрудников"
+              text="Подключается в карточке сотрудника: ссылка или QR-код, уведомления по роли."
             />
           </div>
           <Card>
@@ -515,53 +483,9 @@ export default function SettingsPage() {
             </CardHeader>
             <CardContent>
               <div className="rounded-lg border bg-slate-50 p-4 text-sm text-muted-foreground">
-                Переключатели обработки медиа, Telegram и лимитов API скрыты как рабочие настройки, чтобы не создавать
+                Переключатели обработки медиа и лимитов API скрыты как рабочие настройки, чтобы не создавать
                 ощущение сохранения без влияния на продукт. Сейчас реально сохраняются настройки компании, валюты, артикулов и штрих-кодов.
               </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <div className="flex items-center gap-3">
-                <SectionIcon icon={Bot} />
-                <div>
-                  <CardTitle>Telegram-бот</CardTitle>
-                  <CardDescription>Подключение Telegram-чата к текущей компании.</CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="rounded-lg border bg-slate-50 p-4 text-sm">
-                <span className="font-medium">Статус: </span>
-                <span className={isTelegramConnected ? "text-emerald-700" : "text-muted-foreground"}>
-                  {isTelegramConnected ? "подключён" : "не подключён"}
-                </span>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={isGeneratingTelegramCode}
-                onClick={() => void generateTelegramCode()}
-              >
-                {isGeneratingTelegramCode ? <Loader2 className="animate-spin" /> : <Bot />}
-                Сгенерировать код подключения
-              </Button>
-              {telegramCode ? (
-                <div className="rounded-lg border border-blue-100 bg-blue-50 p-4">
-                  <p className="text-sm text-muted-foreground">Отправьте этот код боту:</p>
-                  <p className="mt-1 font-mono text-2xl font-semibold text-blue-700">{telegramCode}</p>
-                  {telegramCodeExpiresAt ? (
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      Код действует до {new Intl.DateTimeFormat("ru-RU", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      }).format(new Date(telegramCodeExpiresAt))}
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
-              <p className="text-xs text-muted-foreground">Токен и секрет webhook в интерфейсе не отображаются.</p>
             </CardContent>
           </Card>
 

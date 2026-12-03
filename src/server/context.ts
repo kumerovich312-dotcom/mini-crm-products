@@ -1,4 +1,5 @@
 import { getSession } from "@/lib/auth/session";
+import { actingUser } from "@/server/acting";
 import { has, isRole, type Permission, type Role } from "@/server/permissions";
 import { loadPermissions } from "@/server/rights";
 
@@ -28,6 +29,10 @@ export class ActionError extends Error {
 
 /** The signed-in user's company. Every query must be scoped by `companyId` from here, never from the client. */
 export async function requireCompany(): Promise<CompanyContext> {
+  // The staff Telegram bot acts as the employee of the chat (server/acting.ts).
+  const acting = actingUser();
+  if (acting) return { ...acting, permissions: await loadPermissions(acting.companyId, acting.role) };
+
   const session = await getSession();
   if (!session) throw new ActionError("Сессия истекла. Войдите заново.", 401);
   if (!session.companyId) throw new ActionError("Компания текущего пользователя не найдена.", 403);

@@ -341,6 +341,49 @@ export async function setProductApiVisibility(productId: string, visible: boolea
   });
 }
 
+/**
+ * A new price of one product, e.g. from the staff Telegram bot. Like «Новая цена» of the bulk action:
+ * the variants drop their own prices and follow the product's.
+ */
+export async function setProductPrice(productId: string, rawPrice: number): Promise<ActionResult<{ name: string; sku: string; from: number; to: number }>> {
+  return runAction("Product price error", async () => {
+    const context = await requirePermission("catalog.edit");
+    const id = cleanProductId(productId);
+    const price = Math.round(Number(rawPrice) * 100) / 100;
+    if (!Number.isFinite(price) || price < 0 || price >= 1e12) throw new ActionError("Цена — число не меньше нуля, например 3500.");
+
+    return withTransaction(async (client) => {
+      const found = await client.query<{ name: string; sku: string; price: number }>(
+        "select name, sku, price from products where id = $1 and company_id = $2 for update",
+        [id, context.companyId],
+      );
+      const product = found.rows[0];
+      if (!product) throw new ActionError("Товар не найден.", 404);
+      const own = await client.query(
+        "update product_variants set price = null where company_id = $1 and product_id = $2 and price is not null",
+        [context.companyId, id],
+      );
+      const from = Number(product.price);
+      if (from === price && !own.rowCount) return { name: product.name, sku: product.sku, from, to: price };
+      await client.query("update products set price = $3 where id = $1 and company_id = $2", [id, context.companyId, price]);
+      await recordAudit(
+        context,
+        {
+          action: "product.update",
+          entityType: "product",
+          entityId: id,
+          summary:
+            `Цена товара «${product.name}» (${product.sku}): ${from} → ${price}` +
+            (own.rowCount ? `, свои цены вариантов сброшены: ${own.rowCount}` : ""),
+          details: { changes: { price: { from, to: price } }, variants_changed: own.rowCount ?? 0 },
+        },
+        client,
+      );
+      return { name: product.name, sku: product.sku, from, to: price };
+    });
+  });
+}
+
 /** Deletes a product; its media rows and custom field values are removed by the foreign key cascade. */
 export async function deleteProduct(productId: string): Promise<ActionResult<null>> {
   return runAction("Product delete error", async () => {

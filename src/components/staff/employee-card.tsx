@@ -40,6 +40,8 @@ import {
 } from "@/modules/staff/staff.actions";
 import type { EmployeeInput, EmployeeRow, InviteLink } from "@/modules/staff/types";
 import { SalaryTab } from "@/components/payroll/scheme-dialog";
+import { TelegramSection } from "@/components/staff/telegram-section";
+import type { TelegramPanelData } from "@/modules/telegram/types";
 import type { SalaryTabData } from "@/modules/payroll/types";
 import { Field, FireDialog, InviteDialog, RoleDialog, RoleSelect, TIME_ZONE, dateLabel, shortMoment } from "@/components/staff/staff-parts";
 
@@ -75,10 +77,13 @@ export function EmployeeCard({
   data,
   today,
   salary = null,
+  telegram = null,
   initialTab = "card",
 }: {
   data: EmployeeCardData;
   today: string;
+  /** The «Telegram-бот» block; null when it did not load. */
+  telegram?: TelegramPanelData | null;
   /** The «Зарплата» tab, for those who see payroll. */
   salary?: SalaryTabData | null;
   initialTab?: Tab;
@@ -248,186 +253,189 @@ export function EmployeeCard({
       {tab === "card" ? (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
           <div className="space-y-4">
-            <Section icon={UserRound} title="Основное">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="ФИО" id="card-name">
-                  <Input id="card-name" maxLength={120} disabled={!canEdit} value={form.fullName} onChange={(event) => set("fullName", event.target.value)} />
-                </Field>
-                <Field label="Телефон" id="card-phone">
-                  <div className="relative">
-                    <Phone className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      id="card-phone"
-                      inputMode="tel"
-                      className="pl-9"
-                      placeholder="+996 555 123 456"
+              <Section icon={UserRound} title="Основное">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="ФИО" id="card-name">
+                    <Input id="card-name" maxLength={120} disabled={!canEdit} value={form.fullName} onChange={(event) => set("fullName", event.target.value)} />
+                  </Field>
+                  <Field label="Телефон" id="card-phone">
+                    <div className="relative">
+                      <Phone className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                      <Input
+                        id="card-phone"
+                        inputMode="tel"
+                        className="pl-9"
+                        placeholder="+996 555 123 456"
+                        disabled={!canEdit}
+                        value={form.phone}
+                        onChange={(event) => set("phone", event.target.value)}
+                        onBlur={() => {
+                          const phone = normalizePhone(form.phone);
+                          if (phone) set("phone", formatPhone(phone));
+                        }}
+                      />
+                    </div>
+                  </Field>
+                  <Field label="Должность" id="card-position">
+                    <Input id="card-position" maxLength={80} disabled={!canEdit} value={form.position} onChange={(event) => set("position", event.target.value)} />
+                  </Field>
+                  <Field label="Дата приёма" id="card-hired">
+                    <Input id="card-hired" type="date" disabled={!canEdit} value={form.hiredOn} onChange={(event) => set("hiredOn", event.target.value)} />
+                  </Field>
+                </div>
+                <div className="mt-4">
+                  <Field label="Комментарий" id="card-comment">
+                    <Textarea
+                      id="card-comment"
+                      rows={2}
+                      className="min-h-[72px]"
+                      maxLength={1000}
+                      placeholder="Необязательно"
                       disabled={!canEdit}
-                      value={form.phone}
-                      onChange={(event) => set("phone", event.target.value)}
-                      onBlur={() => {
-                        const phone = normalizePhone(form.phone);
-                        if (phone) set("phone", formatPhone(phone));
-                      }}
+                      value={form.comment}
+                      onChange={(event) => set("comment", event.target.value)}
                     />
-                  </div>
-                </Field>
-                <Field label="Должность" id="card-position">
-                  <Input id="card-position" maxLength={80} disabled={!canEdit} value={form.position} onChange={(event) => set("position", event.target.value)} />
-                </Field>
-                <Field label="Дата приёма" id="card-hired">
-                  <Input id="card-hired" type="date" disabled={!canEdit} value={form.hiredOn} onChange={(event) => set("hiredOn", event.target.value)} />
-                </Field>
-              </div>
-              <div className="mt-4">
-                <Field label="Комментарий" id="card-comment">
-                  <Textarea
-                    id="card-comment"
-                    rows={2}
-                    className="min-h-[72px]"
-                    maxLength={1000}
-                    placeholder="Необязательно"
+                  </Field>
+                </div>
+              </Section>
+
+              <Section icon={Store} title="Где работает">
+                <Field label="Своя точка" id="card-point" hint="Новые документы по умолчанию открываются на этой точке.">
+                  <select
+                    id="card-point"
+                    className={selectClassName}
                     disabled={!canEdit}
-                    value={form.comment}
-                    onChange={(event) => set("comment", event.target.value)}
-                  />
+                    value={form.warehouseId ?? ""}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, warehouseId: event.target.value || null, ownPointOnly: event.target.value ? current.ownPointOnly : false }))
+                    }
+                  >
+                    <option value="">Все точки</option>
+                    {points.map((point) => (
+                      <option key={point.id} value={point.id}>
+                        {point.name}
+                        {point.archived ? " (архив)" : ""}
+                      </option>
+                    ))}
+                  </select>
                 </Field>
-              </div>
-            </Section>
-
-            <Section icon={Store} title="Где работает">
-              <Field label="Своя точка" id="card-point" hint="Новые документы по умолчанию открываются на этой точке.">
-                <select
-                  id="card-point"
-                  className={selectClassName}
-                  disabled={!canEdit}
-                  value={form.warehouseId ?? ""}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, warehouseId: event.target.value || null, ownPointOnly: event.target.value ? current.ownPointOnly : false }))
-                  }
-                >
-                  <option value="">Все точки</option>
-                  {points.map((point) => (
-                    <option key={point.id} value={point.id}>
-                      {point.name}
-                      {point.archived ? " (архив)" : ""}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <label
-                className={cn(
-                  "mt-3 flex cursor-pointer items-start gap-3 rounded-lg border p-3",
-                  form.ownPointOnly ? "border-blue-300 bg-blue-50/60" : "border-input",
-                  (!canEdit || !form.warehouseId) && "cursor-not-allowed opacity-60",
-                )}
-              >
-                <input
-                  type="checkbox"
-                  className="mt-0.5 size-4 accent-blue-600"
-                  disabled={!canEdit || !form.warehouseId}
-                  checked={form.ownPointOnly}
-                  onChange={(event) => set("ownPointOnly", event.target.checked)}
-                />
-                <span>
-                  <span className="block text-sm font-semibold">Только своя точка</span>
-                  <span className="block text-xs text-muted-foreground">Видит остатки всех точек, но документы — только на своей.</span>
-                </span>
-              </label>
-            </Section>
-          </div>
-
-          <Section icon={KeyRound} title="Доступ в систему">
-            <AccessPanel employee={employee} today={today} />
-            {employee.userId || employee.phone ? (
-              <div className="mt-4">
-                <Field
-                  label="Логин"
-                  id="card-login"
-                  hint={!employee.userId ? "Будет входить по этому телефону." : employee.email && !employee.phone ? "Входит по email и своему паролю." : "Входит по телефону и своему паролю."}
-                >
-                  <div className="relative">
-                    <Phone className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input id="card-login" readOnly disabled className="pl-9" value={employee.phone ? formatPhone(employee.phone) : (employee.email ?? "")} />
-                  </div>
-                </Field>
-              </div>
-            ) : null}
-            {employee.access !== "none" && employee.access !== "expired" ? (
-              <div className="mt-4">
-                <Field label="Роль" id="card-role" hint="Что может каждая роль — в «Настройки → Роли и права».">
-                  {roleEditable ? (
-                    <RoleSelect id="card-role" value={role} onChange={setRole} isOwner={data.isOwner} />
-                  ) : (
-                    <Input id="card-role" readOnly disabled value={employee.role ? ROLE_LABELS[employee.role] : "—"} />
+                <label
+                  className={cn(
+                    "mt-3 flex cursor-pointer items-start gap-3 rounded-lg border p-3",
+                    form.ownPointOnly ? "border-blue-300 bg-blue-50/60" : "border-input",
+                    (!canEdit || !form.warehouseId) && "cursor-not-allowed opacity-60",
                   )}
-                </Field>
-              </div>
-            ) : null}
-
-            {canAccess && !employee.firedOn ? (
-              <div className="mt-4 flex flex-wrap gap-2">
-                {employee.access === "active" ? (
-                  <>
-                    <Button variant="outline" onClick={() => void makeLink().then((problem) => problem && setNotice({ text: problem, error: true }))} disabled={busy !== null}>
-                      {busy === "link" ? <Loader2 className="animate-spin" /> : <KeyRound />}
-                      Новая ссылка для пароля
-                    </Button>
-                    <Button
-                      variant="outline"
-                      className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
-                      disabled={busy !== null}
-                      onClick={() => void run("close", () => closeEmployeeAccess(employee.id), "Доступ закрыт на всех устройствах.")}
-                    >
-                      {busy === "close" ? <Loader2 className="animate-spin" /> : <Lock />}
-                      Закрыть доступ
-                    </Button>
-                  </>
-                ) : null}
-                {employee.access === "closed" ? (
-                  <Button variant="outline" disabled={busy !== null} onClick={() => void run("open", () => openEmployeeAccess(employee.id), "Доступ открыт: входит с прежним паролем.")}>
-                    {busy === "open" ? <Loader2 className="animate-spin" /> : <LockOpen />}
-                    Открыть доступ
-                  </Button>
-                ) : null}
-                {employee.access === "invited" || employee.access === "expired" ? (
-                  <>
-                    <Button variant="outline" disabled={busy !== null} onClick={() => void makeLink().then((problem) => problem && setNotice({ text: problem, error: true }))}>
-                      {busy === "link" ? <Loader2 className="animate-spin" /> : <KeyRound />}
-                      Новая ссылка
-                    </Button>
-                    <Button
-                      variant="outline"
-                      className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
-                      disabled={busy !== null}
-                      onClick={() => void run("close", () => closeEmployeeAccess(employee.id), "Ссылка отменена.")}
-                    >
-                      <XCircle />
-                      Отменить ссылку
-                    </Button>
-                  </>
-                ) : null}
-                {employee.access === "none" ? (
-                  <Button onClick={() => setDialog("grant")} disabled={busy !== null}>
-                    <KeyRound />
-                    Дать доступ в систему
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-
-            <div className="mt-4 flex gap-2.5 rounded-lg border border-blue-100 bg-blue-50/70 p-3 text-[13px] text-slate-700">
-              <Info className="mt-0.5 size-4 shrink-0 text-blue-600" />
-              <span>
-                {employee.isOwner
-                  ? "Владелец компании: его доступ и роль не меняются."
-                  : isSelf
-                    ? "Это вы. Свой доступ и свою роль изменить нельзя."
-                    : adminLocked
-                      ? "Доступ администратора меняет только владелец."
-                      : "Пароль сотрудника не видит никто, даже владелец. Забыл пароль — дайте новую ссылку."}
-              </span>
+                >
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 size-4 accent-blue-600"
+                    disabled={!canEdit || !form.warehouseId}
+                    checked={form.ownPointOnly}
+                    onChange={(event) => set("ownPointOnly", event.target.checked)}
+                  />
+                  <span>
+                    <span className="block text-sm font-semibold">Только своя точка</span>
+                    <span className="block text-xs text-muted-foreground">Видит остатки всех точек, но документы — только на своей.</span>
+                  </span>
+                </label>
+              </Section>
             </div>
-          </Section>
+
+            <div className="space-y-4">
+            <Section icon={KeyRound} title="Доступ в систему">
+              <AccessPanel employee={employee} today={today} />
+              {employee.userId || employee.phone ? (
+                <div className="mt-4">
+                  <Field
+                    label="Логин"
+                    id="card-login"
+                    hint={!employee.userId ? "Будет входить по этому телефону." : employee.email && !employee.phone ? "Входит по email и своему паролю." : "Входит по телефону и своему паролю."}
+                  >
+                    <div className="relative">
+                      <Phone className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                      <Input id="card-login" readOnly disabled className="pl-9" value={employee.phone ? formatPhone(employee.phone) : (employee.email ?? "")} />
+                    </div>
+                  </Field>
+                </div>
+              ) : null}
+              {employee.access !== "none" && employee.access !== "expired" ? (
+                <div className="mt-4">
+                  <Field label="Роль" id="card-role" hint="Что может каждая роль — в «Настройки → Роли и права».">
+                    {roleEditable ? (
+                      <RoleSelect id="card-role" value={role} onChange={setRole} isOwner={data.isOwner} />
+                    ) : (
+                      <Input id="card-role" readOnly disabled value={employee.role ? ROLE_LABELS[employee.role] : "—"} />
+                    )}
+                  </Field>
+                </div>
+              ) : null}
+
+              {canAccess && !employee.firedOn ? (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {employee.access === "active" ? (
+                    <>
+                      <Button variant="outline" onClick={() => void makeLink().then((problem) => problem && setNotice({ text: problem, error: true }))} disabled={busy !== null}>
+                        {busy === "link" ? <Loader2 className="animate-spin" /> : <KeyRound />}
+                        Новая ссылка для пароля
+                      </Button>
+                      <Button
+                        variant="outline"
+                        className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
+                        disabled={busy !== null}
+                        onClick={() => void run("close", () => closeEmployeeAccess(employee.id), "Доступ закрыт на всех устройствах.")}
+                      >
+                        {busy === "close" ? <Loader2 className="animate-spin" /> : <Lock />}
+                        Закрыть доступ
+                      </Button>
+                    </>
+                  ) : null}
+                  {employee.access === "closed" ? (
+                    <Button variant="outline" disabled={busy !== null} onClick={() => void run("open", () => openEmployeeAccess(employee.id), "Доступ открыт: входит с прежним паролем.")}>
+                      {busy === "open" ? <Loader2 className="animate-spin" /> : <LockOpen />}
+                      Открыть доступ
+                    </Button>
+                  ) : null}
+                  {employee.access === "invited" || employee.access === "expired" ? (
+                    <>
+                      <Button variant="outline" disabled={busy !== null} onClick={() => void makeLink().then((problem) => problem && setNotice({ text: problem, error: true }))}>
+                        {busy === "link" ? <Loader2 className="animate-spin" /> : <KeyRound />}
+                        Новая ссылка
+                      </Button>
+                      <Button
+                        variant="outline"
+                        className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
+                        disabled={busy !== null}
+                        onClick={() => void run("close", () => closeEmployeeAccess(employee.id), "Ссылка отменена.")}
+                      >
+                        <XCircle />
+                        Отменить ссылку
+                      </Button>
+                    </>
+                  ) : null}
+                  {employee.access === "none" ? (
+                    <Button onClick={() => setDialog("grant")} disabled={busy !== null}>
+                      <KeyRound />
+                      Дать доступ в систему
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="mt-4 flex gap-2.5 rounded-lg border border-blue-100 bg-blue-50/70 p-3 text-[13px] text-slate-700">
+                <Info className="mt-0.5 size-4 shrink-0 text-blue-600" />
+                <span>
+                  {employee.isOwner
+                    ? "Владелец компании: его доступ и роль не меняются."
+                    : isSelf
+                      ? "Это вы. Свой доступ и свою роль изменить нельзя."
+                      : adminLocked
+                        ? "Доступ администратора меняет только владелец."
+                        : "Пароль сотрудника не видит никто, даже владелец. Забыл пароль — дайте новую ссылку."}
+                </span>
+              </div>
+            </Section>
+            {telegram ? <TelegramSection employee={employee} data={telegram} /> : null}
+          </div>
         </div>
       ) : tab === "salary" && salary ? (
         <SalaryTab employeeId={employee.id} data={salary} />

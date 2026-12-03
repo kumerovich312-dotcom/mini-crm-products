@@ -12,6 +12,7 @@ import { PermanentJobError, type Job, type JobHandler } from "@/server/jobs";
 const POLL_MS = 2_000;
 const LEASE_CHECK_MS = 30_000;
 const CLEANUP_MS = 3_600_000;
+const SCHEDULE_FIRST_RUN_MS = 15_000;
 const LANE_SIZE: Record<JobHandler["lane"], number> = { ai: 1, messages: 3 };
 
 type Row = {
@@ -180,6 +181,10 @@ export function startJobWorker() {
   );
   every(LEASE_CHECK_MS, recoverLeases, "Job lease check error");
   every(CLEANUP_MS, cleanup, "Job cleanup error");
-  for (const schedule of JOB_SCHEDULES) every(schedule.everySeconds * 1000, schedule.run, `Job schedule ${schedule.name} error`);
+  for (const schedule of JOB_SCHEDULES) {
+    every(schedule.everySeconds * 1000, schedule.run, `Job schedule ${schedule.name} error`);
+    // Soon after a start too: a restart at 9:05 should not hold the morning messages for a whole interval.
+    setTimeout(() => schedule.run().catch((error) => logAppError(`Job schedule ${schedule.name} error`, error)), SCHEDULE_FIRST_RUN_MS).unref?.();
+  }
   recoverLeases().catch((error) => logAppError("Job lease check error", error));
 }
