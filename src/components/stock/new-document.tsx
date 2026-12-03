@@ -10,6 +10,7 @@ import {
   ClipboardCheck,
   Loader2,
   Plus,
+  ShoppingBag,
   SquarePlus,
   Undo2,
   type LucideIcon,
@@ -48,6 +49,7 @@ export const KIND_ICONS: Record<DocumentKind, { icon: LucideIcon; tone: string }
   count: { icon: ClipboardCheck, tone: "bg-violet-50 text-violet-600" },
   customer_return: { icon: Undo2, tone: "bg-amber-50 text-amber-600" },
   supplier_return: { icon: Undo2, tone: "bg-orange-50 text-orange-600" },
+  sale: { icon: ShoppingBag, tone: "bg-sky-50 text-sky-600" },
 };
 
 /** Small coloured icon and the type name: «Приёмка». */

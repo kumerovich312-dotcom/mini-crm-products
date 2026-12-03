@@ -24,7 +24,15 @@ export const OPERATION_KIND_LABELS: Record<OperationKind, string> = {
 };
 
 /** Categories the system puts itself; nobody chooses them by hand. */
-export type SystemCategory = "opening" | "cash_surplus" | "supplier_refund" | "supplier_payment" | "cash_shortage" | "salary";
+export type SystemCategory =
+  | "opening"
+  | "cash_surplus"
+  | "supplier_refund"
+  | "supplier_payment"
+  | "cash_shortage"
+  | "salary"
+  | "sale"
+  | "sale_refund";
 
 /** "0042". */
 export function operationNumber(number: number): string {

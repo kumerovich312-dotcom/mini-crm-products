@@ -1,0 +1,872 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  Clock,
+  CreditCard,
+  List,
+  LogOut,
+  Minus,
+  Pause,
+  Plus,
+  RefreshCw,
+  ScanBarcode,
+  Search,
+  Trash2,
+  Undo2,
+  Wallet,
+  WifiOff,
+  X,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+import type { PosProduct, PosVariant } from "@/modules/pos/types";
+
+import { CustomerBox } from "./customer-box";
+import { DoneDialog } from "./done-dialog";
+import {
+  cartTotals,
+  findByCode,
+  fmt,
+  freeAt,
+  freeElsewhere,
+  initialsOf,
+  lineAmount,
+  lineGross,
+  money2,
+  parseSum,
+  qty,
+  quickMethods,
+  receiptText,
+  searchProducts,
+  timeText,
+} from "./logic";
+import { ParkedDialog } from "./parked-dialog";
+import { PayDialog, type PayResult } from "./pay-dialog";
+import { ReturnDialog } from "./return-dialog";
+import { ShiftDialog, ShiftScreen } from "./shift-screen";
+import { newId, type CartLine, type TillCustomerChoice, type TillSale } from "./store";
+import type { Till } from "./till-app";
+
+export function SaleScreen({ till }: { till: Till }) {
+  const { data, cashier, net, sales, saveCart } = till;
+  const point = data.register.warehouseId;
+  const [lines, setLines] = useState<CartLine[]>(() => till.initialCart?.lines ?? []);
+  const [customer, setCustomer] = useState<TillCustomerChoice>(() => till.initialCart?.customer ?? { kind: "retail" });
+  const [receiptDiscount, setReceiptDiscount] = useState(() => till.initialCart?.receiptDiscount ?? 0);
+  const [methodId, setMethodId] = useState(() => quickMethods(data.methods)[0]?.id ?? "");
+  const [payOpen, setPayOpen] = useState(false);
+  const [doneId, setDoneId] = useState<string | null>(null);
+  const [view, setView] = useState<"sale" | "shift">("sale");
+  const [returnFor, setReturnFor] = useState<string | null>(null);
+  const [parkedOpen, setParkedOpen] = useState(false);
+  const [shiftAction, setShiftAction] = useState<"open" | "close" | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const totals = useMemo(() => cartTotals(lines, receiptDiscount), [lines, receiptDiscount]);
+  const pending = sales.filter((entry) => entry.state === "pending").length;
+  const failed = sales.filter((entry) => entry.state === "error").length;
+  const tooMuchDiscount = totals.discountPercent > data.maxDiscountPercent + 1e-9 && !cashier.rights.discount;
+  const shiftBlocked = data.shift.required && !data.shift.open && net.online;
+  const done = doneId ? (sales.find((entry) => entry.id === doneId) ?? null) : null;
+
+  useEffect(() => {
+    saveCart({ customer, lines, receiptDiscount });
+  }, [customer, lines, receiptDiscount, saveCart]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const focusSearch = useCallback(() => window.setTimeout(() => searchRef.current?.focus(), 0), []);
+
+  const addVariant = useCallback(
+    (product: PosProduct, variant: PosVariant) => {
+      setLines((current) => {
+        const existing = current.find((line) => line.variantId === variant.id && line.price === variant.price);
+        if (existing) return current.map((line) => (line === existing ? { ...line, quantity: line.quantity + 1 } : line));
+        return [
+          ...current,
+          {
+            key: newId(),
+            variantId: variant.id,
+            productId: product.id,
+            name: product.name,
+            label: variant.label,
+            sku: variant.sku,
+            image: product.image,
+            price: variant.price,
+            quantity: 1,
+            discount: 0,
+          },
+        ];
+      });
+      focusSearch();
+    },
+    [focusSearch],
+  );
+
+  const setQuantity = (key: string, quantity: number) => {
+    setLines((current) =>
+      current.map((line) => {
+        if (line.key !== key) return line;
+        const next = Math.max(0.001, Math.round(quantity * 1000) / 1000);
+        return { ...line, quantity: next, discount: Math.min(line.discount, money2(line.price * next)) };
+      }),
+    );
+  };
+
+  const clearSale = useCallback(() => {
+    setLines([]);
+    setCustomer({ kind: "retail" });
+    setReceiptDiscount(0);
+    focusSearch();
+  }, [focusSearch]);
+
+  const openPay = useCallback(() => {
+    if (lines.length === 0 || tooMuchDiscount || shiftBlocked) return;
+    setPayOpen(true);
+  }, [lines.length, shiftBlocked, tooMuchDiscount]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "F1") {
+        event.preventDefault();
+        setView("sale");
+        searchRef.current?.focus();
+      } else if (event.key === "F2" && view === "sale" && !payOpen && !doneId) {
+        event.preventDefault();
+        openPay();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [doneId, openPay, payOpen, view]);
+
+  const pay = async (result: PayResult) => {
+    const record = await till.completeSale({ customer, lines, receiptDiscount, payments: result.payments, cashGiven: result.cashGiven });
+    setPayOpen(false);
+    clearSale();
+    setDoneId(record.id);
+    if (result.print) till.print(record);
+    if (result.whatsapp) openWhatsapp(record);
+  };
+
+  const openWhatsapp = (record: TillSale) => {
+    if (!record.customerPhone) return;
+    const text = encodeURIComponent(receiptText(record, data));
+    window.open(`https://wa.me/${record.customerPhone.replace(/\D/g, "")}?text=${text}`, "_blank", "noopener");
+  };
+
+  const park = async () => {
+    if (lines.length === 0) return;
+    await till.park({ id: newId(), parkedAt: new Date().toISOString(), sellerName: cashier.name, customer, lines, receiptDiscount });
+    clearSale();
+    setNotice("Чек отложен. Вернуть — кнопка «Отложенные».");
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col bg-slate-50">
+      <TopBar
+        till={till}
+        pending={pending}
+        failed={failed}
+        view={view}
+        onShift={() => setView(view === "shift" ? "sale" : "shift")}
+        onReturn={() => setReturnFor("")}
+        onParked={() => setParkedOpen(true)}
+      />
+      {!net.online ? (
+        <div className="flex items-center gap-3 border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-sm text-amber-900">
+          <WifiOff className="size-4 shrink-0" />
+          <span>
+            <b>Нет интернета{net.offlineSince ? ` с ${timeText(net.offlineSince)}` : ""}.</b> Продавать можно: товары, цены и остатки — на{" "}
+            {net.lastSyncAt ? timeText(net.lastSyncAt) : "момент последнего обмена"}. Чеки сохраняются на этом компьютере и уйдут в систему сами.
+          </span>
+          <span className="flex-1" />
+          <Button size="sm" variant="outline" className="h-8 bg-white" onClick={() => void till.sync()} disabled={net.syncing}>
+            <RefreshCw className={cn(net.syncing && "animate-spin")} />
+            Проверить связь
+          </Button>
+        </div>
+      ) : null}
+      {till.unbound ? (
+        <div className="flex items-center gap-3 border-b border-red-200 bg-red-50 px-5 py-2.5 text-sm text-red-800">
+          <AlertTriangle className="size-4 shrink-0" />
+          <span>
+            <b>Этот компьютер отвязан от кассы в системе.</b> Неотправленные чеки ещё уйдут в течение 3 дней. Чтобы продавать дальше — привяжите кассу заново.
+          </span>
+          <span className="flex-1" />
+          <Button size="sm" variant="outline" className="h-8 bg-white" onClick={() => void till.rebind()}>
+            Привязать заново
+          </Button>
+        </div>
+      ) : null}
+      {data.shift.required && !data.shift.open ? (
+        <div className="flex items-center gap-3 border-b border-blue-200 bg-blue-50 px-5 py-2.5 text-sm text-blue-900">
+          <Clock className="size-4 shrink-0" />
+          <span>
+            <b>Смена не открыта.</b>{" "}
+            {net.online ? "Откройте смену: пересчитайте деньги в ящике — и можно продавать." : "Без интернета смену не открыть — продажи пойдут, смену откроете, когда появится связь."}
+          </span>
+          <span className="flex-1" />
+          {net.online ? (
+            <Button size="sm" className="h-8" onClick={() => setShiftAction("open")}>
+              Открыть смену
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {view === "shift" ? (
+        <ShiftScreen
+          till={till}
+          onClose={() => setView("sale")}
+          onReturn={(number) => setReturnFor(number)}
+          onShiftAction={setShiftAction}
+          onWhatsapp={openWhatsapp}
+        />
+      ) : (
+        <div className="grid flex-1 gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="min-w-0 space-y-3">
+            <SearchBox
+              inputRef={searchRef}
+              products={data.products}
+              point={point}
+              points={data.points}
+              onAdd={addVariant}
+              onMissing={(code) => setNotice(`Товар «${code}» не найден. Если его добавили недавно — нажмите «Проверить связь».`)}
+            />
+            <CartTable
+              lines={lines}
+              point={point}
+              pointName={data.register.pointName}
+              products={data.products}
+              onQuantity={setQuantity}
+              onDiscount={(key, discount) => setLines((current) => current.map((line) => (line.key === key ? { ...line, discount } : line)))}
+              onRemove={(key) => setLines((current) => current.filter((line) => line.key !== key))}
+            />
+          </div>
+          <aside className="h-fit space-y-4 rounded-2xl border bg-white p-4 shadow-soft">
+            <div>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Покупатель</p>
+              <CustomerBox customers={data.customers} value={customer} onChange={setCustomer} retailId={data.retailCustomerId} />
+            </div>
+            <div className="space-y-2 border-t pt-3 text-sm">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Сумма</span>
+                <span className="tabular-nums">{fmt(totals.gross)}</span>
+              </div>
+              {totals.discount > 0 && totals.discount !== receiptDiscount ? (
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Скидки на товары</span>
+                  <span className="tabular-nums text-emerald-700">−{fmt(totals.discount - receiptDiscount)}</span>
+                </div>
+              ) : null}
+              <ReceiptDiscount value={receiptDiscount} base={totals.items} onChange={setReceiptDiscount} />
+            </div>
+            <div className="flex items-baseline justify-between border-t pt-3">
+              <span className="font-semibold">К оплате</span>
+              <span className="text-3xl font-bold tabular-nums">
+                {fmt(totals.total)} <span className="text-sm font-medium text-muted-foreground">{data.company.unit}</span>
+              </span>
+            </div>
+            {tooMuchDiscount ? (
+              <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
+                Скидка {Math.round(totals.discountPercent)}% — больше {data.maxDiscountPercent}%. Такую скидку даёт только тот, у кого есть право «Большие скидки».
+              </p>
+            ) : null}
+            <div className="grid grid-cols-4 gap-2">
+              {quickMethods(data.methods).map((method) => (
+                <button
+                  key={method.id}
+                  type="button"
+                  onClick={() => setMethodId(method.id)}
+                  className={cn(
+                    "flex h-16 flex-col items-center justify-center gap-1 rounded-xl border px-1 text-[11px] font-medium leading-tight transition-colors",
+                    methodId === method.id ? "border-primary bg-primary/5 text-primary ring-1 ring-primary" : "hover:bg-slate-50",
+                  )}
+                >
+                  {method.place === "cash" ? <Wallet className="size-4" /> : <CreditCard className="size-4" />}
+                  <span className="line-clamp-2 text-center">{method.name}</span>
+                </button>
+              ))}
+            </div>
+            <Button className="h-14 w-full text-lg" disabled={lines.length === 0 || tooMuchDiscount || shiftBlocked} onClick={openPay}>
+              Оплатить {fmt(totals.total)} {data.company.unit}
+              <kbd className="rounded border border-white/40 px-1.5 text-[11px] font-semibold">F2</kbd>
+            </Button>
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="outline" disabled={lines.length === 0} onClick={() => void park()}>
+                <Pause />
+                Отложить чек
+              </Button>
+              <Button
+                variant="outline"
+                disabled={lines.length === 0 && customer.kind === "retail" && receiptDiscount === 0}
+                onClick={() => {
+                  if (lines.length === 0 || window.confirm("Очистить чек?")) clearSale();
+                }}
+              >
+                <Trash2 />
+                Очистить
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Деньги идут в кассу точки «{data.register.pointName}». Скидка больше {data.maxDiscountPercent}% — только с правом «Большие скидки».
+            </p>
+          </aside>
+        </div>
+      )}
+
+      {notice ? (
+        <div className="fixed bottom-5 left-1/2 z-40 -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm text-white shadow-lg">{notice}</div>
+      ) : null}
+
+      <PayDialog
+        open={payOpen}
+        total={totals.total}
+        pieces={totals.pieces}
+        positions={lines.length}
+        customer={customer}
+        methods={data.methods}
+        methodId={methodId}
+        unit={data.company.unit}
+        onClose={() => {
+          setPayOpen(false);
+          focusSearch();
+        }}
+        onPay={pay}
+      />
+      {done ? (
+        <DoneDialog
+          record={done}
+          data={data}
+          onClose={() => {
+            setDoneId(null);
+            focusSearch();
+          }}
+          onPrint={() => till.print(done)}
+          onWhatsapp={() => openWhatsapp(done)}
+        />
+      ) : null}
+      {returnFor !== null ? <ReturnDialog till={till} initialNumber={returnFor} onClose={() => setReturnFor(null)} /> : null}
+      <ParkedDialog
+        open={parkedOpen}
+        parked={till.parked}
+        unit={data.company.unit}
+        onClose={() => setParkedOpen(false)}
+        onRestore={async (cart) => {
+          if (lines.length > 0) {
+            await till.park({ id: newId(), parkedAt: new Date().toISOString(), sellerName: cashier.name, customer, lines, receiptDiscount });
+          }
+          setLines(cart.lines);
+          setCustomer(cart.customer);
+          setReceiptDiscount(cart.receiptDiscount);
+          await till.unpark(cart.id);
+          setParkedOpen(false);
+          setView("sale");
+        }}
+        onDelete={(id) => void till.unpark(id)}
+      />
+      {shiftAction ? <ShiftDialog till={till} action={shiftAction} onClose={() => setShiftAction(null)} /> : null}
+    </div>
+  );
+}
+
+function TopBar({
+  till,
+  pending,
+  failed,
+  view,
+  onShift,
+  onReturn,
+  onParked,
+}: {
+  till: Till;
+  pending: number;
+  failed: number;
+  view: "sale" | "shift";
+  onShift: () => void;
+  onReturn: () => void;
+  onParked: () => void;
+}) {
+  const { data, net, cashier } = till;
+  return (
+    <header className="sticky top-0 z-30 flex flex-wrap items-center gap-3 border-b bg-white px-5 py-2.5">
+      <span className="flex size-9 items-center justify-center rounded-lg bg-primary font-bold text-white">С</span>
+      <div className="min-w-0">
+        <b className="block truncate text-[15px]">Касса · {data.register.pointName}</b>
+        <small className="text-xs text-muted-foreground">
+          {data.register.name} · чеки {data.register.code}
+        </small>
+      </div>
+      <button
+        type="button"
+        onClick={() => void till.sync()}
+        title="Обменяться с системой сейчас"
+        className={cn(
+          "inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold",
+          net.online ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800",
+        )}
+      >
+        <span className={cn("size-2 rounded-full", net.online ? "bg-emerald-500" : "bg-amber-500", net.syncing && "animate-pulse")} />
+        {net.online
+          ? `Онлайн${net.lastSyncAt ? ` · обмен ${timeText(net.lastSyncAt)}` : ""}${pending > 0 ? ` · отправляем ${pending}` : ""}`
+          : `Нет связи${pending > 0 ? ` · не отправлено ${pending}` : ""}`}
+      </button>
+      {failed > 0 ? (
+        <button type="button" onClick={onShift} className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700">
+          {failed} чек(а) не приняты — открыть
+        </button>
+      ) : null}
+      {net.problem ? <span className="text-xs text-red-600">{net.problem}</span> : null}
+      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Clock className="size-3.5" />
+        {data.shift.open ? `Смена с ${timeText(data.shift.open.openedAt)}` : data.shift.required ? "Смена закрыта" : "Без смен"}
+      </span>
+      <span className="flex-1" />
+      <Button variant="outline" size="sm" onClick={onParked}>
+        <Pause />
+        Отложенные
+        {till.parked.length > 0 ? (
+          <span className="inline-flex size-5 items-center justify-center rounded-full bg-amber-100 text-[11px] font-bold text-amber-800">{till.parked.length}</span>
+        ) : null}
+      </Button>
+      <Button variant="outline" size="sm" onClick={onReturn} disabled={!cashier.rights.return} title={cashier.rights.return ? undefined : "Возвраты вам не разрешены"}>
+        <Undo2 />
+        Возврат
+      </Button>
+      <Button variant={view === "shift" ? "default" : "outline"} size="sm" onClick={onShift}>
+        <List />
+        Смена и чеки
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className="inline-flex items-center gap-2 rounded-full border px-2 py-1 pr-3 text-sm font-medium hover:bg-slate-50">
+            <span className="flex size-7 items-center justify-center rounded-full bg-violet-500 text-[11px] font-bold text-white">{initialsOf(cashier.name)}</span>
+            {cashier.name}
+            <ChevronDown className="size-3.5 text-muted-foreground" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={() => void till.sync()}>
+            <RefreshCw />
+            Обновить товары и цены
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void till.logout()}>
+            <LogOut />
+            Сменить продавца
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </header>
+  );
+}
+
+type Option = { product: PosProduct; variant: PosVariant };
+
+function SearchBox({
+  inputRef,
+  products,
+  point,
+  points,
+  onAdd,
+  onMissing,
+}: {
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  products: PosProduct[];
+  point: string;
+  points: Array<{ id: string; name: string }>;
+  onAdd: (product: PosProduct, variant: PosVariant) => void;
+  onMissing: (code: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const hits = useMemo(() => searchProducts(products, query), [products, query]);
+  const options = useMemo<Option[]>(() => hits.flatMap((hit) => hit.variants.map((variant) => ({ product: hit.product, variant }))), [hits]);
+
+  useEffect(() => {
+    // Start on the variant the words point to («nike 42» → size 42).
+    const marked = options.findIndex((option) => hits.some((hit) => hit.variants.some((variant) => variant.id === option.variant.id && variant.match)));
+    setActive(marked >= 0 ? marked : 0);
+  }, [hits, options]);
+
+  const choose = (option: Option) => {
+    onAdd(option.product, option.variant);
+    setQuery("");
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") {
+      setQuery("");
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActive((current) => Math.min(options.length - 1, current + 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActive((current) => Math.max(0, current - 1));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const code = findByCode(products, query);
+      if (code) return choose(code);
+      const option = options[active];
+      if (option) return choose(option);
+      if (query.trim()) {
+        onMissing(query.trim());
+        setQuery("");
+      }
+    }
+  };
+
+  const pointName = (id: string) => points.find((entry) => entry.id === id)?.name ?? "другая точка";
+
+  return (
+    <div className="relative">
+      <div className="flex h-14 items-center gap-3 rounded-2xl border-2 border-primary/40 bg-white px-4 shadow-sm focus-within:border-primary">
+        {query ? <Search className="size-5 text-primary" /> : <ScanBarcode className="size-5 text-primary" />}
+        <input
+          ref={inputRef}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={onKeyDown}
+          autoFocus
+          placeholder="Сканируйте штрих-код или ищите: название, артикул"
+          className="h-full flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground"
+        />
+        <kbd className="rounded border px-1.5 text-[11px] font-semibold text-muted-foreground">{query ? "Esc" : "F1"}</kbd>
+      </div>
+      {query.trim() ? (
+        <div className="absolute inset-x-0 top-16 z-20 max-h-[65vh] overflow-y-auto rounded-2xl border bg-white shadow-xl">
+          {hits.length === 0 ? (
+            <p className="px-4 py-6 text-center text-sm text-muted-foreground">Ничего не нашлось. Проверьте название или штрих-код.</p>
+          ) : (
+            hits.map((hit) => {
+              const single = hit.variants.length === 1;
+              const first = hit.variants[0];
+              const prices = [...new Set(hit.variants.map((variant) => variant.price))];
+              return (
+                <div
+                  key={hit.product.id}
+                  className={cn(
+                    "flex gap-3 border-b px-4 py-3 last:border-b-0",
+                    single && options[active]?.variant.id === first.id && "bg-blue-50/70",
+                    single && "cursor-pointer hover:bg-slate-50",
+                  )}
+                  onClick={single ? () => choose({ product: hit.product, variant: first }) : undefined}
+                >
+                  <Thumb image={hit.product.image} />
+                  <div className="min-w-0 flex-1">
+                    <b className="block truncate text-[15px] font-medium">{hit.product.name}</b>
+                    <small className="text-xs text-muted-foreground">
+                      {single && first.label ? `${first.label} · ` : ""}
+                      {single ? first.sku : hit.product.sku}
+                      {single ? <StockNote variant={first} point={point} pointName={pointName} /> : null}
+                    </small>
+                    {!single ? (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {hit.variants.map((variant) => {
+                          const here = freeAt(variant, point);
+                          const elsewhere = freeElsewhere(variant, point);
+                          const isActive = options[active]?.variant.id === variant.id;
+                          return (
+                            <button
+                              key={variant.id}
+                              type="button"
+                              title={`${variant.label} · ${variant.sku}`}
+                              onClick={() => choose({ product: hit.product, variant })}
+                              className={cn(
+                                "flex min-w-11 flex-col items-center rounded-lg border px-2 py-1 leading-tight",
+                                here <= 0 && "border-dashed",
+                                isActive ? "border-primary bg-blue-50 ring-1 ring-primary" : "hover:bg-slate-50",
+                              )}
+                            >
+                              <b className={cn("text-sm", here <= 0 && "text-slate-400")}>{variant.label || variant.sku}</b>
+                              <small className={cn("text-[10px]", here > 0 ? "text-muted-foreground" : elsewhere > 0 ? "font-semibold text-amber-700" : "text-red-500")}>
+                                {here > 0 ? `${qty(here)} шт` : elsewhere > 0 ? `склад ${qty(elsewhere)}` : "нет"}
+                              </small>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                  <b className="self-center whitespace-nowrap tabular-nums">
+                    {prices.length === 1 ? fmt(prices[0]) : `${fmt(Math.min(...prices))}–${fmt(Math.max(...prices))}`}
+                  </b>
+                </div>
+              );
+            })
+          )}
+          <div className="sticky bottom-0 flex items-center gap-4 border-t bg-slate-50 px-4 py-2 text-xs text-muted-foreground">
+            <span>↑ ↓ выбрать</span>
+            <span>Enter — в чек</span>
+            <span>Пунктиром — здесь нет, есть на другой точке</span>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function StockNote({ variant, point, pointName }: { variant: PosVariant; point: string; pointName: (id: string) => string }) {
+  const here = freeAt(variant, point);
+  if (here > 0) return <span> · на точке {qty(here)} шт</span>;
+  const other = Object.entries(variant.stock).find(([id, value]) => id !== point && value > 0);
+  return other ? (
+    <span className="font-medium text-amber-700">
+      {" "}
+      · здесь нет, есть: {pointName(other[0])} {qty(other[1])}
+    </span>
+  ) : (
+    <span className="font-medium text-red-600"> · нет в наличии</span>
+  );
+}
+
+function Thumb({ image }: { image: string | null }) {
+  return image ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={image} alt="" className="size-11 shrink-0 rounded-lg border object-cover" />
+  ) : (
+    <span className="flex size-11 shrink-0 items-center justify-center rounded-lg border bg-slate-50 text-slate-300">
+      <ScanBarcode className="size-4" />
+    </span>
+  );
+}
+
+function CartTable({
+  lines,
+  point,
+  pointName,
+  products,
+  onQuantity,
+  onDiscount,
+  onRemove,
+}: {
+  lines: CartLine[];
+  point: string;
+  pointName: string;
+  products: PosProduct[];
+  onQuantity: (key: string, quantity: number) => void;
+  onDiscount: (key: string, discount: number) => void;
+  onRemove: (key: string) => void;
+}) {
+  const variants = useMemo(() => new Map(products.flatMap((product) => product.variants.map((variant) => [variant.id, variant] as const))), [products]);
+  const inCart = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const line of lines) map.set(line.variantId, (map.get(line.variantId) ?? 0) + line.quantity);
+    return map;
+  }, [lines]);
+  const pieces = lines.reduce((sum, line) => sum + line.quantity, 0);
+
+  if (lines.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed bg-white px-6 py-16 text-center">
+        <ScanBarcode className="size-8 text-slate-300" />
+        <p className="font-medium">Чек пустой</p>
+        <p className="text-sm text-muted-foreground">Сканируйте товар или найдите его по названию — он появится здесь.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="overflow-hidden rounded-2xl border bg-white shadow-sm">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <th className="px-4 py-2.5">Товар</th>
+            <th className="px-2 py-2.5">Кол-во</th>
+            <th className="px-2 py-2.5 text-right">Цена</th>
+            <th className="px-2 py-2.5 text-right">Скидка</th>
+            <th className="px-2 py-2.5 text-right">Сумма</th>
+            <th className="w-10" />
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((line) => {
+            const variant = variants.get(line.variantId);
+            const left = variant ? freeAt(variant, point) - (inCart.get(line.variantId) ?? 0) : null;
+            return (
+              <tr key={line.key} className="border-b last:border-b-0">
+                <td className="px-4 py-3">
+                  <div className="flex items-center gap-3">
+                    <Thumb image={line.image} />
+                    <div className="min-w-0">
+                      <b className="block truncate font-medium">{line.name}</b>
+                      <small className="text-xs text-muted-foreground">
+                        {line.label ? `${line.label} · ` : ""}
+                        {line.sku}
+                      </small>
+                    </div>
+                  </div>
+                </td>
+                <td className="px-2 py-3">
+                  <div className="inline-flex h-9 items-center rounded-lg border">
+                    <button type="button" aria-label="Меньше" className="px-2 text-muted-foreground hover:text-foreground disabled:opacity-30" disabled={line.quantity <= 1} onClick={() => onQuantity(line.key, line.quantity - 1)}>
+                      <Minus className="size-3.5" />
+                    </button>
+                    <QuantityInput value={line.quantity} onChange={(value) => onQuantity(line.key, value)} />
+                    <button type="button" aria-label="Больше" className="px-2 text-muted-foreground hover:text-foreground" onClick={() => onQuantity(line.key, line.quantity + 1)}>
+                      <Plus className="size-3.5" />
+                    </button>
+                  </div>
+                  {left !== null ? (
+                    <small className={cn("mt-1 block text-[11px]", left > 0 ? "text-muted-foreground" : left === 0 ? "font-medium text-amber-700" : "font-semibold text-red-600")}>
+                      {left > 0 ? `на точке ещё ${qty(left)}` : left === 0 ? "последняя на точке" : `на точке не хватает ${qty(-left)}`}
+                    </small>
+                  ) : null}
+                </td>
+                <td className="px-2 py-3 text-right tabular-nums">{fmt(line.price)}</td>
+                <td className="px-2 py-3 text-right">
+                  <DiscountCell line={line} onChange={(value) => onDiscount(line.key, value)} />
+                </td>
+                <td className="px-2 py-3 text-right font-semibold tabular-nums">{fmt(lineAmount(line))}</td>
+                <td className="pr-3 text-right">
+                  <button type="button" aria-label="Убрать из чека" className="rounded p-1 text-slate-300 hover:bg-red-50 hover:text-red-600" onClick={() => onRemove(line.key)}>
+                    <X className="size-4" />
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div className="flex flex-wrap justify-between gap-2 border-t bg-slate-50 px-4 py-2.5 text-xs text-muted-foreground">
+        <span className="font-medium text-foreground">
+          {lines.length} поз. · {qty(pieces)} шт
+        </span>
+        <span>Товар спишется с «{pointName}», когда покупатель оплатит</span>
+      </div>
+    </div>
+  );
+}
+
+function QuantityInput({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+  const [text, setText] = useState(qty(value));
+  useEffect(() => setText(qty(value)), [value]);
+  return (
+    <input
+      value={text}
+      inputMode="decimal"
+      aria-label="Количество"
+      onChange={(event) => setText(event.target.value.replace(/[^\d.,]/g, ""))}
+      onBlur={() => {
+        const number = Number(text.replace(",", "."));
+        if (Number.isFinite(number) && number > 0) onChange(number);
+        else setText(qty(value));
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+      }}
+      className="h-full w-10 bg-transparent text-center font-semibold tabular-nums outline-none"
+    />
+  );
+}
+
+/** «120» — money, «10%» — percent of the line. */
+function readDiscount(text: string, base: number): number | null {
+  const clean = text.trim().replace(/\s/g, "");
+  if (!clean) return 0;
+  const percent = /%$/.test(clean);
+  const number = parseSum(clean.replace("%", ""));
+  if (!Number.isFinite(number)) return null;
+  const value = percent ? money2((base * number) / 100) : number;
+  return value > base ? null : value;
+}
+
+function DiscountCell({ line, onChange }: { line: CartLine; onChange: (value: number) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const gross = lineGross(line);
+  if (editing) {
+    return (
+      <input
+        autoFocus
+        value={text}
+        placeholder="0 или 10%"
+        onChange={(event) => setText(event.target.value)}
+        onBlur={() => {
+          const value = readDiscount(text, gross);
+          if (value !== null) onChange(value);
+          setEditing(false);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+          if (event.key === "Escape") setEditing(false);
+        }}
+        className="h-8 w-24 rounded-md border px-2 text-right text-sm outline-none focus:border-primary"
+      />
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        setText(line.discount > 0 ? String(line.discount) : "");
+        setEditing(true);
+      }}
+      className="rounded px-1.5 py-0.5 text-right hover:bg-slate-100"
+      title="Скидка на товар: сумма или процент"
+    >
+      {line.discount > 0 ? (
+        <>
+          <span className="block font-medium tabular-nums text-emerald-700">−{fmt(line.discount)}</span>
+          <small className="text-[10px] text-muted-foreground">{Math.round((line.discount / gross) * 100)}%</small>
+        </>
+      ) : (
+        <span className="text-slate-300">—</span>
+      )}
+    </button>
+  );
+}
+
+function ReceiptDiscount({ value, base, onChange }: { value: number; base: number; onChange: (value: number) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-muted-foreground">
+        Скидка на чек{" "}
+        {!editing ? (
+          <button
+            type="button"
+            className="font-medium text-primary hover:underline"
+            onClick={() => {
+              setText(value > 0 ? String(value) : "");
+              setEditing(true);
+            }}
+          >
+            {value > 0 ? "изменить" : "+ добавить"}
+          </button>
+        ) : null}
+      </span>
+      {editing ? (
+        <input
+          autoFocus
+          value={text}
+          placeholder="сумма или 5%"
+          onChange={(event) => setText(event.target.value)}
+          onBlur={() => {
+            const next = readDiscount(text, base);
+            if (next !== null) onChange(next);
+            setEditing(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+            if (event.key === "Escape") setEditing(false);
+          }}
+          className="h-8 w-28 rounded-md border px-2 text-right text-sm outline-none focus:border-primary"
+        />
+      ) : (
+        <span className={cn("tabular-nums", value > 0 ? "text-emerald-700" : "text-slate-300")}>{value > 0 ? `−${fmt(value)}` : "—"}</span>
+      )}
+    </div>
+  );
+}

@@ -180,7 +180,7 @@ export async function applyImportedStock(
   return { number, problems };
 }
 
-/** Variants that were in warehouse documents: they keep their history and cannot be deleted. */
+/** Variants that were in warehouse documents or orders: they keep their history and cannot be deleted. */
 export async function variantsWithStockHistory(
   client: Pick<PoolClient, "query">,
   companyId: string,
@@ -192,7 +192,8 @@ export async function variantsWithStockHistory(
      from product_variants v
      where v.company_id = $1 and v.id = any($2::uuid[])
        and (exists (select 1 from stock_movements m where m.variant_id = v.id)
-            or exists (select 1 from stock_document_lines l where l.variant_id = v.id))`,
+            or exists (select 1 from stock_document_lines l where l.variant_id = v.id)
+            or exists (select 1 from order_items i where i.variant_id = v.id))`,
     [companyId, variantIds],
   );
   return new Map(result.rows.map((row) => [row.variant_id, { quantity: Number(row.quantity) }]));
@@ -213,7 +214,8 @@ export async function productsWithStockHistory(
          select 1 from product_variants v
          where v.product_id = p.id and v.company_id = p.company_id
            and (exists (select 1 from stock_movements m where m.variant_id = v.id)
-                or exists (select 1 from stock_document_lines l where l.variant_id = v.id))
+                or exists (select 1 from stock_document_lines l where l.variant_id = v.id)
+                or exists (select 1 from order_items i where i.variant_id = v.id))
        )
      order by p.name`,
     [companyId, productIds],

@@ -47,11 +47,12 @@ export type DocumentKind =
   | "transfer"
   | "count"
   | "customer_return"
-  | "supplier_return";
+  | "supplier_return"
+  | "sale";
 
 export type DocumentStatus = "draft" | "posted" | "cancelled";
 
-export type DocumentSource = "manual" | "card" | "import" | "start" | "auto";
+export type DocumentSource = "manual" | "card" | "import" | "start" | "auto" | "pos" | "order";
 
 export const DOCUMENT_KIND_ORDER: DocumentKind[] = [
   "receipt",
@@ -71,6 +72,8 @@ export const DOCUMENT_KINDS: Record<DocumentKind, { label: string; prefix: strin
   count: { label: "Инвентаризация", prefix: "ИН", hint: "пересчёт точки" },
   customer_return: { label: "Возврат от покупателя", prefix: "ВП", hint: "товар вернули на точку" },
   supplier_return: { label: "Возврат поставщику", prefix: "ВС", hint: "отдали поставщику" },
+  // Written by a sale at a till or by an online order when the goods leave the point; never by hand.
+  sale: { label: "Продажа", prefix: "ПД", hint: "товар ушёл покупателю" },
 };
 
 export const DOCUMENT_STATUS_LABELS: Record<DocumentStatus, string> = {
@@ -85,6 +88,8 @@ export const DOCUMENT_SOURCE_LABELS: Record<DocumentSource, string> = {
   import: "из импорта",
   start: "перенос остатков",
   auto: "остаток указан вне документов",
+  pos: "из кассы",
+  order: "из заказа",
 };
 
 /** Typical write-off reasons offered in the form; any other text is allowed too. */

@@ -3,9 +3,7 @@
 // «Касса», «Операции», смены и «Итоги месяца». Every function is a public entry point: it checks the
 // rights, validates the input and runs in runAction(). Balances move only by operations (migration 0016).
 
-import type { PoolClient } from "pg";
-
-import { APP_TIME_ZONE, todayInAppZone } from "@/lib/dates";
+import { todayInAppZone } from "@/lib/dates";
 import { getPool } from "@/lib/db/pool";
 import { currencyLabel } from "@/lib/money";
 import { getCompany } from "@/modules/catalog/queries";
@@ -39,8 +37,9 @@ import {
 import { listDesks, placeAccount, placeSummaries, todayTotals } from "@/modules/money/places";
 import { buildForm, debtSummary, deskPlace, lockAccount, placeOf, pointShift, shiftOf, type Place } from "@/modules/money/posting";
 import { monthReport, reportMonths } from "@/modules/money/report";
-import { cashMethodId, listMethods, listMoneyCategories, systemCategoryId } from "@/modules/money/settings";
+import { cashMethodId, listMethods, listMoneyCategories } from "@/modules/money/settings";
 import { readOpenShift, shiftSummary } from "@/modules/money/shifts";
+import { closeDeskShift, openDeskShift } from "@/modules/money/shift-ops";
 import {
   OPERATION_KIND_LABELS,
   PLACE_LABELS,
@@ -282,7 +281,8 @@ export async function createOperation(input: OperationInput): Promise<ActionResu
       );
       const cat = category.rows[0];
       if (!cat || cat.hidden) throw new ActionError("Статья не найдена или скрыта. Выберите другую.");
-      if (cat.system_key) throw new ActionError(`Статью «${cat.name}» система ставит сама. Выберите другую.`);
+      // «Выручка магазина» is the sales category: sales come by themselves, but it can be entered by hand too.
+      if (cat.system_key && cat.system_key !== "sale") throw new ActionError(`Статью «${cat.name}» система ставит сама. Выберите другую.`);
       if (cat.direction !== kind) {
         throw new ActionError(`«${cat.name}» — статья ${cat.direction === "in" ? "прихода" : "расхода"}. Выберите другую.`);
       }
@@ -419,6 +419,7 @@ export async function cancelOperation(id: string, reason?: string | null): Promi
         employeeId: op.employee_id,
         counterparty: op.counterparty,
         documentId: op.document_id,
+        orderId: op.order_id,
         reversesId: op.id,
         comment: why ?? `Отмена операции № ${number}`,
         createdBy: context.userId,
@@ -466,32 +467,6 @@ export async function loadShiftSummary(warehouseId: string): Promise<ActionResul
   });
 }
 
-/** A difference between the books and the counted cash: «Излишек кассы» or «Недостача кассы». */
-async function recordDifference(
-  client: PoolClient,
-  context: CompanyContext,
-  desk: Place,
-  difference: number,
-  opDate: string,
-  shiftId: string | null,
-  comment: string,
-) {
-  const kind = difference > 0 ? "in" : "out";
-  return insertOperation(client, context.companyId, {
-    kind,
-    amount: Math.round(Math.abs(difference) * 100) / 100,
-    opDate,
-    accountId: desk.accountId,
-    methodId: await cashMethodId(client, context.companyId),
-    categoryId: await systemCategoryId(client, context.companyId, kind === "in" ? "cash_surplus" : "cash_shortage"),
-    warehouseId: desk.warehouseId,
-    shiftId,
-    comment,
-    createdBy: context.userId,
-    createdByName: actorName(context),
-  });
-}
-
 export async function openShift(input: ShiftInput): Promise<ActionResult<{ shiftId: string }>> {
   return runAction("Shift open error", async () => {
     const context = await requirePermission("money.cash");
@@ -504,36 +479,8 @@ export async function openShift(input: ShiftInput): Promise<ActionResult<{ shift
     return withTransaction(async (client) => {
       const access = await moneyAccess(context, client);
       const desk = await deskPlace(client, companyId, access, warehouseId, true);
-      const locked = await client.query<{ balance: string }>(
-        "select balance from money_accounts where company_id = $1 and id = $2 for update",
-        [companyId, desk.accountId],
-      );
-      if (await readOpenShift(client, companyId, desk.accountId)) throw new ActionError(`Смена на кассе «${desk.pointName}» уже открыта.`);
-      const expected = Number(locked.rows[0].balance);
-      const difference = Math.round((counted - expected) * 100) / 100;
-      const actor = actorName(context);
-      if (difference !== 0) {
-        await recordDifference(client, context, desk, difference, todayInAppZone(), null, comment ?? `Пересчёт при открытии смены · ${actor}`);
-      }
-      const shift = await client.query<{ id: string }>(
-        `insert into cash_shifts (company_id, account_id, opened_by, opened_by_name, opening_expected, opening_counted)
-         values ($1, $2, $3, $4, $5, $6) returning id`,
-        [companyId, desk.accountId, context.userId, actor, expected, counted],
-      );
-      await recordAudit(
-        context,
-        {
-          action: "cash_shift.open",
-          entityType: "cash_shift",
-          entityId: shift.rows[0].id,
-          summary:
-            `Открыта смена на кассе «${desk.pointName}»: в кассе ${sum(counted)} ${unit}` +
-            (difference !== 0 ? `, ${difference > 0 ? "излишек" : "недостача"} ${sum(Math.abs(difference))} ${unit}` : ""),
-          details: { point: desk.pointName, expected, counted, difference, comment },
-        },
-        client,
-      );
-      return { shiftId: shift.rows[0].id };
+      const opened = await openDeskShift(client, context, desk, counted, comment, unit);
+      return { shiftId: opened.shiftId };
     });
   });
 }
@@ -550,47 +497,7 @@ export async function closeShift(input: ShiftInput): Promise<ActionResult<{ diff
     return withTransaction(async (client) => {
       const access = await moneyAccess(context, client);
       const desk = await deskPlace(client, companyId, access, warehouseId, false);
-      const locked = await client.query<{ balance: string }>(
-        "select balance from money_accounts where company_id = $1 and id = $2 for update",
-        [companyId, desk.accountId],
-      );
-      const shift = await readOpenShift(client, companyId, desk.accountId, true);
-      if (!shift) throw new ActionError(`Смена на кассе «${desk.pointName}» уже закрыта.`);
-      const expected = Number(locked.rows[0].balance);
-      const difference = Math.round((counted - expected) * 100) / 100;
-      const actor = actorName(context);
-      if (difference !== 0) {
-        const opened = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", timeZone: APP_TIME_ZONE }).format(new Date(shift.openedAt));
-        await recordDifference(
-          client,
-          context,
-          desk,
-          difference,
-          todayInAppZone(),
-          shift.id,
-          [`Смена ${opened} · ${shift.openedByName}`, comment].filter(Boolean).join(" · ").slice(0, 500),
-        );
-      }
-      await client.query(
-        `update cash_shifts
-         set closed_at = now(), closed_by = $3, closed_by_name = $4, closing_expected = $5, closing_counted = $6, comment = $7
-         where company_id = $1 and id = $2`,
-        [companyId, shift.id, context.userId, actor, expected, counted, comment],
-      );
-      await recordAudit(
-        context,
-        {
-          action: "cash_shift.close",
-          entityType: "cash_shift",
-          entityId: shift.id,
-          summary:
-            `Закрыта смена на кассе «${desk.pointName}»: в кассе ${sum(counted)} ${unit}` +
-            (difference !== 0 ? `, ${difference > 0 ? "излишек" : "недостача"} ${sum(Math.abs(difference))} ${unit}` : ", без расхождений"),
-          details: { point: desk.pointName, openedBy: shift.openedByName, expected, counted, difference, comment },
-        },
-        client,
-      );
-      return { difference };
+      return closeDeskShift(client, context, desk, counted, comment, unit);
     });
   });
 }

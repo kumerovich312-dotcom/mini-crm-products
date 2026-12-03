@@ -30,6 +30,9 @@ const ENTITY_LABELS: Record<string, string> = {
   money_operation: "Операция",
   supplier: "Поставщик",
   payroll_period: "Зарплата",
+  customer: "Клиент",
+  order: "Заказ",
+  pos_register: "Касса",
 };
 
 const FIELD_LABELS: Record<string, string> = {

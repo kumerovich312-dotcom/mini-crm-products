@@ -177,7 +177,8 @@ function listWhere(companyId: string, filters: DocumentListFilters, withKind: bo
     params.push(value);
     return `$${params.length}`;
   };
-  const where = ["d.company_id = $1"];
+  // Sales are seen in «Продажи магазинов» and in the orders, not among the documents.
+  const where = ["d.company_id = $1", "d.kind <> 'sale'"];
   if (withKind && filters.kind) {
     if (filters.kind === "returns") where.push("d.kind in ('customer_return', 'supplier_return')");
     else where.push(`d.kind = ${add(filters.kind)}`);

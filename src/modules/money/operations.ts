@@ -26,8 +26,10 @@ export type NewOperation = {
   counterparty?: string | null;
   comment?: string | null;
   documentId?: string | null;
+  /** A payment for an order or money given back for it. */
+  orderId?: string | null;
   reversesId?: string | null;
-  createdBy: string;
+  createdBy: string | null;
   createdByName: string;
 };
 
@@ -36,8 +38,8 @@ export async function insertOperation(client: PoolClient, companyId: string, op:
   const result = await client.query<{ id: string; number: number }>(
     `insert into money_operations (company_id, kind, amount, op_date, account_id, to_account_id, method_id, category_id,
                                    warehouse_id, shift_id, supplier_id, employee_id, counterparty, comment, document_id,
-                                   reverses_id, created_by, created_by_name)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+                                   reverses_id, created_by, created_by_name, order_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
      returning id, number`,
     [
       companyId,
@@ -58,6 +60,7 @@ export async function insertOperation(client: PoolClient, companyId: string, op:
       op.reversesId ?? null,
       op.createdBy,
       op.createdByName,
+      op.orderId ?? null,
     ],
   );
   return result.rows[0];
@@ -295,13 +298,14 @@ export async function readOperation(runner: Runner, companyId: string, id: strin
     employee_id: string | null;
     counterparty: string | null;
     document_id: string | null;
+    order_id: string | null;
     reverses_id: string | null;
     created_by: string | null;
     cancelled: boolean;
   }>(
     `select o.id, o.number, o.kind, o.amount, to_char(o.op_date, 'YYYY-MM-DD') as op_date, o.account_id, o.to_account_id,
             o.method_id, o.category_id, o.warehouse_id, o.supplier_id, o.employee_id, o.counterparty, o.document_id,
-            o.reverses_id, o.created_by,
+            o.order_id, o.reverses_id, o.created_by,
             exists (select 1 from money_operations r where r.company_id = o.company_id and r.reverses_id = o.id) as cancelled
      from money_operations o
      where o.company_id = $1 and o.id = $2

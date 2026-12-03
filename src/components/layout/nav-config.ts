@@ -5,11 +5,15 @@ import {
   Boxes,
   CalendarDays,
   Coins,
+  Contact,
   FileText,
   History,
   Layers,
   LayoutDashboard,
+  ScanLine,
   Settings,
+  ShoppingBag,
+  Store,
   Truck,
   Users,
   Wallet,
@@ -33,9 +37,11 @@ export type NavItem = {
   /** Shown only to roles with this permission. Pages check permissions again on the server. */
   permission?: Permission;
   /** Small number on the right, e.g. how many products there are. */
-  counter?: "products" | "drafts" | "staff" | "suppliers";
+  counter?: "products" | "drafts" | "staff" | "suppliers" | "orders" | "customers";
   /** The counter in red: money the company owes. */
   counterTone?: "danger";
+  /** Opens in a new browser tab (the till app). */
+  newTab?: boolean;
   /** "+" button next to the item, e.g. "new product" next to "Products". */
   quickAdd?: { href: string; label: string; permission: Permission };
 };
@@ -54,6 +60,25 @@ export const NAV_GROUPS: NavGroup[] = [
     id: "home",
     label: null,
     items: [{ id: "dashboard", href: "/dashboard", label: "Главная", icon: LayoutDashboard, exact: true }],
+  },
+  {
+    id: "sales",
+    label: "Продажи",
+    items: [
+      {
+        id: "orders",
+        href: "/dashboard/orders",
+        label: "Заказы",
+        icon: ShoppingBag,
+        permission: "orders.view",
+        counter: "orders",
+        quickAdd: { href: "/dashboard/orders/new", label: "Новый заказ", permission: "orders.manage" },
+      },
+      { id: "clients", href: "/dashboard/clients", label: "Клиенты", icon: Contact, permission: "customers.view", counter: "customers" },
+      { id: "shop-sales", href: "/dashboard/sales", label: "Продажи магазинов", icon: Store, permission: "sales.view" },
+      // Shop sales happen only in the till app; the CRM just opens it.
+      { id: "kassa", href: "/kassa", label: "Открыть кассу", icon: ScanLine, permission: "pos.sell", newTab: true },
+    ],
   },
   {
     id: "catalog",
@@ -163,5 +188,5 @@ export type ShellInfo = {
   permissions: Permission[];
   userName: string;
   /** Already formatted on the server ("1 248"), so server and browser render the same text; "" hides it. */
-  counters: { products: string; drafts: string; staff: string; suppliers: string };
+  counters: { products: string; drafts: string; staff: string; suppliers: string; orders: string; customers: string };
 };

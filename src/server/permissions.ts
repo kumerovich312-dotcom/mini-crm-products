@@ -87,6 +87,28 @@ const DEFAULTS = {
   "suppliers.manage": ["owner", "admin", "accountant"],
   /** Pay a supplier, record money a supplier gave back. */
   "suppliers.pay": ["owner", "admin", "accountant"],
+  /** «Заказы»: the board, the list and the order cards. */
+  "orders.view": ["owner", "admin", "manager", "storekeeper", "accountant"],
+  /** Create and change online orders, confirm, cancel, comment. */
+  "orders.manage": ["owner", "admin", "manager"],
+  /** Mark an order packed, sent, handed over: the goods leave the point. */
+  "orders.ship": ["owner", "admin", "manager", "storekeeper"],
+  /** Take a payment for an order (prepayment, the rest). */
+  "orders.pay": ["owner", "admin", "manager", "accountant"],
+  /** «Клиенты»: the list and the cards. */
+  "customers.view": ["owner", "admin", "manager", "seller", "cashier", "accountant"],
+  /** Change customer cards, tasks and notes. */
+  "customers.manage": ["owner", "admin", "manager"],
+  /** Work at the till («Касса» app): sell, open and close the shift. */
+  "pos.sell": ["owner", "admin", "seller", "cashier"],
+  /** Take goods back at the till and give the money back. */
+  "pos.return": ["owner", "admin", "seller", "cashier"],
+  /** A discount above 15% at the till. */
+  "pos.discount": ["owner", "admin"],
+  /** Tills: add, rename, bind a computer or tablet, unbind. */
+  "pos.registers": ["owner", "admin"],
+  /** «Продажи магазинов»: the receipts of every till. */
+  "sales.view": ["owner", "admin", "accountant"],
   /** Company settings, Telegram connection, API access. */
   "settings.manage": ["owner", "admin"],
   /** Read the action log. */
@@ -98,11 +120,12 @@ const DEFAULTS = {
 export type Permission = keyof typeof DEFAULTS;
 export const PERMISSIONS = Object.keys(DEFAULTS) as Permission[];
 
-export type PermissionGroup = "catalog" | "stock" | "staff" | "money" | "general";
+export type PermissionGroup = "catalog" | "stock" | "sales" | "staff" | "money" | "general";
 
 export const PERMISSION_GROUPS: Array<{ id: PermissionGroup; label: string }> = [
   { id: "catalog", label: "Каталог" },
   { id: "stock", label: "Склад" },
+  { id: "sales", label: "Продажи" },
   { id: "staff", label: "Сотрудники" },
   { id: "money", label: "Деньги" },
   { id: "general", label: "Общее" },
@@ -144,6 +167,17 @@ export const PERMISSION_INFO: Record<
   "suppliers.view": { group: "money", section: "Поставщики", label: "Смотреть поставщиков и долги", hint: "сколько должны, сроки оплаты, история расчётов" },
   "suppliers.manage": { group: "money", section: "Поставщики", label: "Добавлять и править поставщиков", hint: "контакты, отсрочка, начальный долг" },
   "suppliers.pay": { group: "money", section: "Поставщики", label: "Оплачивать поставщикам", hint: "оплата из кассы или со счёта, возврат денег от поставщика" },
+  "pos.sell": { group: "sales", section: "Касса", label: "Работать в кассе", hint: "продажи в магазине, смена кассы; в CRM продавать нельзя" },
+  "pos.return": { group: "sales", section: "Касса", label: "Возвраты в кассе", hint: "принять товар и вернуть деньги по чеку" },
+  "pos.discount": { group: "sales", section: "Касса", label: "Большие скидки", hint: "скидка больше 15% в кассе" },
+  "pos.registers": { group: "sales", section: "Касса", label: "Кассы и устройства", hint: "добавить кассу, привязать компьютер или планшет" },
+  "sales.view": { group: "sales", section: "Касса", label: "Продажи магазинов", hint: "чеки всех касс, кто продал и как оплатили" },
+  "orders.view": { group: "sales", section: "Заказы", label: "Смотреть заказы", hint: "доска, список и карточки заказов" },
+  "orders.manage": { group: "sales", section: "Заказы", label: "Создавать и вести заказы", hint: "онлайн-заказы, подтверждение, отмена, комментарии" },
+  "orders.ship": { group: "sales", section: "Заказы", label: "Собирать и выдавать", hint: "«Собран», «Отправлен», «Выдан» — товар уходит с точки" },
+  "orders.pay": { group: "sales", section: "Заказы", label: "Принимать оплату заказов", hint: "предоплата и остаток — в кассу точки или на безнал" },
+  "customers.view": { group: "sales", section: "Клиенты", label: "Смотреть клиентов", hint: "карточки, покупки, долги" },
+  "customers.manage": { group: "sales", section: "Клиенты", label: "Вести клиентов", hint: "контакты, задачи, заметки, VIP" },
   "settings.manage": { group: "general", section: "Компания", label: "Настройки компании", hint: "реквизиты, артикулы, Telegram, доступ к API" },
   "audit.view": { group: "general", section: "Компания", label: "Журнал действий", hint: "кто, когда и что менял" },
   "roles.manage": { group: "general", section: "Компания", label: "Роли и права", hint: "только владелец, передать нельзя", ownerOnly: true },

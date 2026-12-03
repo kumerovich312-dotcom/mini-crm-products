@@ -25,20 +25,22 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const session = await getSession();
   if (!session) redirect("/login");
 
-  let company: { name: string; logo_path: string | null; products: number; drafts: number; staff: number } | null = null;
+  let company: { name: string; logo_path: string | null; products: number; drafts: number; staff: number; orders: number; customers: number } | null = null;
   let permissions: Permission[] = [];
   let supplierDebt = 0;
   if (session.companyId) {
     // «Только своя точка»: the drafts counter shows the drafts of that point, as the documents list does.
     const own = await getOwnPoint(session.companyId, session.userId);
     const onlyPoint = own?.only ? own.warehouseId : null;
-    const result = await getPool().query<{ name: string; logo_path: string | null; products: number; drafts: number; staff: number }>(
+    const result = await getPool().query<{ name: string; logo_path: string | null; products: number; drafts: number; staff: number; orders: number; customers: number }>(
       `select c.name, c.logo_path,
               (select count(*)::int from products p where p.company_id = c.id) as products,
               (select count(*)::int from stock_documents d
                where d.company_id = c.id and d.status = 'draft'
                  and ($2::uuid is null or d.warehouse_id = $2 or d.to_warehouse_id = $2)) as drafts,
-              (select count(*)::int from employees e where e.company_id = c.id and e.fired_on is null) as staff
+              (select count(*)::int from employees e where e.company_id = c.id and e.fired_on is null) as staff,
+              (select count(*)::int from orders o where o.company_id = c.id and o.status = 'new') as orders,
+              (select count(*)::int from customers cu where cu.company_id = c.id and not cu.is_retail) as customers
        from companies c
        where c.id = $1`,
       [session.companyId, onlyPoint],
@@ -60,6 +62,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
       drafts: company?.drafts ? numberFormat.format(company.drafts) : "",
       staff: company?.staff ? numberFormat.format(company.staff) : "",
       suppliers: supplierDebt > 0 ? numberFormat.format(Math.round(supplierDebt)) : "",
+      orders: company?.orders ? numberFormat.format(company.orders) : "",
+      customers: company?.customers ? numberFormat.format(company.customers) : "",
     },
   };
 

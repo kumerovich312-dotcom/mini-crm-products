@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Barcode, Bot, Building2, ChevronRight, Loader2, Save, ShieldCheck, Store, UploadCloud } from "lucide-react";
+import { Barcode, Bot, Building2, ChevronRight, Loader2, Monitor, Save, ShieldCheck, Store, UploadCloud } from "lucide-react";
 
 import { PageHeader } from "@/components/page-header";
 import { CompanyLogoCard } from "@/components/settings/company-logo-card";
@@ -326,6 +326,12 @@ export default function SettingsPage() {
               icon={Store}
               title="Склады и точки"
               text="Магазины, склады и пункты выдачи: где лежит товар и где продают."
+            />
+            <SettingsLink
+              href="/dashboard/settings/registers"
+              icon={Monitor}
+              title="Кассы магазинов"
+              text="Кассы точек, привязка компьютеров и что с ними сейчас."
             />
             <SettingsLink
               href="/dashboard/settings/roles"

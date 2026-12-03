@@ -176,7 +176,7 @@ export async function buildForm(companyId: string, access: MoneyAccess, today: s
     payOptions,
     placeOptions,
     categories: categories
-      .filter((category) => !category.hidden && !category.systemKey)
+      .filter((category) => !category.hidden && (!category.systemKey || category.systemKey === "sale"))
       .map((category) => ({ id: category.id, name: category.name, direction: category.direction })),
     canTransfer: access.manage,
     people,

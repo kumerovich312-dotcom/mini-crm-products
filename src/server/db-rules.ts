@@ -36,6 +36,10 @@ const RULE_MESSAGES: Record<string, string> = {
   payroll_month_closed: "Месяц закрыт: его табель, премии, штрафы и схемы оплаты не меняются. Поправку внесите в следующий месяц.",
   payroll_month_order: "Месяцы закрываются по порядку: более поздний месяц уже закрыт.",
   payroll_payment_locked: "Выплату нельзя изменить — только отменить её операцию в деньгах.",
+  customer_retail_locked: "«Розничный покупатель» — системная карточка: её не меняют и не удаляют.",
+  order_locked: "Заказ уже выдан, завершён или отменён — его товары и суммы не меняются.",
+  money_order_required: "Возврат денег покупателю делается из заказа или чека.",
+  money_order_category: "Оплата заказа идёт только по статье продаж.",
 };
 
 // Constraints whose violation the user can cause (unique codes, formats), by constraint name.
@@ -74,6 +78,15 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
   salary_scheme_pieces_name_key: "Сдельные работы не должны повторяться по названию.",
   payroll_lines_shift_key: "Недостачу этой смены уже удержали.",
   payroll_periods_pkey: "Месяц уже закрыт. Обновите страницу.",
+  customers_company_phone_key: "Клиент с таким телефоном уже есть.",
+  pos_registers_company_code_key: "Касса с таким кодом уже есть — у каждой кассы свой код чеков.",
+  pos_registers_code_check: "Код кассы — 1–4 заглавные буквы или цифры, первая — буква: Т1, О1, К.",
+  pos_devices_register_active_key: "К этой кассе уже привязано другое устройство. Сначала отвяжите его.",
+  order_items_variant_fk: "Товар есть в заказах — удалить его нельзя. Скройте товар.",
+  orders_customer_fk: "Клиент не найден.",
+  orders_warehouse_fk: "Точка не найдена.",
+  orders_register_fk: "По кассе есть чеки — её можно только убрать в архив.",
+  pos_registers_warehouse_fk: "У точки есть кассы — сначала уберите их в архив.",
 };
 
 /** The Russian message for a database rule violation, or null for any other error. */

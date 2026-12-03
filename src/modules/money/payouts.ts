@@ -196,12 +196,12 @@ export async function shortagesOf(runner: Runner, companyId: string, userIds: st
   }));
 }
 
-/** Income categories a percent can be counted from (not the system ones). */
+/** Income categories a percent can be counted from: the company's own and the sales category. */
 export async function revenueCategories(companyId: string, runner: Runner = getPool()): Promise<Array<{ id: string; name: string; hidden: boolean }>> {
   const result = await runner.query<{ id: string; name: string; hidden: boolean }>(
     `select id, name, hidden_at is not null as hidden
      from money_categories
-     where company_id = $1 and direction = 'in' and system_key is null
+     where company_id = $1 and direction = 'in' and (system_key is null or system_key = 'sale')
      order by hidden_at is not null, sort_order, name`,
     [companyId],
   );

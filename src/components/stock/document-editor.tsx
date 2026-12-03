@@ -161,7 +161,7 @@ const bad = (value: number | null) => value !== null && Number.isNaN(value);
 const num = (value: number | null) => (value === null || Number.isNaN(value) ? 0 : value);
 
 /** Goods leave the point with these documents: there must be enough. */
-const OUTGOING: DocumentKind[] = ["writeoff", "transfer", "supplier_return"];
+const OUTGOING: DocumentKind[] = ["writeoff", "transfer", "supplier_return", "sale"];
 
 const QUANTITY_LABEL: Record<DocumentKind, string> = {
   receipt: "Принято",
@@ -171,6 +171,7 @@ const QUANTITY_LABEL: Record<DocumentKind, string> = {
   count: "Факт",
   customer_return: "Вернули",
   supplier_return: "Вернуть",
+  sale: "Продано",
 };
 
 // ---------------------------------------------------------------------------
@@ -1617,6 +1618,8 @@ function postSummary(kind: DocumentKind, totals: DocTotals, header: Header, poin
       return `На ${point} вернётся ${fq(totals.quantity)} шт.`;
     case "supplier_return":
       return `С ${point} уйдёт поставщику ${fq(totals.quantity)} шт.`;
+    case "sale":
+      return `С ${point} уйдёт покупателю ${fq(totals.quantity)} шт.`;
   }
 }
 
