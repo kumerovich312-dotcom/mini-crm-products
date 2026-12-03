@@ -87,6 +87,8 @@ export type DocumentsPageData = {
   canDraft: boolean;
   canSeeCost: boolean;
   currency: string;
+  /** The product the list is narrowed to (?product=…). */
+  product: { id: string; name: string; sku: string } | null;
 };
 
 export async function loadDocumentsPage(input: DocumentsPageInput): Promise<ActionResult<DocumentsPageData>> {
@@ -98,14 +100,23 @@ export async function loadDocumentsPage(input: DocumentsPageInput): Promise<Acti
       warehouseId: typeof input.warehouseId === "string" && UUID_PATTERN.test(input.warehouseId) ? input.warehouseId : null,
       month: typeof input.month === "string" && /^\d{4}-\d{2}$/.test(input.month) ? input.month : null,
       query: typeof input.query === "string" ? input.query.trim().slice(0, 100) : null,
+      productId: typeof input.productId === "string" && UUID_PATTERN.test(input.productId) ? input.productId : null,
     };
     const page = Number.isInteger(input.page) && input.page! > 0 ? input.page! : 1;
     const canSeeCost = has(context, "stock.cost");
-    const [list, warehouses, categories, company] = await Promise.all([
+    const [list, warehouses, categories, company, product] = await Promise.all([
       listDocuments(context.companyId, filters, page, canSeeCost),
       listWarehouses(context.companyId, { includeArchived: true }),
       listCategories(context.companyId),
       getCompany(context.companyId),
+      filters.productId
+        ? getPool()
+            .query<{ id: string; name: string; sku: string }>("select id, name, sku from products where company_id = $1 and id = $2", [
+              context.companyId,
+              filters.productId,
+            ])
+            .then((result) => result.rows[0] ?? null)
+        : Promise.resolve(null),
     ]);
     return {
       ...list,
@@ -116,6 +127,7 @@ export async function loadDocumentsPage(input: DocumentsPageInput): Promise<Acti
       canDraft: has(context, "stock.draft"),
       canSeeCost,
       currency: company.currency,
+      product,
     };
   });
 }

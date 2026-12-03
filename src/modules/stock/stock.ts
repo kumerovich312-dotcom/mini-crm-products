@@ -35,7 +35,7 @@ export async function listStockGrid(
   if (found.ids.length === 0) return { products: [], total: found.total };
 
   const pool = getPool();
-  const [products, variants, balances, axes] = await Promise.all([
+  const [products, variants, balances, minimums, axes] = await Promise.all([
     pool.query<{ id: string; name: string; sku: string; photo: string | null }>(
       `select p.id, p.name, p.sku,
               (select coalesce(m.thumbnail_url, m.processed_url, m.original_url)
@@ -60,6 +60,7 @@ export async function listStockGrid(
        where b.company_id = $1 and v.product_id = any($2::uuid[])`,
       [companyId, found.ids],
     ),
+    listMinimums(companyId, found.ids),
     variantAxisOrder(companyId),
   ]);
 
@@ -92,6 +93,7 @@ export async function listStockGrid(
       total: Math.round((acc?.total ?? 0) * 1000) / 1000,
       reserved: acc?.reserved ?? 0,
       avgCost: withCost && acc && acc.known > 0 ? Math.round((acc.value / acc.known) * 100) / 100 : null,
+      min: minimums.get(row.id) ?? null,
     });
     variantsByProduct.set(row.product_id, list);
     if (Object.keys(row.options ?? {}).length > 0) optionsByProduct.set(row.product_id, true);
@@ -110,11 +112,25 @@ export async function listStockGrid(
           sku: product.sku,
           photo: product.photo,
           hasOptions: optionsByProduct.get(id) ?? false,
+          hasMinimums: (variantsByProduct.get(id) ?? []).some((variant) => variant.min !== null),
           variants: variantsByProduct.get(id) ?? [],
         },
       ];
     }),
   };
+}
+
+/** Minimums («Мин.») of the variants of these products, by variant id. */
+export async function listMinimums(companyId: string, productIds: string[]): Promise<Map<string, number>> {
+  if (productIds.length === 0) return new Map();
+  const result = await getPool().query<{ variant_id: string; quantity: number }>(
+    `select m.variant_id, m.quantity
+     from stock_minimums m
+     join product_variants v on v.id = m.variant_id and v.company_id = m.company_id
+     where m.company_id = $1 and v.product_id = any($2::uuid[])`,
+    [companyId, productIds],
+  );
+  return new Map(result.rows.map((row) => [row.variant_id, Number(row.quantity)]));
 }
 
 /** Tiles above the grid: the whole company, not the filtered page. */
@@ -132,7 +148,7 @@ export async function stockTotals(companyId: string, withCost: boolean): Promise
        (select sum(b.quantity * b.avg_cost) from stock_balances b where b.company_id = $1) as value,
        (select sum(b.quantity) from stock_balances b where b.company_id = $1 and b.avg_cost is null) as unknown_cost,
        (select sum(b.reserved) from stock_balances b where b.company_id = $1) as reserved,
-       (select count(*)::int from product_variants v where v.company_id = $1 and v.stock > 0 and v.stock <= 3) as low,
+       (select count(*)::int from products p where p.company_id = $1 and stock_product_is_low(p.company_id, p.id, p.stock)) as low,
        (select count(*)::int from product_variants v
         join products p on p.id = v.product_id and p.company_id = v.company_id
         where v.company_id = $1 and v.stock <= 0 and v.is_active and p.status <> 'draft') as out`,

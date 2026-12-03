@@ -177,7 +177,7 @@ export default function DashboardPage() {
       {
         label: "Мало в наличии",
         value: String(stats.lowStock),
-        description: "Остаток 1-3 шт.",
+        description: "На минимуме или 1–3 шт.",
         icon: PackageMinus,
       },
       {

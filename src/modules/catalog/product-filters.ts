@@ -13,7 +13,7 @@ export type ProductsListFilters = {
   /** A category id (with its subcategories), or NO_CATEGORY for products without one. */
   categoryId?: string;
   status?: string;
-  /** in_stock: more than 3; low_stock: 1–3; out_of_stock: none. */
+  /** in_stock: more than 3; low_stock: at the minimum (or 1–3 without one); out_of_stock: none. */
   stock?: string;
   priceMin?: number | null;
   priceMax?: number | null;

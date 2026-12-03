@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowDownToLine, Check, ChevronDown, ClipboardCheck, MoreHorizontal, Package, Plus, ScanLine, Settings2, Store } from "lucide-react";
 
 import { CategoryPicker } from "@/components/catalog/category-picker";
+import { MinStockCell, stockTone } from "@/components/stock/min-stock-cell";
 import { NewDocumentMenu, useNewDocument } from "@/components/stock/new-document";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -160,6 +161,13 @@ export function StockGrid({ data }: { data: StockPageData }) {
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState(params.get("q") ?? "");
   const newDocument = useNewDocument(data.warehouses, data.categories);
+  // A changed «Мин.» shows at once; the page data comes again with router.refresh().
+  const [minimums, setMinimums] = useState<Record<string, number | null>>({});
+  const [source, setSource] = useState(data);
+  if (source !== data) {
+    setSource(data);
+    setMinimums({});
+  }
 
   useEffect(() => {
     try {
@@ -250,7 +258,14 @@ export function StockGrid({ data }: { data: StockPageData }) {
           />
         ) : null}
         <Tile label="В резерве" value={`${q(data.totals.reserved)} шт`} tone="text-violet-700" />
-        <Tile label="Мало (1–3 шт)" value={q(data.totals.low)} tone="text-amber-700" active={availability === "low"} onClick={() => setParam({ stock: availability === "low" ? null : "low" })} />
+        <Tile
+          label="Мало — пора заказать"
+          note="товаров"
+          value={q(data.totals.low)}
+          tone="text-amber-700"
+          active={availability === "low"}
+          onClick={() => setParam({ stock: availability === "low" ? null : "low" })}
+        />
         <Tile label="Нет в наличии" value={q(data.totals.out)} tone="text-red-600" active={availability === "out"} onClick={() => setParam({ stock: availability === "out" ? null : "out" })} />
       </div>
 
@@ -288,7 +303,7 @@ export function StockGrid({ data }: { data: StockPageData }) {
           >
             <option value="all">Любое наличие</option>
             <option value="in">Есть в наличии</option>
-            <option value="low">Мало (1–3 шт)</option>
+            <option value="low">Мало (на минимуме)</option>
             <option value="out">Нет в наличии</option>
           </select>
         </div>
@@ -313,12 +328,18 @@ export function StockGrid({ data }: { data: StockPageData }) {
                 {multi ? <th className="bg-slate-100/70 px-3 py-2.5 text-right font-semibold uppercase tracking-wide">Всего</th> : null}
                 <th className="px-3 py-2.5 text-right font-semibold uppercase tracking-wide">Резерв</th>
                 <th className="px-3 py-2.5 text-right font-semibold uppercase tracking-wide">Доступно</th>
+                <th
+                  className="px-3 py-2.5 text-right font-semibold uppercase tracking-wide"
+                  title="Минимальный остаток: на нём и ниже товар попадает в «Мало». Не задан — «мало» при 1–3 шт."
+                >
+                  Мин.
+                </th>
               </tr>
             </thead>
             <tbody>
               {data.products.length === 0 ? (
                 <tr>
-                  <td colSpan={columns.length + 4} className="px-4 py-12 text-center text-muted-foreground">
+                  <td colSpan={columns.length + 5} className="px-4 py-12 text-center text-muted-foreground">
                     <Package className="mx-auto mb-2 size-8 text-slate-300" />
                     Ничего не найдено. Измените поиск или фильтры.
                   </td>
@@ -343,8 +364,12 @@ export function StockGrid({ data }: { data: StockPageData }) {
                     </span>
                   </span>
                 );
+                const hasMinimums = product.variants.some((variant) =>
+                  variant.variantId in minimums ? minimums[variant.variantId] !== null : variant.min !== null,
+                );
                 const valueCells = (variant: (typeof product.variants)[number]) => {
                   const available = Math.max(0, variant.total - variant.reserved);
+                  const min = variant.variantId in minimums ? minimums[variant.variantId] : variant.min;
                   return (
                     <>
                       {columns.map((point) => (
@@ -359,7 +384,7 @@ export function StockGrid({ data }: { data: StockPageData }) {
                         <td
                           className={cn(
                             "bg-slate-50/70 px-3 py-2.5 text-right font-semibold tabular-nums",
-                            variant.total <= 0 ? "text-red-600" : variant.total <= 3 && "text-amber-700",
+                            stockTone(variant.total, min, hasMinimums),
                           )}
                         >
                           {q(variant.total)}
@@ -368,7 +393,19 @@ export function StockGrid({ data }: { data: StockPageData }) {
                       <td className="px-3 py-2.5 text-right tabular-nums">
                         {variant.reserved > 0 ? <span className="text-violet-700">{q(variant.reserved)}</span> : <span className="text-slate-300">—</span>}
                       </td>
-                      {numberCell(available, multi ? undefined : available <= 0 ? "text-red-600" : available <= 3 ? "text-amber-700" : "")}
+                      {numberCell(available, multi ? undefined : stockTone(available, min, hasMinimums))}
+                      <td className="px-3 py-1.5 text-right">
+                        <MinStockCell
+                          variantId={variant.variantId}
+                          value={min}
+                          canEdit={data.canSetMin}
+                          label={variant.title ? `${product.name} · ${variant.title}` : product.name}
+                          onSaved={(value) => {
+                            setMinimums((current) => ({ ...current, [variant.variantId]: value }));
+                            router.refresh();
+                          }}
+                        />
+                      </td>
                     </>
                   );
                 };
@@ -383,7 +420,7 @@ export function StockGrid({ data }: { data: StockPageData }) {
                 return [
                   <tr key={product.productId} className="border-b bg-slate-50/50">
                     <td className="sticky left-0 z-10 bg-slate-50 px-3 py-2">{header}</td>
-                    <td colSpan={columns.length + (multi ? 3 : 2)} />
+                    <td colSpan={columns.length + (multi ? 4 : 3)} />
                   </tr>,
                   ...product.variants.map((variant) => (
                     <tr key={variant.variantId} className={cn("border-b", !variant.isActive && "text-muted-foreground")}>

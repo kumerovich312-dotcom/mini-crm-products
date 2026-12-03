@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export default async function StockDocumentsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ kind?: string; status?: string; point?: string; month?: string; q?: string; page?: string }>;
+  searchParams: Promise<{ kind?: string; status?: string; point?: string; month?: string; q?: string; product?: string; page?: string }>;
 }) {
   const params = await searchParams;
   const result = await loadDocumentsPage({
@@ -20,6 +20,7 @@ export default async function StockDocumentsPage({
     warehouseId: params.point ?? null,
     month: params.month ?? null,
     query: params.q ?? null,
+    productId: params.product ?? null,
     page: Number(params.page) || 1,
   });
   return (

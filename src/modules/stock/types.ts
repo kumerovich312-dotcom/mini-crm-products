@@ -223,6 +223,8 @@ export type StockGridVariant = {
   reserved: number;
   /** Average cost over all points; null when unknown or hidden. */
   avgCost: number | null;
+  /** «Мин.»: at or below it — «мало»; null — not set. */
+  min: number | null;
 };
 
 export type StockGridProduct = {
@@ -232,6 +234,8 @@ export type StockGridProduct = {
   photo: string | null;
   /** The product has sizes, colours…: variants are shown as sub-rows. */
   hasOptions: boolean;
+  /** Some variant has a minimum: then minimums decide «мало», not «1–3 шт». */
+  hasMinimums: boolean;
   variants: StockGridVariant[];
 };
 
@@ -243,7 +247,7 @@ export type StockTotals = {
   /** Pieces whose cost is unknown. */
   unknownCost: number;
   reserved: number;
-  /** Variants with 1–3 pieces. */
+  /** Products that are «мало»: at a variant's minimum, or 1–3 pieces without minimums. */
   low: number;
   /** Active variants with nothing left. */
   out: number;

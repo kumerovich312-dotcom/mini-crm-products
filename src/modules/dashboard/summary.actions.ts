@@ -43,7 +43,7 @@ export async function getDashboardSummary(): Promise<ActionResult<DashboardSumma
         `select
            count(*)::int as "totalProducts",
            count(*) filter (where stock > 0)::int as "inStock",
-           count(*) filter (where stock > 0 and stock <= 3)::int as "lowStock",
+           count(*) filter (where stock_product_is_low(company_id, id, stock))::int as "lowStock",
            count(*) filter (where stock = 0)::int as "outOfStock",
            max(updated_at) as "lastUpdatedAt"
          from products

@@ -51,6 +51,8 @@ const DEFAULTS = {
   "stock.cancel": ["owner", "admin"],
   /** «Поправить остаток» in the product card: a count posted at once. */
   "stock.adjust": ["owner", "admin"],
+  /** The «Мин.» column: at or below it the goods are «мало». */
+  "stock.min": ["owner", "admin", "storekeeper"],
   /** Warehouses and points: add, rename, order, archive. */
   "stock.warehouses": ["owner", "admin"],
   /** Company settings, Telegram connection, API access. */
@@ -86,6 +88,7 @@ export const PERMISSION_INFO: Record<
   "labels.manage": { group: "catalog", section: "Настройка каталога", label: "Шаблоны этикеток", hint: "размер и что печатается; печатать могут все" },
   "stock.view": { group: "stock", section: "Остатки", label: "Смотреть остатки", hint: "по всем точкам и размерам" },
   "stock.cost": { group: "stock", section: "Остатки", label: "Видеть себестоимость и суммы", hint: "закупочные цены, сумма склада, суммы в документах" },
+  "stock.min": { group: "stock", section: "Остатки", label: "Задавать минимальный остаток", hint: "колонка «Мин.»: на минимуме и ниже — «мало»" },
   "stock.draft": { group: "stock", section: "Документы", label: "Создавать черновики", hint: "приёмка, перемещение, списание, инвентаризация" },
   "stock.post": { group: "stock", section: "Документы", label: "Проводить документы", hint: "после проведения меняется остаток" },
   "stock.cancel": { group: "stock", section: "Документы", label: "Отменять проведённые", hint: "обратными движениями, история остаётся" },

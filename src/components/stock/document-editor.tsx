@@ -3,7 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Check, Info, Loader2, MoreHorizontal, PackagePlus, Save, Trash2, Undo2, X } from "lucide-react";
+import { AlertTriangle, Check, Info, Link2, Loader2, MoreHorizontal, PackagePlus, Save, Trash2, Undo2, X } from "lucide-react";
 
 import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/stock/documents-list";
@@ -975,7 +975,31 @@ function SimpleLines({
   );
 }
 
-type CountFilter = "all" | "diff" | "todo";
+type CountFilter = "all" | "diff" | "todo" | "swap";
+
+/**
+ * Пересорт: within one product one size is short and another is over (−1 по 38, +1 по 39) —
+ * likely the wrong size was sold or put back. For each such line — the sizes it pairs with.
+ */
+function regradePartners(rows: Array<{ line: EditorLine; row: { diff: number | null } }>): Map<string, string[]> {
+  const byProduct = new Map<string, Array<{ line: EditorLine; diff: number }>>();
+  for (const { line, row } of rows) {
+    if (row.diff === null || row.diff === 0) continue;
+    const list = byProduct.get(line.productId) ?? [];
+    list.push({ line, diff: row.diff });
+    byProduct.set(line.productId, list);
+  }
+  const partners = new Map<string, string[]>();
+  for (const list of byProduct.values()) {
+    const short = list.filter((item) => item.diff < 0);
+    const over = list.filter((item) => item.diff > 0);
+    if (short.length === 0 || over.length === 0) continue;
+    const name = (item: { line: EditorLine }) => item.line.variantTitle || item.line.sku;
+    for (const item of short) partners.set(item.line.variantId, over.map(name));
+    for (const item of over) partners.set(item.line.variantId, short.map(name));
+  }
+  return partners;
+}
 
 /** Count line numbers: the book at the start, what changed since, what we expect now, the fact and the difference. */
 function countRow(line: EditorLine, draft: boolean) {
@@ -1004,17 +1028,20 @@ function CountLines({ lines, editable, draft, canSeeCost, flash, onChange, onRem
   const rows = lines.map((line) => ({ line, row: countRow(line, draft) }));
   const withDiff = rows.filter(({ row }) => row.diff !== null && row.diff !== 0);
   const todo = rows.filter(({ line }) => blank(line.quantity));
-  const shown = filter === "diff" ? withDiff : filter === "todo" ? todo : rows;
+  const partners = regradePartners(rows);
+  const swapped = rows.filter(({ line }) => partners.has(line.variantId));
+  const shown = filter === "diff" ? withDiff : filter === "todo" ? todo : filter === "swap" ? swapped : rows;
   const counted = lines.length - todo.length;
   const startedAt = countStartedAt
     ? new Date(countStartedAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: TIME_ZONE })
     : null;
-  const columns = (draft ? 6 : 4) + (canSeeCost ? 1 : 0) + (editable ? 1 : 0);
+  const columns = (draft ? 6 : 4) + (canSeeCost ? 1 : 0) + (editable ? 1 : 0) + (swapped.length > 0 ? 1 : 0);
 
   const tabs: Array<{ id: CountFilter; label: string; count: number }> = [
     { id: "all", label: "Все", count: rows.length },
     { id: "diff", label: "С разницей", count: withDiff.length },
     { id: "todo", label: "Не посчитано", count: todo.length },
+    ...(swapped.length > 0 || filter === "swap" ? [{ id: "swap" as const, label: "Пересорт", count: swapped.length }] : []),
   ];
 
   return (
@@ -1056,6 +1083,7 @@ function CountLines({ lines, editable, draft, canSeeCost, flash, onChange, onRem
               <th className={cn(th, "text-right")}>Факт</th>
               <th className={cn(th, "text-right")}>Разница</th>
               {canSeeCost ? <th className={cn(th, "text-right")}>В деньгах</th> : null}
+              {swapped.length > 0 ? <th className={cn(th, "w-44")} /> : null}
               {editable ? <th className="w-10" /> : null}
             </tr>
           </thead>
@@ -1064,7 +1092,7 @@ function CountLines({ lines, editable, draft, canSeeCost, flash, onChange, onRem
             {lines.length > 0 && shown.length === 0 ? (
               <tr>
                 <td colSpan={columns} className="px-4 py-8 text-center text-sm text-muted-foreground">
-                  {filter === "todo" ? "Всё посчитано." : "Разницы нет."}
+                  {filter === "todo" ? "Всё посчитано." : filter === "swap" ? "Пересорта нет." : "Разницы нет."}
                 </td>
               </tr>
             ) : null}
@@ -1097,6 +1125,19 @@ function CountLines({ lines, editable, draft, canSeeCost, flash, onChange, onRem
                   {canSeeCost ? (
                     <td className={cn("px-3 py-2 text-right tabular-nums", tone(row.cost))}>
                       {row.cost === null || row.cost === 0 ? <span className="text-slate-300">—</span> : signed(Math.round(row.cost), formatAmount)}
+                    </td>
+                  ) : null}
+                  {swapped.length > 0 ? (
+                    <td className="px-3 py-2">
+                      {partners.has(line.variantId) ? (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-xs font-medium text-violet-700"
+                          title="Пересорт: по одному размеру не хватает, по другому лишнее. Проверьте, не перепутали ли размер при продаже или раскладке."
+                        >
+                          <Link2 className="size-3" />
+                          пересорт с {partners.get(line.variantId)?.join(", ")}
+                        </span>
+                      ) : null}
                     </td>
                   ) : null}
                   {editable ? <RemoveCell onRemove={() => onRemove(line.variantId)} label="Убрать строку" /> : null}

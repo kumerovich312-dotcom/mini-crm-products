@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Loader2, Pencil, SlidersHorizontal } from "lucide-react";
 
 import { StatusBadge } from "@/components/stock/documents-list";
+import { MinStockCell, stockTone } from "@/components/stock/min-stock-cell";
 import { DocumentKindLabel } from "@/components/stock/new-document";
 import { Button } from "@/components/ui/button";
 import {
@@ -80,6 +81,7 @@ export function ProductStockTab({
   const withVariants = data.variants.length > 1 || data.variants.some((variant) => variant.title);
   const total = data.variants.reduce((sum, variant) => sum + variant.total, 0);
   const firstPoint = points.find((point) => point.isMain && !point.archivedAt) ?? points.find((point) => !point.archivedAt);
+  const hasMinimums = data.variants.some((variant) => variant.min !== null);
 
   return (
     <div className="space-y-5">
@@ -120,6 +122,9 @@ export function ProductStockTab({
               ))}
               <th className="bg-slate-100/70 px-3 py-2.5 text-right">Всего</th>
               <th className="px-3 py-2.5 text-right">Резерв</th>
+              <th className="px-3 py-2.5 text-right" title="Минимальный остаток: на нём и ниже — «мало», пора заказать">
+                Мин.
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -155,11 +160,25 @@ export function ProductStockTab({
                     </td>
                   );
                 })}
-                <td className={cn("bg-slate-50/70 px-3 py-2 text-right font-semibold tabular-nums", variant.total === 0 && "text-red-600")}>
+                <td
+                  className={cn(
+                    "bg-slate-50/70 px-3 py-2 text-right font-semibold tabular-nums",
+                    stockTone(variant.total, variant.min, hasMinimums),
+                  )}
+                >
                   {fq(variant.total)}
                 </td>
                 <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
                   {variant.reserved ? fq(variant.reserved) : "—"}
+                </td>
+                <td className="px-3 py-1.5 text-right">
+                  <MinStockCell
+                    variantId={variant.variantId}
+                    value={variant.min}
+                    canEdit={data.canSetMin}
+                    label={variant.title || variant.sku}
+                    onSaved={() => void reload()}
+                  />
                 </td>
               </tr>
             ))}
@@ -176,8 +195,8 @@ export function ProductStockTab({
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold">Последние документы</h3>
-          <Link href="/dashboard/stock/documents" className="text-xs text-primary hover:underline">
-            Все документы склада
+          <Link href={`/dashboard/stock/documents?product=${productId}`} className="text-xs text-primary hover:underline">
+            Все документы по товару
           </Link>
         </div>
         {data.recent.length === 0 ? (

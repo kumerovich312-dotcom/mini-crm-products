@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { FileText, Search } from "lucide-react";
+import { FileText, Package, Search, X } from "lucide-react";
 
 import { DocumentKindLabel, NewDocumentMenu, useNewDocument } from "@/components/stock/new-document";
 import { Button } from "@/components/ui/button";
@@ -122,6 +122,23 @@ export function DocumentsList({ data }: { data: DocumentsPageData }) {
           ) : null}
         </div>
         <div className="flex flex-wrap gap-2 border-b p-3">
+          {data.product ? (
+            <span className="inline-flex h-10 items-center gap-2 rounded-md border border-primary/30 bg-primary/5 pl-3 pr-1 text-sm">
+              <Package className="size-4 text-primary" />
+              <Link href={`/dashboard/products/${data.product.id}/edit?tab=stock`} className="max-w-64 truncate font-medium hover:text-primary">
+                {data.product.name}
+              </Link>
+              <button
+                type="button"
+                onClick={() => setParam({ product: null })}
+                className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                aria-label="Показать документы по всем товарам"
+                title="Показать документы по всем товарам"
+              >
+                <X className="size-4" />
+              </button>
+            </span>
+          ) : null}
           <select
             className={cn(selectClassName, "w-48")}
             value={params.get("month") ?? ""}

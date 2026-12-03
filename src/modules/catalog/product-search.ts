@@ -26,7 +26,7 @@ export type ProductSearchFilters = {
   /** Categories whose name or code contains this text, with their subcategories (API and bot). */
   categoryText?: string | null;
   statuses?: ProductStatus[] | null;
-  /** available: > 0; plenty: > 3; low: 1–3; none: 0. */
+  /** available: > 0; plenty: > 3; low: at a variant's minimum, or 1–3 without minimums (stock_product_is_low); none: 0. */
   stock?: ProductStockFilter | null;
   /** Only what the bot and the public API may show: active, shown to the API, in stock. */
   publicOnly?: boolean;
@@ -131,7 +131,7 @@ export async function searchProductIds(
       where.push("p.stock > 3");
       break;
     case "low":
-      where.push("p.stock > 0 and p.stock <= 3");
+      where.push("stock_product_is_low(p.company_id, p.id, p.stock)");
       break;
     case "none":
       where.push("p.stock <= 0");

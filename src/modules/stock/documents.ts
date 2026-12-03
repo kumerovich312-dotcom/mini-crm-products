@@ -161,6 +161,8 @@ export type DocumentListFilters = {
   /** "2026-12". */
   month?: string | null;
   query?: string | null;
+  /** Only documents with this product (any of its variants): «Все документы по товару» from the card. */
+  productId?: string | null;
 };
 
 export const DOCUMENTS_PAGE_SIZE = 50;
@@ -180,6 +182,11 @@ function listWhere(companyId: string, filters: DocumentListFilters, withKind: bo
   if (filters.warehouseId) {
     const ref = add(filters.warehouseId);
     where.push(`(d.warehouse_id = ${ref} or d.to_warehouse_id = ${ref})`);
+  }
+  if (filters.productId) {
+    where.push(`exists (select 1 from stock_document_lines pl
+             join product_variants pv on pv.id = pl.variant_id and pv.company_id = pl.company_id
+             where pl.document_id = d.id and pl.company_id = d.company_id and pv.product_id = ${add(filters.productId)})`);
   }
   if (filters.month && /^\d{4}-\d{2}$/.test(filters.month)) {
     const ref = add(`${filters.month}-01`);

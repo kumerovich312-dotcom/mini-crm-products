@@ -3,7 +3,7 @@
 import { getCompany, listCategories } from "@/modules/catalog/queries";
 import { formatQuantity, parseQuantity, variantLabel } from "@/modules/catalog/variant-helpers";
 import { variantAxisOrder } from "@/modules/stock/documents";
-import { STOCK_PAGE_SIZE, listStockGrid, stockTotals } from "@/modules/stock/stock";
+import { STOCK_PAGE_SIZE, listMinimums, listStockGrid, stockTotals } from "@/modules/stock/stock";
 import {
   documentNumber,
   type DocumentKind,
@@ -43,6 +43,8 @@ export type StockPageData = {
   canDraft: boolean;
   canSeeCost: boolean;
   canManagePoints: boolean;
+  /** May change «Мин.». */
+  canSetMin: boolean;
   currency: string;
 };
 
@@ -75,6 +77,7 @@ export async function loadStockPage(input: StockPageInput): Promise<ActionResult
       canDraft: has(context, "stock.draft"),
       canSeeCost,
       canManagePoints: has(context, "stock.warehouses"),
+      canSetMin: has(context, "stock.min"),
       currency: company.currency,
     };
   });
@@ -92,6 +95,8 @@ export type ProductStockVariant = {
   byWarehouse: Record<string, number>;
   reserved: number;
   total: number;
+  /** «Мин.»; null — not set. */
+  min: number | null;
 };
 
 export type ProductStockDocument = {
@@ -115,6 +120,7 @@ export type ProductStockData = {
   canAdjust: boolean;
   canDraft: boolean;
   canSeeCost: boolean;
+  canSetMin: boolean;
 };
 
 export async function loadProductStock(productId: string): Promise<ActionResult<ProductStockData>> {
@@ -123,7 +129,7 @@ export async function loadProductStock(productId: string): Promise<ActionResult<
     if (typeof productId !== "string" || !UUID_PATTERN.test(productId)) throw new ActionError("Товар не найден.", 404);
     const canSeeCost = has(context, "stock.cost");
     const pool = getPool();
-    const [variants, balances, recent, warehouses, axes, company] = await Promise.all([
+    const [variants, balances, recent, warehouses, axes, company, minimums] = await Promise.all([
       pool.query<{ id: string; options: VariantOptions; sku: string; is_active: boolean }>(
         `select id, options, sku, is_active from product_variants
          where company_id = $1 and product_id = $2 order by sort_order, sku`,
@@ -164,6 +170,7 @@ export async function loadProductStock(productId: string): Promise<ActionResult<
       listWarehouses(context.companyId),
       variantAxisOrder(context.companyId),
       getCompany(context.companyId),
+      listMinimums(context.companyId, [productId]),
     ]);
     if (variants.rows.length === 0) throw new ActionError("Товар не найден.", 404);
 
@@ -204,6 +211,7 @@ export async function loadProductStock(productId: string): Promise<ActionResult<
           byWarehouse: acc?.byWarehouse ?? {},
           reserved: acc?.reserved ?? 0,
           total: Math.round((acc?.total ?? 0) * 1000) / 1000,
+          min: minimums.get(row.id) ?? null,
         };
       }),
       avgCost: canSeeCost && known > 0 ? Math.round((value / known) * 100) / 100 : null,
@@ -220,7 +228,70 @@ export async function loadProductStock(productId: string): Promise<ActionResult<
       canAdjust: has(context, "stock.adjust"),
       canDraft: has(context, "stock.draft"),
       canSeeCost,
+      canSetMin: has(context, "stock.min"),
     };
+  });
+}
+
+/**
+ * «Мин.» of one variant: at or below it the goods are «мало». Empty — no minimum (then «мало»
+ * is 1–3 pieces of the product in all); 0 — no warning.
+ */
+export async function setStockMinimum(input: {
+  variantId: string;
+  quantity: number | string | null;
+}): Promise<ActionResult<{ min: number | null }>> {
+  return runAction("Stock minimum error", async () => {
+    const context = await requirePermission("stock.min");
+    if (typeof input?.variantId !== "string" || !UUID_PATTERN.test(input.variantId)) throw new ActionError("Товар не найден.", 404);
+    const text = input.quantity === null || input.quantity === undefined ? "" : String(input.quantity).trim();
+    const min = text === "" ? null : parseQuantity(text);
+    if (text !== "" && min === null) throw new ActionError("Минимум — число 0 или больше, до 3 знаков после запятой.");
+
+    return withTransaction(async (client) => {
+      const variant = await client.query<{ product_id: string; product_name: string; options: VariantOptions; sku: string }>(
+        `select v.product_id, p.name as product_name, v.options, v.sku
+         from product_variants v join products p on p.id = v.product_id and p.company_id = v.company_id
+         where v.company_id = $1 and v.id = $2
+         for update of v`,
+        [context.companyId, input.variantId],
+      );
+      const row = variant.rows[0];
+      if (!row) throw new ActionError("Товар не найден.", 404);
+      const current = await client.query<{ quantity: number }>(
+        "select quantity from stock_minimums where company_id = $1 and variant_id = $2",
+        [context.companyId, input.variantId],
+      );
+      const before = current.rows[0] ? Number(current.rows[0].quantity) : null;
+      if (before === min) return { min };
+
+      if (min === null) {
+        await client.query("delete from stock_minimums where company_id = $1 and variant_id = $2", [context.companyId, input.variantId]);
+      } else {
+        await client.query(
+          `insert into stock_minimums (company_id, variant_id, quantity, updated_by)
+           values ($1, $2, $3, $4)
+           on conflict (company_id, variant_id) do update
+             set quantity = excluded.quantity, updated_at = now(), updated_by = excluded.updated_by`,
+          [context.companyId, input.variantId, min, context.userId],
+        );
+      }
+      const axes = await variantAxisOrder(context.companyId, client);
+      const title = variantLabel(row.options ?? {}, axes);
+      const shown = (value: number | null) => (value === null ? "не задан" : `${formatQuantity(value)} шт`);
+      await recordAudit(
+        context,
+        {
+          action: "stock.min",
+          entityType: "product",
+          entityId: row.product_id,
+          summary: `Минимальный остаток: ${row.product_name}${title ? ` · ${title}` : ""} — ${shown(before)} → ${shown(min)}`,
+          details: { sku: row.sku, changes: { min: { from: before, to: min } } },
+        },
+        client,
+      );
+      return { min };
+    });
   });
 }
 
