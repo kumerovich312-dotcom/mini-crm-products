@@ -372,7 +372,11 @@ export async function setTimesheetDay(input: { employeeId: string; date: string;
 // Schemes
 // ---------------------------------------------------------------------------
 
-async function schemeForm(context: CompanyContext, ledger: Ledger, employee: { id: string; fullName: string; warehouseId: string | null }): Promise<SchemeFormData> {
+async function schemeForm(
+  context: CompanyContext,
+  ledger: Ledger,
+  employee: { id: string; fullName: string; warehouseId: string | null; userId: string | null },
+): Promise<SchemeFormData> {
   const { companyId } = context;
   const [warehouses, categories] = await Promise.all([listWarehouses(companyId), revenueCategories(companyId)]);
   const list = ledger.schemes.get(employee.id) ?? [];
@@ -393,6 +397,7 @@ async function schemeForm(context: CompanyContext, ledger: Ledger, employee: { i
     categories: visible.map((category) => ({ id: category.id, name: category.name })),
     defaultCategoryId: (visible.find((category) => category.name.toLowerCase() === "выручка магазина") ?? visible[0])?.id ?? null,
     defaultPointId: employee.warehouseId,
+    hasLogin: Boolean(employee.userId),
     lastClosed: ledger.lastClosed,
   };
 }
@@ -438,11 +443,14 @@ function optionalAmount(value: unknown, label: string): number | null {
   return amount;
 }
 
-function schemeText(scheme: Pick<Scheme, "monthly" | "dayRate" | "percent" | "percentBase" | "percentPointName" | "pieces" | "advance">): string {
+function schemeText(
+  scheme: Pick<Scheme, "monthly" | "dayRate" | "percent" | "percentBase" | "percentPointName" | "salesPercent" | "salesBase" | "pieces" | "advance">,
+): string {
   const parts = [
     scheme.monthly ? `оклад ${sum(scheme.monthly)}` : null,
     scheme.dayRate ? `${sum(scheme.dayRate)} за выход` : null,
     scheme.percent ? `${sum(scheme.percent)}% выручки ${scheme.percentBase === "point" ? `«${scheme.percentPointName ?? "точки"}» в дни выходов` : "всех точек"}` : null,
+    scheme.salesPercent ? `${sum(scheme.salesPercent)}% ${scheme.salesBase === "margin" ? "от наценки своих продаж" : "от своих продаж"}` : null,
     ...scheme.pieces.map((piece) => `${piece.name} — ${sum(piece.rate)}`),
     scheme.advance ? `аванс ${sum(scheme.advance)}` : null,
   ].filter(Boolean);
@@ -462,6 +470,10 @@ export async function saveScheme(input: SchemeInput): Promise<ActionResult<{ val
     const percent = percentText ? parsePercent(percentText) : null;
     if (percentText && percent === null) throw new ActionError("Процент: число от 0,01 до 100.");
     const percentBase: "point" | "all" | null = percent === null ? null : input.percentBase === "all" ? "all" : "point";
+    const salesText = String(input.salesPercent ?? "").trim();
+    const salesPercent = salesText ? parsePercent(salesText) : null;
+    if (salesText && salesPercent === null) throw new ActionError("Процент от своих продаж: число от 0,01 до 100.");
+    const salesBase: "amount" | "margin" | null = salesPercent === null ? null : input.salesBase === "margin" ? "margin" : "amount";
     const pieces: Array<{ name: string; rate: number }> = [];
     for (const piece of Array.isArray(input.pieces) ? input.pieces : []) {
       const name = cleanText(piece?.name, "Сдельная работа", 80);
@@ -474,7 +486,7 @@ export async function saveScheme(input: SchemeInput): Promise<ActionResult<{ val
       pieces.push({ name, rate });
     }
     if (pieces.length > 20) throw new ActionError("Сдельно: не больше 20 работ.");
-    if (!monthly && !dayRate && !percent && pieces.length === 0) {
+    if (!monthly && !dayRate && !percent && !salesPercent && pieces.length === 0) {
       throw new ActionError("Выберите хотя бы одну часть: оклад, за выход, процент или сдельно.");
     }
     const today = todayInAppZone();
@@ -514,19 +526,33 @@ export async function saveScheme(input: SchemeInput): Promise<ActionResult<{ val
       if (existing) {
         await client.query(
           `update salary_schemes set monthly = $3, day_rate = $4, percent = $5, percent_base = $6, percent_point_id = $7,
-                  percent_category_id = $8, advance = $9, updated_by = $10
+                  percent_category_id = $8, sales_percent = $9, sales_base = $10, advance = $11, updated_by = $12
            where company_id = $1 and id = $2`,
-          [companyId, existing.id, monthly, dayRate, percent, percentBase, pointId, categoryId, advance, context.userId],
+          [companyId, existing.id, monthly, dayRate, percent, percentBase, pointId, categoryId, salesPercent, salesBase, advance, context.userId],
         );
         await client.query("delete from salary_scheme_pieces where company_id = $1 and scheme_id = $2", [companyId, existing.id]);
         schemeId = existing.id;
       } else {
         const created = await client.query<{ id: string }>(
           `insert into salary_schemes (company_id, employee_id, valid_from, monthly, day_rate, percent, percent_base, percent_point_id,
-                                       percent_category_id, advance, updated_by)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                                       percent_category_id, sales_percent, sales_base, advance, updated_by)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
            returning id`,
-          [companyId, employeeId, `${input.validFrom}-01`, monthly, dayRate, percent, percentBase, pointId, categoryId, advance, context.userId],
+          [
+            companyId,
+            employeeId,
+            `${input.validFrom}-01`,
+            monthly,
+            dayRate,
+            percent,
+            percentBase,
+            pointId,
+            categoryId,
+            salesPercent,
+            salesBase,
+            advance,
+            context.userId,
+          ],
         );
         schemeId = created.rows[0].id;
       }
@@ -536,7 +562,7 @@ export async function saveScheme(input: SchemeInput): Promise<ActionResult<{ val
           [companyId, schemeId, piece.name, piece.rate, index],
         );
       }
-      const after = { monthly, dayRate, percent, percentBase, percentPointName: pointName, pieces, advance };
+      const after = { monthly, dayRate, percent, percentBase, percentPointName: pointName, salesPercent, salesBase, pieces, advance };
       await recordAudit(
         context,
         {
@@ -554,11 +580,13 @@ export async function saveScheme(input: SchemeInput): Promise<ActionResult<{ val
                   percent: before.percent,
                   percentBase: before.percentBase,
                   point: before.percentPointName,
+                  salesPercent: before.salesPercent,
+                  salesBase: before.salesBase,
                   pieces: before.pieces,
                   advance: before.advance,
                 }
               : null,
-            after: { monthly, dayRate, percent, percentBase, point: pointName, pieces, advance },
+            after: { monthly, dayRate, percent, percentBase, point: pointName, salesPercent, salesBase, pieces, advance },
           },
         },
         client,

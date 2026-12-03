@@ -34,6 +34,9 @@ export type PieceRate = { name: string; rate: number };
 
 export type PercentBase = "point" | "all";
 
+/** «Процент от своих продаж»: of the sum of the sales, or of the sales minus their purchase cost. */
+export type SalesBase = "amount" | "margin";
+
 export type Scheme = {
   id: string;
   /** "2026-12" */
@@ -46,12 +49,14 @@ export type Scheme = {
   percentPointName: string | null;
   percentCategoryId: string | null;
   percentCategoryName: string | null;
+  salesPercent: number | null;
+  salesBase: SalesBase | null;
   advance: number | null;
   pieces: PieceRate[];
 };
 
 /** A coloured chip of «Как платим»: оклад, за выход, процент, сдельно. */
-export type SchemeChip = { tone: "monthly" | "day" | "percent" | "piece"; text: string };
+export type SchemeChip = { tone: "monthly" | "day" | "percent" | "sales" | "piece"; text: string };
 
 export type DaySummary = {
   /** Days of the month. */
@@ -67,7 +72,7 @@ export type DaySummary = {
   vacation: number;
 };
 
-export type CalcLineKind = "monthly" | "day" | "percent" | "bonus" | "fine" | "piece" | "correction";
+export type CalcLineKind = "monthly" | "day" | "percent" | "sales" | "bonus" | "fine" | "piece" | "correction";
 
 /** A line of the calculation with its explanation. */
 export type CalcLine = {
@@ -75,9 +80,11 @@ export type CalcLine = {
   kind: CalcLineKind;
   title: string;
   detail: string | null;
-  /** Where the figure comes from: the cash shifts or the cash book. */
-  source: "shifts" | "cash" | null;
+  /** Where the figure comes from: the cash shifts, the cash book or the sales. */
+  source: "shifts" | "cash" | "sales" | null;
   amount: number;
+  /** What the base is made of: «148 чеков в кассе — 241 000». */
+  breakdown?: Array<{ label: string; amount: number }>;
   /** A line added by hand (премия, штраф, сдельно, поправка): it can be removed while the month is open. */
   lineId?: string | null;
 };
@@ -183,6 +190,8 @@ export type SchemeFormData = {
   categories: Array<{ id: string; name: string }>;
   defaultCategoryId: string | null;
   defaultPointId: string | null;
+  /** The employee logs in: without a login there are no own sales. */
+  hasLogin: boolean;
   /** Months already closed: «ноябрь закрыт». */
   lastClosed: MonthKey | null;
 };
@@ -211,6 +220,9 @@ export type SchemeInput = {
   percentBase: PercentBase;
   percentPointId: string | null;
   percentCategoryId: string | null;
+  /** As typed; empty — the part is off. */
+  salesPercent: string;
+  salesBase: SalesBase;
   pieces: Array<{ name: string; rate: string }>;
   advance: string;
 };

@@ -36,6 +36,7 @@ import {
 } from "@/modules/money/operations";
 import { listDesks, placeAccount, placeSummaries, todayTotals } from "@/modules/money/places";
 import { buildForm, debtSummary, deskPlace, lockAccount, placeOf, pointShift, shiftOf, type Place } from "@/modules/money/posting";
+import { profitReport } from "@/modules/money/profit";
 import { monthReport, reportMonths } from "@/modules/money/report";
 import { cashMethodId, listMethods, listMoneyCategories } from "@/modules/money/settings";
 import { readOpenShift, shiftSummary } from "@/modules/money/shifts";
@@ -196,13 +197,14 @@ export async function loadReport(month?: string | null): Promise<ActionResult<Re
     const today = todayInAppZone();
     const { companyId } = context;
     const picked = typeof month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : today.slice(0, 7);
-    const [company, months, report, debt] = await Promise.all([
+    const [company, months, report, profit, debt] = await Promise.all([
       getCompany(companyId),
       reportMonths(companyId, today.slice(0, 7)),
       monthReport(companyId, picked),
+      profitReport(companyId, picked),
       reportDebt(context, today),
     ]);
-    return { currency: company.currency, today, months, report, debt };
+    return { currency: company.currency, today, months, report, profit, debt };
   });
 }
 

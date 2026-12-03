@@ -2,7 +2,8 @@
 // No "use server": the payroll actions call these.
 //
 // A month is calculated from the employee's scheme in force that month, the timesheet (days set by hand
-// over the cash shifts the employee opened), the revenue in the cash book and the lines added by hand.
+// over the cash shifts the employee opened), the revenue in the cash book, the employee's own sales
+// and the lines added by hand.
 // A closed month is not calculated again: its figures come from payroll_statements. What was paid is
 // always live — a cancelled payout operation stops counting. What is left unpaid carries over.
 
@@ -12,6 +13,7 @@ import { APP_TIME_ZONE } from "@/lib/dates";
 import { getPool } from "@/lib/db/pool";
 import { formatAmount } from "@/lib/money";
 import { incomeByDay, operationStates, shiftDaysOf } from "@/modules/money/payouts";
+import { staffSales, type StaffSalesRow } from "@/modules/orders/staff-sales";
 import { listEmployees } from "@/modules/staff/queries";
 import type { EmployeeRow } from "@/modules/staff/types";
 import {
@@ -55,6 +57,8 @@ type SchemeRow = {
   point_name: string | null;
   percent_category_id: string | null;
   category_name: string | null;
+  sales_percent: number | null;
+  sales_base: "amount" | "margin" | null;
   advance: number | null;
   pieces: Array<{ name: string; rate: number }>;
 };
@@ -63,7 +67,7 @@ type SchemeRow = {
 export async function listSchemes(runner: Runner, companyId: string, employeeId?: string): Promise<Map<string, Scheme[]>> {
   const result = await runner.query<SchemeRow>(
     `select s.id, s.employee_id, to_char(s.valid_from, 'YYYY-MM') as valid_from, s.monthly, s.day_rate, s.percent, s.percent_base,
-            s.percent_point_id, w.name as point_name, s.percent_category_id, c.name as category_name, s.advance,
+            s.percent_point_id, w.name as point_name, s.percent_category_id, c.name as category_name, s.sales_percent, s.sales_base, s.advance,
             coalesce((select json_agg(json_build_object('name', p.name, 'rate', p.rate) order by p.sort_order, p.name)
                       from salary_scheme_pieces p where p.company_id = s.company_id and p.scheme_id = s.id), '[]'::json) as pieces
      from salary_schemes s
@@ -87,6 +91,8 @@ export async function listSchemes(runner: Runner, companyId: string, employeeId?
       percentPointName: row.point_name,
       percentCategoryId: row.percent_category_id,
       percentCategoryName: row.category_name,
+      salesPercent: row.sales_percent,
+      salesBase: row.sales_base,
       advance: row.advance,
       pieces: row.pieces.map((piece) => ({ name: piece.name, rate: Number(piece.rate) })),
     });
@@ -286,6 +292,9 @@ export function schemeChips(scheme: Scheme | null): SchemeChip[] {
   if (scheme.monthly) chips.push({ tone: "monthly", text: `оклад ${fmt(scheme.monthly)}` });
   if (scheme.dayRate) chips.push({ tone: "day", text: `${fmt(scheme.dayRate)} за выход` });
   if (scheme.percent) chips.push({ tone: "percent", text: `${fmt(scheme.percent)}% выручки ${scheme.percentBase === "point" ? "точки" : "всех точек"}` });
+  if (scheme.salesPercent) {
+    chips.push({ tone: "sales", text: `${fmt(scheme.salesPercent)}% ${scheme.salesBase === "margin" ? "наценки своих продаж" : "своих продаж"}` });
+  }
   if (scheme.pieces.length === 1) chips.push({ tone: "piece", text: `${scheme.pieces[0].name} — ${fmt(scheme.pieces[0].rate)}` });
   else if (scheme.pieces.length > 1) chips.push({ tone: "piece", text: `сдельно: ${scheme.pieces.length} ${plural(scheme.pieces.length, "работа", "работы", "работ")}` });
   return chips;
@@ -353,12 +362,54 @@ function manualLine(row: LineRow): CalcLine {
   };
 }
 
+/** Own sales by "userId|month". */
+export type StaffSales = Map<string, StaffSalesRow[]>;
+
+/** «3% от своих продаж»: till receipts and online orders of the employee, less goods brought back from them. */
+function salesLine(employee: EmployeeRow, percent: number, base: "amount" | "margin", month: MonthKey, sales: StaffSales, unit: string): CalcLine {
+  const margin = base === "margin";
+  const title = `${fmt(percent)}% от ${margin ? "наценки своих продаж" : "своих продаж"}`;
+  if (!employee.userId) {
+    return { key: "sales", kind: "sales", title, detail: "у сотрудника нет входа в систему — своих продаж нет", source: "sales", amount: 0 };
+  }
+  const rows = sales.get(`${employee.userId}|${month}`) ?? [];
+  const of = (kind: StaffSalesRow["kind"]) => rows.find((row) => row.kind === kind) ?? null;
+  const value = (row: StaffSalesRow | null) => (row ? (margin ? row.margin : row.amount) : 0);
+  const shop = of("shop");
+  const online = of("online");
+  const back = of("return");
+  const total = round2(value(shop) + value(online) - value(back));
+  const breakdown: Array<{ label: string; amount: number }> = [];
+  if (shop) breakdown.push({ label: `${shop.count} ${plural(shop.count, "чек", "чека", "чеков")} в кассе`, amount: value(shop) });
+  if (online) breakdown.push({ label: `${online.count} ${plural(online.count, "онлайн-заказ", "онлайн-заказа", "онлайн-заказов")}`, amount: value(online) });
+  if (back) breakdown.push({ label: `${back.count} ${plural(back.count, "возврат", "возврата", "возвратов")} по своим продажам`, amount: -value(back) });
+
+  let detail: string;
+  if (rows.length === 0) detail = "продаж за месяц нет";
+  else if (margin) {
+    const noCost = round2((shop?.noCostAmount ?? 0) + (online?.noCostAmount ?? 0) - (back?.noCostAmount ?? 0));
+    detail = `наценка — продажи минус закупочная цена: ${fmt(total)} ${unit}${noCost > 0 ? `; проданное без закупочной цены (${fmt(noCost)}) не вошло` : ""}`;
+  } else {
+    const sold = round2((shop?.amount ?? 0) + (online?.amount ?? 0));
+    detail = back ? `продажи ${fmt(sold)} ${unit} − возвраты ${fmt(back.amount)} = ${fmt(total)}` : `продажи ${fmt(total)} ${unit}`;
+  }
+  return {
+    key: "sales",
+    kind: "sales",
+    title,
+    detail,
+    source: "sales",
+    amount: Math.round((total * percent) / 100),
+    ...(breakdown.length > 0 ? { breakdown } : {}),
+  };
+}
+
 /** The calculation of one open month. */
 export function calculate(
   employee: EmployeeRow,
   scheme: Scheme | null,
   month: MonthKey,
-  inputs: DayInputs & { revenue: Revenue; lines: LineRow[]; unit: string },
+  inputs: DayInputs & { revenue: Revenue; sales: StaffSales; lines: LineRow[]; unit: string },
 ): StatementDetails {
   const { cells, summary } = dayCells(employee, month, inputs);
   const lines: CalcLine[] = [];
@@ -415,6 +466,7 @@ export function calculate(
     }
     lines.push({ key: "percent", kind: "percent", title, detail, source: "cash", amount: Math.round((base * scheme.percent) / 100) });
   }
+  if (scheme?.salesPercent) lines.push(salesLine(employee, scheme.salesPercent, scheme.salesBase ?? "amount", month, inputs.sales, unit));
   for (const row of inputs.lines) {
     if (row.employee_id === employee.id && row.month === month) lines.push(manualLine(row));
   }
@@ -509,12 +561,21 @@ export async function buildLedger(companyId: string, today: string, unit: string
         .filter((id): id is string => Boolean(id)),
     ),
   ];
-  const [manual, shiftRows, revenueRows, lines] = await Promise.all([
+  const sellers = employeesList
+    .filter((employee) => employee.userId && (schemes.get(employee.id) ?? []).some((scheme) => scheme.salesPercent))
+    .map((employee) => employee.userId as string);
+  const [manual, shiftRows, revenueRows, salesRows, lines] = await Promise.all([
     manualDays(runner, companyId, from, to),
     shiftDaysOf(runner, companyId, users, from, to),
     incomeByDay(runner, companyId, categories, from, to),
+    staffSales(runner, companyId, sellers, from, to),
     linesFrom(runner, companyId, openMonths[0] ?? current),
   ]);
+  const sales: StaffSales = new Map();
+  for (const row of salesRows) {
+    const key = `${row.userId}|${row.month}`;
+    sales.set(key, [...(sales.get(key) ?? []), row]);
+  }
   const shifts = new Map<string, Set<string>>();
   for (const row of shiftRows) {
     const set = shifts.get(row.userId) ?? new Set<string>();
@@ -549,7 +610,7 @@ export async function buildLedger(companyId: string, today: string, unit: string
         const scheme = schemeAt(schemes.get(employee.id), month);
         const hasLines = lines.some((line) => line.employee_id === employee.id && line.month === month);
         if (!(scheme && employedInMonth(employee, month)) && !hasLines) continue;
-        details.set(employee.id, calculate(employee, scheme, month, { ...dayInputs, revenue, lines, unit }));
+        details.set(employee.id, calculate(employee, scheme, month, { ...dayInputs, revenue, sales, lines, unit }));
       }
     }
     // Those only paid or owed this month are listed too.

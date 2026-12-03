@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { cn } from "@/lib/utils";
 import { deleteScheme, saveScheme } from "@/modules/payroll/payroll.actions";
-import { monthLower, monthName, monthSince, previousMonth, type SalaryTabData, type SchemeFormData } from "@/modules/payroll/types";
+import { monthLower, monthName, monthSince, previousMonth, type SalaryTabData, type SalesBase, type SchemeFormData } from "@/modules/payroll/types";
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -91,6 +91,9 @@ export function SchemeDialog({ form, unit, onClose, onSaved }: { form: SchemeFor
   const [percentBase, setPercentBase] = useState<"point" | "all">(base?.percentBase ?? "point");
   const [pointId, setPointId] = useState(base?.percentPointId ?? form.defaultPointId ?? form.points[0]?.id ?? "");
   const [categoryId, setCategoryId] = useState(base?.percentCategoryId ?? form.defaultCategoryId ?? "");
+  const [useSales, setUseSales] = useState(Boolean(base?.salesPercent));
+  const [salesPercent, setSalesPercent] = useState(base?.salesPercent ? String(base.salesPercent).replace(".", ",") : "");
+  const [salesBase, setSalesBase] = useState<SalesBase>(base?.salesBase ?? "amount");
   const [usePieces, setUsePieces] = useState(Boolean(base?.pieces.length));
   const [pieces, setPieces] = useState<Array<{ name: string; rate: string }>>(
     base?.pieces.length ? base.pieces.map((piece) => ({ name: piece.name, rate: amountText(piece.rate) })) : [{ name: "", rate: "" }],
@@ -101,8 +104,15 @@ export function SchemeDialog({ form, unit, onClose, onSaved }: { form: SchemeFor
 
   const existingFrom = base && base.validFrom === validFrom ? base.validFrom : null;
   const example =
-    (useMonthly ? typed(monthly) : 0) + (useDay ? typed(dayRate) * 24 : 0) + (usePercent ? (typed(percent) * 1_000_000) / 100 : 0);
-  const exampleParts = [useDay ? "24 выхода" : null, usePercent ? "1 млн выручки" : null].filter(Boolean);
+    (useMonthly ? typed(monthly) : 0) +
+    (useDay ? typed(dayRate) * 24 : 0) +
+    (usePercent ? (typed(percent) * 1_000_000) / 100 : 0) +
+    (useSales ? (typed(salesPercent) * 300_000) / 100 : 0);
+  const exampleParts = [
+    useDay ? "24 выхода" : null,
+    usePercent ? "1 млн выручки" : null,
+    useSales ? (salesBase === "margin" ? "300 тыс. наценки своих продаж" : "300 тыс. своих продаж") : null,
+  ].filter(Boolean);
   const earliest = form.months[0];
 
   function submit() {
@@ -117,6 +127,8 @@ export function SchemeDialog({ form, unit, onClose, onSaved }: { form: SchemeFor
         percentBase,
         percentPointId: percentBase === "point" ? pointId : null,
         percentCategoryId: categoryId || null,
+        salesPercent: useSales ? salesPercent : "",
+        salesBase,
         pieces: usePieces ? pieces : [],
         advance,
       });
@@ -196,7 +208,56 @@ export function SchemeDialog({ form, unit, onClose, onSaved }: { form: SchemeFor
                 ))}
               </select>
             </label>
-            <p className="w-full text-xs text-muted-foreground">«Всех точек за месяц» — например, для менеджера. Процент от своих продаж появится с заказами.</p>
+            <p className="w-full text-xs text-muted-foreground">«Всех точек за месяц» — например, для менеджера.</p>
+          </Part>
+          <Part
+            on={useSales}
+            onToggle={() => setUseSales(!useSales)}
+            title="Процент от своих продаж"
+            hint="чеки в кассе под входом сотрудника и онлайн-заказы, где он менеджер; возвраты по ним вычитаются"
+          >
+            <UnitInput value={salesPercent} onChange={setSalesPercent} unit="%" label="Процент от своих продаж" width="w-24" autoFocus />
+            <div className="grid w-full gap-2 sm:grid-cols-2" role="radiogroup" aria-label="От чего процент">
+              {(
+                [
+                  ["amount", "от суммы продаж", "сумма чеков и заказов после скидок, без доставки"],
+                  ["margin", "от наценки", "продажа минус закупочная цена; проданное без закупочной цены не входит"],
+                ] as const
+              ).map(([value, label, note]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={salesBase === value}
+                  onClick={() => setSalesBase(value)}
+                  className={cn(
+                    "flex gap-2.5 rounded-lg border bg-white p-2.5 text-left",
+                    salesBase === value ? "border-primary ring-1 ring-primary/30" : "border-border hover:border-slate-300",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
+                      salesBase === value ? "border-primary" : "border-slate-300",
+                    )}
+                  >
+                    {salesBase === value ? <span className="size-2 rounded-full bg-primary" /> : null}
+                  </span>
+                  <span>
+                    <b className="block text-[13px] font-semibold">{label}</b>
+                    <span className="block text-xs text-muted-foreground">{note}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+            <p className="w-full text-xs text-muted-foreground">
+              Продажа считается в месяце, когда товар отдали покупателю. Возврат уменьшает процент в месяце возврата.
+            </p>
+            {!form.hasLogin ? (
+              <p className="w-full rounded-md bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
+                У сотрудника нет входа в систему — продажи под ним не пробить, процент будет 0. Пригласите его в «Сотрудниках».
+              </p>
+            ) : null}
           </Part>
           <Part
             on={usePieces}
@@ -342,7 +403,7 @@ export function SalaryTab({ employeeId, data }: { employeeId: string; data: Sala
           </p>
         ) : (
           <p className="text-sm text-muted-foreground">
-            Схемы оплаты нет — сотрудник не попадает в «Зарплату». Задайте оклад, оплату за выход, процент от выручки или сдельную работу.
+            Схемы оплаты нет — сотрудник не попадает в «Зарплату». Задайте оклад, оплату за выход, процент от выручки или своих продаж, сдельную работу.
           </p>
         )}
       </div>

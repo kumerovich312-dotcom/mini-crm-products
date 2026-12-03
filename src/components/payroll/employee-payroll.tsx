@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { Fragment, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, Gift, Loader2, Minus, Pencil, Plus, Printer, Undo2, Wallet, X } from "lucide-react";
@@ -324,13 +324,27 @@ export function EmployeePayroll({ data }: { data: EmployeePayrollData }) {
                       <span
                         className={cn(
                           "ml-1.5 inline-flex rounded px-1.5 py-px text-[11px] font-semibold",
-                          line.source === "shifts" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600",
+                          line.source === "shifts"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : line.source === "sales"
+                              ? "bg-sky-50 text-sky-700"
+                              : "bg-slate-100 text-slate-600",
                         )}
                       >
-                        {line.source === "shifts" ? "из смен" : "из кассы"}
+                        {line.source === "shifts" ? "из смен" : line.source === "sales" ? "из продаж" : "из кассы"}
                       </span>
                     ) : null}
                   </small>
+                ) : null}
+                {line.breakdown?.length ? (
+                  <div className="mt-1.5 grid max-w-sm grid-cols-[1fr_auto] gap-x-6 gap-y-0.5 text-xs text-muted-foreground">
+                    {line.breakdown.map((item) => (
+                      <Fragment key={item.label}>
+                        <span>{item.label}</span>
+                        <span className="text-right tabular-nums">{item.amount < 0 ? `−${money(-item.amount)}` : money(item.amount)}</span>
+                      </Fragment>
+                    ))}
+                  </div>
                 ) : null}
               </div>
               <div className="flex items-center gap-2">

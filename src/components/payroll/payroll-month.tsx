@@ -32,7 +32,7 @@ export function PayrollMonth({ data }: { data: PayrollMonthData }) {
       ? `${name} закрыт${data.closed ? ` ${printedAt(data.closed.at)} · ${data.closed.byName}` : ""}: суммы не меняются, долг можно выплатить`
       : data.status === "open"
         ? `${name} не закрыт: табель, премии и штрафы ещё можно поправить`
-        : `${name} идёт: суммы растут вместе со сменами и выручкой`;
+        : `${name} идёт: суммы растут вместе со сменами, выручкой и продажами`;
 
   const done = (text: string) => {
     setDialog(null);

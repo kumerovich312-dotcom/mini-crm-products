@@ -7,8 +7,8 @@ import { loadReport } from "@/modules/money/money.actions";
 
 export const dynamic = "force-dynamic";
 
-export default async function MoneyReportPage({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
-  const { month } = await searchParams;
+export default async function MoneyReportPage({ searchParams }: { searchParams: Promise<{ month?: string; tab?: string }> }) {
+  const { month, tab } = await searchParams;
   const result = await loadReport(month);
   if (!result.ok) {
     return (
@@ -18,5 +18,5 @@ export default async function MoneyReportPage({ searchParams }: { searchParams: 
       </>
     );
   }
-  return <ReportPage data={result.data} />;
+  return <ReportPage data={result.data} tab={tab === "money" ? "money" : "profit"} />;
 }

@@ -344,6 +344,46 @@ export type MonthReport = {
   expenseByPlace: Record<MoneyPlace, number>;
 };
 
+export type ProfitLine = { key: string; name: string; amount: number };
+
+/** What the business earned on what it sold in a month. See modules/money/profit.ts. */
+export type ProfitReport = {
+  month: string;
+  /** Orders and receipts whose goods left a point in the month. */
+  sales: number;
+  salesCount: number;
+  /** Goods brought back in the month, at what they cost in the order. */
+  returns: number;
+  returnsCount: number;
+  /** «Выручка магазина» entered by hand in «Операции», with no receipt or order: its cost is unknown. */
+  manualSales: number;
+  manualSalesCount: number;
+  revenue: number;
+  /** Cost of goods sold, less the cost of goods brought back. */
+  cost: number;
+  gross: number;
+  expenses: number;
+  expenseLines: ProfitLine[];
+  /** Write-offs and counts at cost: plus — lost, minus — found more. */
+  losses: number;
+  lossLines: ProfitLine[];
+  otherIncome: number;
+  otherIncomeLines: ProfitLine[];
+  profit: number;
+  /** Sold lines with no cost: profit on them is overstated by their revenue. */
+  noCost: {
+    lines: number;
+    revenue: number;
+    /** The first 50 variants by revenue; `more` — how many are left out. */
+    items: Array<{ key: string; name: string; label: string | null; quantity: number; revenue: number }>;
+    more: number;
+  };
+  /** Tills by point; online orders together. */
+  byPlace: Array<{ key: string; name: string; note: string; revenue: number; gross: number | null; count: number }>;
+  /** Up to 10 products by gross profit. */
+  topGoods: Array<{ key: string; name: string; quantity: number; revenue: number; gross: number; noCost: boolean }>;
+};
+
 // ---------------------------------------------------------------------------
 // Pages
 // ---------------------------------------------------------------------------
@@ -406,6 +446,7 @@ export type ReportPageData = {
   today: string;
   months: string[];
   report: MonthReport;
+  profit: ProfitReport;
   debt: number | null;
 };
 

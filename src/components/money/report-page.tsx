@@ -2,11 +2,12 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Download, Info, Loader2 } from "lucide-react";
+import { Download, Loader2 } from "lucide-react";
 
 import { downloadBlob, writeWorkbook } from "@/components/import/import-files";
 import { PLACE_DOT, money, monthGenitive, monthLabel } from "@/components/money/money-parts";
 import { PageHeader } from "@/components/page-header";
+import { ProfitView } from "@/components/money/profit-view";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { selectClassName } from "@/components/ui/select-style";
@@ -30,7 +31,10 @@ function Bars({ lines, tone, byMethod }: { lines: ReportLine[]; tone: string; by
           <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
             <i
               className={cn("block h-full rounded-full", byMethod && line.place ? PLACE_DOT[line.place] : tone)}
-              style={{ width: `${Math.max(2, (Math.abs(line.amount) / max) * 100)}%`, opacity: byMethod ? 0.75 : 1 }}
+              style={{
+                width: `${Math.max(2, (Math.abs(line.amount) / max) * 100)}%`,
+                opacity: byMethod ? 0.75 : 1,
+              }}
             />
           </div>
           <span className="w-24 text-right font-semibold tabular-nums">{money(line.amount)}</span>
@@ -53,12 +57,47 @@ function PlaceLine({ values }: { values: Record<MoneyPlace, number> }) {
   );
 }
 
-export function ReportPage({ data }: { data: ReportPageData }) {
+export type ReportTab = "profit" | "money";
+
+function Seg<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: T;
+  options: Array<[T, string]>;
+  onChange: (value: T) => void;
+  label: string;
+}) {
+  return (
+    <div className="inline-flex rounded-lg border bg-slate-50 p-1" role="tablist" aria-label={label}>
+      {options.map(([id, text]) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={value === id}
+          onClick={() => onChange(id)}
+          className={cn(
+            "rounded-md px-3 py-1 text-sm transition-colors",
+            value === id ? "bg-white font-semibold text-primary shadow-sm" : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function ReportPage({ data, tab: initialTab }: { data: ReportPageData; tab: ReportTab }) {
   const router = useRouter();
   const unit = currencyLabel(data.currency);
+  const [tab, setTab] = useState<ReportTab>(initialTab);
   const [view, setView] = useState<"categories" | "methods">("categories");
   const [exporting, startExport] = useTransition();
-  const { report } = data;
+  const { report, profit } = data;
   const result = report.income - report.expense;
   const current = data.today.slice(0, 7);
   const recent = data.months.slice(0, 3).reverse();
@@ -69,7 +108,13 @@ export function ReportPage({ data }: { data: ReportPageData }) {
       : `за ${monthLabel(report.month, data.today).toLowerCase()}`;
 
   function open(month: string) {
-    router.push(`/dashboard/money/report?month=${month}`);
+    router.push(`/dashboard/money/report?month=${month}${tab === "money" ? "&tab=money" : ""}`);
+  }
+
+  function switchTab(next: ReportTab) {
+    setTab(next);
+    // Keeps the tab on reload and in the link without asking the server again.
+    window.history.replaceState(null, "", `/dashboard/money/report?month=${report.month}${next === "money" ? "&tab=money" : ""}`);
   }
 
   function download() {
@@ -77,14 +122,49 @@ export function ReportPage({ data }: { data: ReportPageData }) {
       const rows: Array<Array<string | number>> = [["Раздел", "Строка", "Где деньги", `Сумма, ${unit}`]];
       const add = (section: string, lines: ReportLine[]) =>
         lines.forEach((line) => rows.push([section, line.name, line.place ? PLACE_LABELS[line.place] : "", line.amount]));
-      rows.push(["Итого", "Пришло денег", "", report.income], ["Итого", "Ушло денег", "", report.expense], ["Итого", "Итог по деньгам", "", result]);
+      rows.push(
+        ["Итого", "Пришло денег", "", report.income],
+        ["Итого", "Ушло денег", "", report.expense],
+        ["Итого", "Итог по деньгам", "", result],
+      );
       add("Пришло — по статьям", report.incomeByCategory);
       add("Ушло — по статьям", report.expenseByCategory);
       add("Пришло — как платили", report.incomeByMethod);
       add("Ушло — чем платили", report.expenseByMethod);
       for (const place of PLACES) rows.push(["Пришло — куда", PLACE_LABELS[place], "", report.incomeByPlace[place]]);
       for (const place of PLACES) rows.push(["Ушло — откуда", PLACE_LABELS[place], "", report.expenseByPlace[place]]);
-      downloadBlob(await writeWorkbook([{ name: "Итоги месяца", rows, widths: [24, 30, 18, 16] }]), `itogi-${report.month}.xlsx`);
+      const pl: Array<Array<string | number>> = [["Строка", "Пояснение", `Сумма, ${unit}`]];
+      const sub = (lines: Array<{ name: string; amount: number }>, sign: number) =>
+        lines.forEach((line) => pl.push([`   ${line.name}`, "", sign * line.amount]));
+      pl.push(
+        ["Продажи", `${profit.salesCount} чеков и заказов`, profit.sales],
+        ...(profit.manualSales ? [["Выручка без чеков", "внесена в «Операциях», себестоимость неизвестна", profit.manualSales]] : []),
+        ["Возвраты", `${profit.returnsCount} возвратов`, -profit.returns],
+        ["Выручка", "", profit.revenue],
+        ["Себестоимость проданного", "по закупочной цене", -profit.cost],
+        ["Валовая прибыль", "", profit.gross],
+        ["Расходы", "из «Операций»", -profit.expenses],
+      );
+      sub(profit.expenseLines, -1);
+      pl.push(["Списания и недостачи товара", "по себестоимости", -profit.losses]);
+      sub(profit.lossLines, -1);
+      pl.push(["Прочие доходы", "", profit.otherIncome]);
+      sub(profit.otherIncomeLines, 1);
+      pl.push(["Прибыль", "", profit.profit]);
+      if (profit.noCost.lines > 0) {
+        pl.push([], ["Нет себестоимости", `${profit.noCost.lines} проданных строк, прибыль завышена на их выручку`, profit.noCost.revenue]);
+      }
+      pl.push([], ["По точкам и каналам", "Продаж", "Выручка", "Валовая прибыль"]);
+      profit.byPlace.forEach((place) => pl.push([place.name, place.count, place.revenue, place.gross ?? ""]));
+      pl.push([], ["Больше всего заработали на", "Продано, шт", "Выручка", "Валовая прибыль"]);
+      profit.topGoods.forEach((item) => pl.push([item.name, item.quantity, item.revenue, item.gross]));
+      downloadBlob(
+        await writeWorkbook([
+          { name: "Прибыль", rows: pl, widths: [34, 44, 16, 16] },
+          { name: "Деньги", rows, widths: [24, 30, 18, 16] },
+        ]),
+        `itogi-${report.month}.xlsx`,
+      );
     });
   }
 
@@ -92,8 +172,28 @@ export function ReportPage({ data }: { data: ReportPageData }) {
     <div className="space-y-4">
       <PageHeader
         title="Итоги месяца"
-        description="Сколько денег пришло и ушло за месяц — по статьям или по способам оплаты."
-        hint={<p>Переводы между своими (сдали выручку в банк) и начальные остатки не входят. Отменённые операции не считаются.</p>}
+        description="Прибыль — сколько заработали на проданном за месяц. Деньги — сколько пришло и ушло, по статьям или по способам оплаты."
+        hint={
+          <>
+            <p>
+              Прибыль = выручка − себестоимость проданного − расходы − списания товара + прочие доходы. Продажа считается в месяце, когда
+              товар отдали покупателю, возврат — в месяце возврата. Оплата поставщику и возврат денег покупателю — не расходы. Зарплата — по
+              выплатам. «Выручка магазина», внесённая в «Операциях» без чека, входит в выручку без себестоимости.
+            </p>
+            <p>В деньгах переводы между своими (сдали выручку в банк) и начальные остатки не входят. Отменённые операции не считаются.</p>
+          </>
+        }
+        badge={
+          <Seg
+            label="Что показать"
+            value={tab}
+            onChange={switchTab}
+            options={[
+              ["profit", "Прибыль"],
+              ["money", "Деньги"],
+            ]}
+          />
+        }
         action={
           <>
             <div className="inline-flex rounded-lg border bg-slate-50 p-1">
@@ -104,7 +204,9 @@ export function ReportPage({ data }: { data: ReportPageData }) {
                   onClick={() => open(month)}
                   className={cn(
                     "rounded-md px-3 py-1 text-sm transition-colors",
-                    report.month === month ? "bg-white font-semibold text-primary shadow-sm" : "text-muted-foreground hover:text-foreground",
+                    report.month === month
+                      ? "bg-white font-semibold text-primary shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {monthLabel(month, data.today)}
@@ -134,85 +236,93 @@ export function ReportPage({ data }: { data: ReportPageData }) {
         }
       />
 
-      <div className={cn("grid gap-3", data.debt !== null ? "md:grid-cols-4" : "md:grid-cols-3")}>
-        <Card className="p-4">
-          <small className="text-xs text-muted-foreground">Пришло денег</small>
-          <b className="block text-2xl font-semibold tabular-nums text-emerald-700">+{money(report.income)}</b>
-          <span className="text-xs text-muted-foreground">{period}</span>
-        </Card>
-        <Card className="p-4">
-          <small className="text-xs text-muted-foreground">Ушло денег</small>
-          <b className="block text-2xl font-semibold tabular-nums text-red-600">−{money(report.expense)}</b>
-          <span className="text-xs text-muted-foreground">
-            {report.supplierPayments ? `из них поставщикам ${money(report.supplierPayments)}` : "поставщикам не платили"}
-          </span>
-        </Card>
-        <Card className="border-primary/30 bg-primary/5 p-4">
-          <small className="text-xs text-muted-foreground">Итог по деньгам</small>
-          <b className="block text-2xl font-semibold tabular-nums">
-            {result >= 0 ? "+" : "−"}
-            {money(Math.abs(result))}
-          </b>
-          <span className="text-xs text-muted-foreground">пришло минус ушло, {unit}</span>
-        </Card>
-        {data.debt !== null ? (
-          <Card className="border-red-100 p-4">
-            <small className="text-xs text-muted-foreground">Должны поставщикам</small>
-            <b className="block text-2xl font-semibold tabular-nums text-red-600">{money(data.debt)}</b>
-            <span className="text-xs text-muted-foreground">на сегодня</span>
-          </Card>
-        ) : null}
-      </div>
+      {tab === "profit" ? <ProfitView profit={profit} period={period} unit={unit} /> : null}
 
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="inline-flex rounded-lg border bg-slate-50 p-1">
-          {(
-            [
-              ["categories", "По статьям"],
-              ["methods", "По способам оплаты"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setView(id)}
-              className={cn(
-                "rounded-md px-3 py-1 text-sm transition-colors",
-                view === id ? "bg-white font-semibold text-primary shadow-sm" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <span className="text-xs text-muted-foreground">{view === "categories" ? "за что пришли и ушли деньги" : "как платили нам и как платили мы"}</span>
-      </div>
+      {tab === "money" ? (
+        <>
+          <div className={cn("grid gap-3", data.debt !== null ? "md:grid-cols-4" : "md:grid-cols-3")}>
+            <Card className="p-4">
+              <small className="text-xs text-muted-foreground">Пришло денег</small>
+              <b className="block text-2xl font-semibold tabular-nums text-emerald-700">+{money(report.income)}</b>
+              <span className="text-xs text-muted-foreground">{period}</span>
+            </Card>
+            <Card className="p-4">
+              <small className="text-xs text-muted-foreground">Ушло денег</small>
+              <b className="block text-2xl font-semibold tabular-nums text-red-600">−{money(report.expense)}</b>
+              <span className="text-xs text-muted-foreground">
+                {report.supplierPayments ? `из них поставщикам ${money(report.supplierPayments)}` : "поставщикам не платили"}
+              </span>
+            </Card>
+            <Card className="border-primary/30 bg-primary/5 p-4">
+              <small className="text-xs text-muted-foreground">Итог по деньгам</small>
+              <b className="block text-2xl font-semibold tabular-nums">
+                {result >= 0 ? "+" : "−"}
+                {money(Math.abs(result))}
+              </b>
+              <span className="text-xs text-muted-foreground">пришло минус ушло, {unit}</span>
+            </Card>
+            {data.debt !== null ? (
+              <Card className="border-red-100 p-4">
+                <small className="text-xs text-muted-foreground">Должны поставщикам</small>
+                <b className="block text-2xl font-semibold tabular-nums text-red-600">{money(data.debt)}</b>
+                <span className="text-xs text-muted-foreground">на сегодня</span>
+              </Card>
+            ) : null}
+          </div>
 
-      <div className="grid gap-3 lg:grid-cols-2">
-        <Card className="p-4">
-          <h3 className="mb-3 text-sm font-semibold">{view === "categories" ? "Пришло — по статьям" : "Пришло — как платили"}</h3>
-          <Bars lines={view === "categories" ? report.incomeByCategory : report.incomeByMethod} tone="bg-emerald-500" byMethod={view === "methods"} />
-          {view === "methods" ? <PlaceLine values={report.incomeByPlace} /> : null}
-        </Card>
-        <Card className="p-4">
-          <h3 className="mb-3 text-sm font-semibold">{view === "categories" ? "Ушло — по статьям" : "Ушло — чем платили"}</h3>
-          <Bars lines={view === "categories" ? report.expenseByCategory : report.expenseByMethod} tone="bg-red-500" byMethod={view === "methods"} />
-          {view === "methods" ? <PlaceLine values={report.expenseByPlace} /> : null}
-          {report.transfers ? (
-            <p className="mt-3 text-xs text-muted-foreground">
-              Переводы между своими ({money(report.transfers)}) не входят: например, сдали наличные в банк.
-            </p>
-          ) : null}
-        </Card>
-      </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex rounded-lg border bg-slate-50 p-1">
+              {(
+                [
+                  ["categories", "По статьям"],
+                  ["methods", "По способам оплаты"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setView(id)}
+                  className={cn(
+                    "rounded-md px-3 py-1 text-sm transition-colors",
+                    view === id ? "bg-white font-semibold text-primary shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="text-xs text-muted-foreground">
+              {view === "categories" ? "за что пришли и ушли деньги" : "как платили нам и как платили мы"}
+            </span>
+          </div>
 
-      <Card className="flex gap-3 border-dashed bg-slate-50/60 p-4 text-sm text-muted-foreground">
-        <Info className="mt-0.5 size-4 shrink-0" />
-        <div>
-          <b className="text-slate-700">Прибыль появится вместе с заказами.</b> Тогда у каждой продажи будет себестоимость, и здесь будет:
-          выручка − себестоимость проданного − расходы = прибыль.
-        </div>
-      </Card>
+          <div className="grid gap-3 lg:grid-cols-2">
+            <Card className="p-4">
+              <h3 className="mb-3 text-sm font-semibold">{view === "categories" ? "Пришло — по статьям" : "Пришло — как платили"}</h3>
+              <Bars
+                lines={view === "categories" ? report.incomeByCategory : report.incomeByMethod}
+                tone="bg-emerald-500"
+                byMethod={view === "methods"}
+              />
+              {view === "methods" ? <PlaceLine values={report.incomeByPlace} /> : null}
+            </Card>
+            <Card className="p-4">
+              <h3 className="mb-3 text-sm font-semibold">{view === "categories" ? "Ушло — по статьям" : "Ушло — чем платили"}</h3>
+              <Bars
+                lines={view === "categories" ? report.expenseByCategory : report.expenseByMethod}
+                tone="bg-red-500"
+                byMethod={view === "methods"}
+              />
+              {view === "methods" ? <PlaceLine values={report.expenseByPlace} /> : null}
+              {report.transfers ? (
+                <p className="mt-3 text-xs text-muted-foreground">
+                  Переводы между своими ({money(report.transfers)}) не входят: например, сдали наличные в банк.
+                </p>
+              ) : null}
+            </Card>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }

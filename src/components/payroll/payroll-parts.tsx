@@ -80,6 +80,7 @@ const CHIP_TONES: Record<SchemeChip["tone"], string> = {
   monthly: "bg-blue-50 text-blue-700",
   day: "bg-emerald-50 text-emerald-700",
   percent: "bg-violet-50 text-violet-700",
+  sales: "bg-sky-50 text-sky-700",
   piece: "bg-amber-50 text-amber-700",
 };
 
@@ -137,6 +138,13 @@ export function schemeLines(scheme: Scheme, unit: string): Array<{ label: string
           : `за месяц, статья «${scheme.percentCategoryName ?? ""}»`,
     });
   }
+  if (scheme.salesPercent) {
+    lines.push({
+      label: "Процент от своих продаж",
+      value: `${money(scheme.salesPercent)}% ${scheme.salesBase === "margin" ? "от наценки" : "от суммы продаж"}`,
+      note: "чеки в кассе под своим входом и онлайн-заказы, где сотрудник менеджер; возвраты по ним вычитаются",
+    });
+  }
   for (const piece of scheme.pieces) lines.push({ label: "Сдельно", value: `${piece.name} — ${money(piece.rate)} ${unit}`, note: "количество вносят в расчёт месяца" });
   if (scheme.advance) lines.push({ label: "Обычный аванс", value: `${money(scheme.advance)} ${unit}`, note: "подставляется в «Аванс за месяц»" });
   return lines;
@@ -148,6 +156,7 @@ export function schemeShort(scheme: Scheme): string {
     scheme.monthly ? `оклад ${money(scheme.monthly)}` : null,
     scheme.dayRate ? `${money(scheme.dayRate)} за выход` : null,
     scheme.percent ? `${money(scheme.percent)}%` : null,
+    scheme.salesPercent ? `${money(scheme.salesPercent)}% своих продаж` : null,
     scheme.pieces.length ? "сдельно" : null,
   ].filter(Boolean);
   return parts.join(" + ") || "—";
