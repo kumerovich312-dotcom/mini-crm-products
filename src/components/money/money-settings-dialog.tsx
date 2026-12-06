@@ -42,9 +42,10 @@ function RowActions({
   onDelete: () => void;
   busy: boolean;
 }) {
-  const button = "rounded p-1 text-muted-foreground transition-colors hover:bg-white hover:text-foreground disabled:opacity-40";
+  // A touch screen has no hover: there the buttons are always seen, and on a phone they are big enough for a finger.
+  const button = "rounded p-1 text-muted-foreground transition-colors hover:bg-white hover:text-foreground disabled:opacity-40 max-md:p-[11px]";
   return (
-    <span className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+    <span className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-md:-my-1.5 max-md:-mr-2 max-md:opacity-100 [@media(hover:none)]:opacity-100">
       {onEdit ? (
         <button type="button" className={button} onClick={onEdit} disabled={busy} aria-label="Изменить" title="Изменить">
           <Pencil className="size-3.5" />
@@ -142,12 +143,15 @@ function CategoryColumn({
             />
           ) : (
             <div key={item.id} className={cn("group flex items-center gap-2 rounded-md bg-white px-2.5 py-1.5 text-sm shadow-sm", item.hidden && "opacity-60")}>
-              <span className={cn("min-w-0 flex-1 truncate", item.systemKey && "text-slate-500")}>{item.name}</span>
+              <span className={cn("line-clamp-2 min-w-0 flex-1", item.systemKey && "text-slate-500")}>{item.name}</span>
               {item.systemKey ? (
-                <Lock className="size-3.5 text-slate-400" aria-label="Ставит система" />
+                <Lock className="size-3.5 shrink-0 text-slate-400" aria-label="Ставит система" />
               ) : (
                 <>
-                  <small className="text-xs text-muted-foreground">{item.hidden ? "скрыта" : count(item.operations)}</small>
+                  {/* «нет операций» gives its place to the name on a phone: the bin beside it says the same. */}
+                  <small className={cn("whitespace-nowrap text-xs text-muted-foreground", !item.hidden && item.operations === 0 && "max-md:hidden")}>
+                    {item.hidden ? "скрыта" : count(item.operations)}
+                  </small>
                   <RowActions
                     hidden={item.hidden}
                     canDelete={item.operations === 0}
@@ -244,8 +248,10 @@ function MethodColumn({
             />
           ) : (
             <div key={item.id} className={cn("group flex items-center gap-2 rounded-md bg-white px-2.5 py-1.5 text-sm shadow-sm", item.hidden && "opacity-60")}>
-              <span className="min-w-0 flex-1 truncate">{item.name}</span>
-              {item.incomeOnly ? <span className="rounded bg-amber-50 px-1.5 text-[11px] font-medium text-amber-700">только приход</span> : null}
+              <span className="line-clamp-2 min-w-0 flex-1">{item.name}</span>
+              {item.incomeOnly ? (
+                <span className="whitespace-nowrap rounded bg-amber-50 px-1.5 text-[11px] font-medium text-amber-700">только приход</span>
+              ) : null}
               {item.forTill ? (
                 <span className="rounded bg-blue-50 px-1.5 text-[11px] font-medium text-blue-700" title="Этим способом касса принимает безналичную оплату — его нельзя скрыть или удалить">
                   касса
@@ -258,7 +264,14 @@ function MethodColumn({
                 </>
               ) : (
                 <>
-                  <small className="text-xs text-muted-foreground">{item.hidden ? "скрыт" : count(item.operations)}</small>
+                  <small
+                    className={cn(
+                      "whitespace-nowrap text-xs text-muted-foreground",
+                      !item.hidden && item.operations === 0 && !item.forTill && "max-md:hidden",
+                    )}
+                  >
+                    {item.hidden ? "скрыт" : count(item.operations)}
+                  </small>
                   <RowActions
                     hidden={item.hidden}
                     canDelete={item.operations === 0 && !item.forTill}
@@ -350,14 +363,16 @@ export function MoneySettingsDialog({ onClose }: { onClose: (changed: boolean) =
           </DialogTitle>
           <DialogDescription>Статья — за что деньги. Способ оплаты — как платили и куда легли деньги.</DialogDescription>
         </DialogHeader>
-        <div className="flex gap-1 border-b px-5">
+        {/* On a phone the three tabs fit with less padding; if they still do not, the strip scrolls sideways.
+            shrink-0: a scrolling strip would otherwise be squeezed when the dialog is at its full height. */}
+        <div className="flex shrink-0 gap-1 border-b px-2 max-sm:overflow-x-auto max-sm:overflow-y-hidden sm:px-5">
           {tabs.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
               className={cn(
-                "-mb-px border-b-2 px-3 py-2.5 text-sm font-medium transition-colors",
+                "-mb-px shrink-0 whitespace-nowrap border-b-2 px-2 py-2.5 text-sm font-medium transition-colors max-sm:mb-0 sm:px-3",
                 tab === item.id ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground",
               )}
             >
@@ -402,7 +417,7 @@ export function MoneySettingsDialog({ onClose }: { onClose: (changed: boolean) =
                 <div key={desk.warehouseId} className="flex items-center gap-3 px-4 py-3 text-sm">
                   <PlaceDot place="cash" />
                   <div className="min-w-0 flex-1">
-                    <b className="block truncate font-medium">
+                    <b className="line-clamp-2 font-medium [overflow-wrap:anywhere]">
                       {desk.warehouseName}
                       {desk.archived ? <span className="ml-1 text-xs font-normal text-muted-foreground">(в архиве)</span> : null}
                     </b>
@@ -411,7 +426,7 @@ export function MoneySettingsDialog({ onClose }: { onClose: (changed: boolean) =
                       {desk.shiftOpen ? " · смена открыта" : ""}
                     </span>
                   </div>
-                  <span className="text-xs text-muted-foreground">{desk.shiftsEnabled ? "По сменам" : "Без смен"}</span>
+                  <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{desk.shiftsEnabled ? "По сменам" : "Без смен"}</span>
                   <Switch
                     checked={desk.shiftsEnabled}
                     disabled={busy || desk.archived}

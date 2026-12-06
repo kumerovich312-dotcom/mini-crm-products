@@ -40,7 +40,7 @@ export function DoneDialog({
   return (
     <Dialog open onOpenChange={(open) => (!open ? onClose() : undefined)}>
       <DialogContent className="max-w-[900px] overflow-hidden p-0">
-        <div className="grid md:grid-cols-[1fr_340px]">
+        <div className="grid md:grid-cols-[minmax(0,1fr)_340px]">
           <div className="space-y-4 p-7">
             <span className="flex size-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
               <CheckCircle2 className="size-7" />

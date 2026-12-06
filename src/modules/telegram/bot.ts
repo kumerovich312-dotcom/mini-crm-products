@@ -122,7 +122,7 @@ function menu(person: ChatPerson, greeting = true): BotResponse {
   const lines = [
     greeting ? `Здравствуйте, ${html(person.employeeName)}! Вы — ${html(person.roleLabel.toLowerCase())} · ${html(person.companyName)}.` : null,
     "🔎 <b>Найти товар</b> — напишите название или артикул, скажите голосом или пришлите фото штрих-кода.",
-    may(person, "new_product") ? "➕ <b>Новый товар</b> — фото и голосом: что это, цена, закупка, размеры, сколько пришло." : null,
+    may(person, "new_product") ? "➕ <b>Новый товар</b> — фото и голосом: что это, цена, закупка, варианты, сколько пришло." : null,
     "Остаток бот сам не меняет: приход — только приёмкой.",
   ].filter(Boolean);
   const buttons: InlineButton[] = [{ text: "🔎 Найти товар", callback_data: "m:search" }];
@@ -286,7 +286,7 @@ async function lowList(person: ChatPerson): Promise<BotResponse> {
 // New product
 // ---------------------------------------------------------------------------
 
-const ASK_STORY = "Расскажите голосом или напишите: что это, цена, закупка, размеры или цвета и сколько пришло.";
+const ASK_STORY = "Расскажите голосом или напишите: что это, цена, закупка, варианты (размер, цвет, объём) и сколько пришло.";
 
 async function receiptPoint(person: ChatPerson): Promise<{ id: string; name: string } | null> {
   const result = await getPool().query<{ id: string; name: string }>(
@@ -527,7 +527,7 @@ async function onCallback(request: BotRequest, person: ChatPerson): Promise<BotR
       if (value === "no") return reply("Отменил.", undefined, null);
       if (value === "fix") {
         if (!state?.draft) return reply("Черновика уже нет: начните заново — «➕ Новый товар».", undefined, null);
-        return reply("Что исправить? Скажите голосом или напишите, например: «цена 7000, размеры 48 и 50, по 2 штуки».", undefined, state);
+        return reply("Что исправить? Скажите голосом или напишите, например: «цена 7000, пришло 4 штуки».", undefined, state);
       }
       if (value === "ok") return once(request, person, "create", () => createFromDraft(person, state));
       break;

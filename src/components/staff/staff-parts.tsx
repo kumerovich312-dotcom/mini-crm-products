@@ -56,7 +56,7 @@ const ACCESS_STYLES: Record<AccessState, { badge: string; dot: string }> = {
 export function AccessBadge({ access }: { access: AccessState }) {
   const style = ACCESS_STYLES[access];
   return (
-    <span className={cn("inline-flex items-center gap-1.5 rounded-[5px] px-2 py-0.5 text-[12.5px] font-semibold", style.badge)}>
+    <span className={cn("inline-flex items-center gap-1.5 whitespace-nowrap rounded-[5px] px-2 py-0.5 text-[12.5px] font-semibold", style.badge)}>
       <span className={cn("size-1.5 rounded-full", style.dot)} />
       {ACCESS_LABELS[access]}
     </span>
@@ -66,7 +66,7 @@ export function AccessBadge({ access }: { access: AccessState }) {
 export function RoleBadge({ role }: { role: Role | null }) {
   if (!role) return <span className="text-muted-foreground">—</span>;
   return (
-    <span className="inline-block rounded-[5px] bg-blue-50 px-2 py-0.5 text-[12.5px] font-semibold text-blue-700">{ROLE_LABELS[role]}</span>
+    <span className="inline-block whitespace-nowrap rounded-[5px] bg-blue-50 px-2 py-0.5 text-[12.5px] font-semibold text-blue-700">{ROLE_LABELS[role]}</span>
   );
 }
 

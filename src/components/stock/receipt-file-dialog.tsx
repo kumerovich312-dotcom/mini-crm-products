@@ -260,7 +260,7 @@ export function ReceiptFileDialog({
       <label className="min-w-0 space-y-1">
         <span className="block text-xs font-medium text-muted-foreground">{label}</span>
         <select
-          className={selectClassName}
+          className={cn(selectClassName, "max-sm:pr-2")}
           value={mapping[key]}
           onChange={(event) => setMapping((current) => ({ ...current, [key]: Number(event.target.value) }))}
           aria-label={label}
@@ -328,10 +328,10 @@ export function ReceiptFileDialog({
         </DialogHeader>
         <DialogBody className="space-y-4">
           {table ? (
-            <div className="flex items-center gap-3 rounded-lg border border-primary/20 bg-primary/5 px-4 py-3">
-              <FileSpreadsheet className="size-7 shrink-0 text-primary" />
+            <div className="flex items-center gap-3 rounded-lg border border-primary/20 bg-primary/5 px-3 py-3 sm:px-4">
+              <FileSpreadsheet className="size-7 shrink-0 text-primary max-sm:hidden" />
               <div className="min-w-0 flex-1">
-                <div className="truncate font-medium">{table.name}</div>
+                <div className="line-clamp-2 font-medium [overflow-wrap:anywhere] sm:block sm:truncate">{table.name}</div>
                 <div className="text-xs text-muted-foreground">
                   {processed.length} {plural(processed.length, ["строка", "строки", "строк"])} с товаром
                   {header !== NONE ? ` · заголовки в строке ${header + 1}` : " · без заголовков"}
@@ -402,7 +402,7 @@ export function ReceiptFileDialog({
 
           {table ? (
             <>
-              <div className={cn("grid gap-3", canSeeCost ? "sm:grid-cols-4" : "sm:grid-cols-3")}>
+              <div className={cn("grid grid-cols-2 gap-3", canSeeCost ? "sm:grid-cols-4" : "sm:grid-cols-3")}>
                 {select("sku", "Артикул", "— нет —")}
                 {select("barcode", "Штрих-код", "— нет —")}
                 {select("quantity", "Количество", "— выберите —")}
@@ -428,17 +428,19 @@ export function ReceiptFileDialog({
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                        <th className="px-3 py-2">Из файла</th>
+                        {/* On a phone the code from the file goes under the found item: three columns fit, four do not. */}
+                        <th className="hidden px-3 py-2 sm:table-cell">Из файла</th>
                         <th className="px-3 py-2">Нашли в каталоге</th>
-                        <th className="px-3 py-2 text-right">Кол-во</th>
+                        <th className="whitespace-nowrap px-3 py-2 text-right">Кол-во</th>
                         {canSeeCost && mapping.price !== NONE ? <th className="px-3 py-2 text-right">Цена</th> : null}
                       </tr>
                     </thead>
                     <tbody>
                       {processed.slice(0, PREVIEW_ROWS).map((item) => (
                         <tr key={item.row} className="border-b last:border-b-0">
-                          <td className="px-3 py-2 font-mono text-xs">{item.code}</td>
+                          <td className="hidden px-3 py-2 font-mono text-xs sm:table-cell">{item.code}</td>
                           <td className="px-3 py-2">
+                            <span className="block font-mono text-xs text-muted-foreground [overflow-wrap:anywhere] sm:hidden">{item.code}</span>
                             {item.hit === undefined ? (
                               <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                                 <Loader2 className="size-3.5 animate-spin" />

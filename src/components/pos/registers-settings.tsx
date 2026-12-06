@@ -304,7 +304,7 @@ function RegisterLine({
       ) : null}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" className="ml-auto size-8 text-slate-400" aria-label={`Действия с кассой «${row.name}»`} disabled={busy}>
+          <Button variant="ghost" size="icon" className="ml-auto size-9 text-slate-400 sm:size-8" aria-label={`Действия с кассой «${row.name}»`} disabled={busy}>
             <MoreHorizontal />
           </Button>
         </DropdownMenuTrigger>
@@ -367,9 +367,10 @@ function BindDialog({ address, onClose }: { address: string; onClose: () => void
           <DialogDescription>Делается один раз на каждом компьютере магазина.</DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4 text-sm">
-          <div className="flex items-center gap-2 rounded-lg border bg-slate-50 px-3 py-2">
-            <code className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold text-blue-700">{address}</code>
-            <Button type="button" variant="outline" size="sm" onClick={() => void copy()}>
+          {/* The address is typed by hand on another computer: on a phone it takes its own line and is shown whole. */}
+          <div className="flex flex-col gap-2 rounded-lg border bg-slate-50 px-3 py-2 sm:flex-row sm:items-center">
+            <code className="min-w-0 break-all font-mono text-[13px] font-semibold text-blue-700 sm:flex-1 sm:truncate">{address}</code>
+            <Button type="button" variant="outline" size="sm" className="max-sm:self-start" onClick={() => void copy()}>
               {copied ? <Check /> : <Copy />}
               {copied ? "Скопирован" : "Скопировать"}
             </Button>

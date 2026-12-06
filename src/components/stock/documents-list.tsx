@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { FileText, Package, Search, X } from "lucide-react";
@@ -70,6 +70,13 @@ export function DocumentsList({ data }: { data: DocumentsPageData }) {
   const newDocument = useNewDocument(data.warehouses, data.categories, data.ownPoint);
   const kind = params.get("kind") ?? "";
   const months = monthOptions();
+  // Phone: the tabs are one strip that scrolls sideways — the chosen tab stays in view.
+  const tabStrip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const strip = tabStrip.current;
+    const chosen = strip?.querySelector<HTMLElement>("[aria-pressed='true']");
+    if (strip && chosen) strip.scrollLeft = Math.max(0, chosen.offsetLeft - 12);
+  }, [kind]);
 
   function setParam(changes: Record<string, string | null>) {
     const next = new URLSearchParams(params.toString());
@@ -100,46 +107,56 @@ export function DocumentsList({ data }: { data: DocumentsPageData }) {
       ) : null}
 
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-1 border-b px-3 pt-3">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id || "all"}
-              type="button"
-              onClick={() => setParam({ kind: tab.id || null })}
-              className={cn(
-                "mb-3 rounded-md px-3 py-1.5 text-sm transition-colors",
-                kind === tab.id ? "bg-primary/10 font-semibold text-primary" : "text-muted-foreground hover:bg-accent",
-              )}
-            >
-              {tab.label}
-              <span className="ml-1.5 text-xs font-normal text-muted-foreground">{tab.count}</span>
-            </button>
-          ))}
+        <div className="flex items-start gap-2 border-b px-3 pt-3">
+          <div
+            ref={tabStrip}
+            className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] sm:flex-wrap sm:overflow-visible [&::-webkit-scrollbar]:hidden"
+          >
+            {tabs.map((tab) => (
+              <button
+                key={tab.id || "all"}
+                type="button"
+                aria-pressed={kind === tab.id}
+                onClick={() => setParam({ kind: tab.id || null })}
+                className={cn(
+                  "mb-3 shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-sm transition-colors max-sm:py-2",
+                  kind === tab.id ? "bg-primary/10 font-semibold text-primary" : "text-muted-foreground hover:bg-accent",
+                )}
+              >
+                {tab.label}
+                <span className="ml-1.5 text-xs font-normal text-muted-foreground">{tab.count}</span>
+              </button>
+            ))}
+          </div>
           {data.canDraft ? (
-            <div className="mb-3 ml-auto">
+            <div className="mb-3 hidden shrink-0 sm:block">
               <NewDocumentMenu onCreate={newDocument.create} busy={newDocument.busy} />
             </div>
           ) : null}
         </div>
-        <div className="flex flex-wrap gap-2 border-b p-3">
+        {/* Phone: the search first, then two controls per row; the new-document button pairs with the last list. */}
+        <div className="grid grid-cols-2 gap-2 border-b p-3 sm:flex sm:flex-wrap">
           {data.ownPoint?.only ? (
             <span
-              className="inline-flex h-10 items-center gap-2 rounded-md border border-violet-200 bg-violet-50 px-3 text-sm text-violet-800"
+              className="col-span-2 inline-flex min-h-10 items-center gap-2 rounded-md border border-violet-200 bg-violet-50 px-3 text-sm text-violet-800"
               title="Видны документы своей точки и перемещения на неё"
             >
               Только своя точка: <b className="font-semibold">{data.ownPoint.warehouseName}</b>
             </span>
           ) : null}
           {data.product ? (
-            <span className="inline-flex h-10 items-center gap-2 rounded-md border border-primary/30 bg-primary/5 pl-3 pr-1 text-sm">
-              <Package className="size-4 text-primary" />
-              <Link href={`/dashboard/products/${data.product.id}/edit?tab=stock`} className="max-w-64 truncate font-medium hover:text-primary">
+            <span className="col-span-2 inline-flex h-10 min-w-0 items-center gap-2 rounded-md border border-primary/30 bg-primary/5 pl-3 pr-1 text-sm">
+              <Package className="size-4 shrink-0 text-primary" />
+              <Link
+                href={`/dashboard/products/${data.product.id}/edit?tab=stock`}
+                className="min-w-0 flex-1 truncate font-medium hover:text-primary sm:max-w-64 sm:flex-none"
+              >
                 {data.product.name}
               </Link>
               <button
                 type="button"
                 onClick={() => setParam({ product: null })}
-                className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground max-sm:p-2"
                 aria-label="Показать документы по всем товарам"
                 title="Показать документы по всем товарам"
               >
@@ -148,7 +165,7 @@ export function DocumentsList({ data }: { data: DocumentsPageData }) {
             </span>
           ) : null}
           <select
-            className={cn(selectClassName, "w-48")}
+            className={cn(selectClassName, "max-sm:pr-2 sm:w-auto sm:flex-1 lg:w-48 lg:flex-none")}
             value={params.get("month") ?? ""}
             onChange={(event) => setParam({ month: event.target.value || null })}
             aria-label="Месяц"
@@ -161,7 +178,7 @@ export function DocumentsList({ data }: { data: DocumentsPageData }) {
             ))}
           </select>
           <select
-            className={cn(selectClassName, "w-52")}
+            className={cn(selectClassName, "max-sm:pr-2 sm:w-auto sm:flex-1 lg:w-52 lg:flex-none")}
             value={params.get("point") ?? ""}
             onChange={(event) => setParam({ point: event.target.value || null })}
             aria-label="Точка"
@@ -175,7 +192,7 @@ export function DocumentsList({ data }: { data: DocumentsPageData }) {
             ))}
           </select>
           <select
-            className={cn(selectClassName, "w-44")}
+            className={cn(selectClassName, "max-sm:pr-2 sm:w-auto sm:flex-1 lg:w-44 lg:flex-none", !data.canDraft && "max-sm:col-span-2")}
             value={params.get("status") ?? ""}
             onChange={(event) => setParam({ status: event.target.value || null })}
             aria-label="Статус"
@@ -185,8 +202,11 @@ export function DocumentsList({ data }: { data: DocumentsPageData }) {
             <option value="posted">Проведённые</option>
             <option value="cancelled">Отменённые</option>
           </select>
+          {data.canDraft ? (
+            <NewDocumentMenu onCreate={newDocument.create} busy={newDocument.busy} label="Документ" className="sm:hidden" />
+          ) : null}
           <form
-            className="relative min-w-60 flex-1"
+            className="relative order-first col-span-2 sm:order-none sm:min-w-60 sm:flex-1"
             onSubmit={(event) => {
               event.preventDefault();
               setParam({ q: search.trim() || null });
@@ -203,18 +223,22 @@ export function DocumentsList({ data }: { data: DocumentsPageData }) {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[960px] text-sm">
+          {/*
+            Columns by width, so the table needs no sideways scroll: a phone shows the number (with the kind, the date
+            and the supplier or reason under it) and the sum with the status; the rest comes back as the window grows.
+          */}
+          <table className="w-full text-sm">
             <thead>
               <tr className="whitespace-nowrap border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 <th className="px-3 py-2.5">Номер</th>
-                <th className="px-3 py-2.5">Дата</th>
-                <th className="px-3 py-2.5">Вид</th>
-                <th className="px-3 py-2.5">Точка</th>
-                <th className="px-3 py-2.5">Поставщик или причина</th>
-                <th className="px-3 py-2.5 text-right">Кол-во</th>
+                <th className="hidden px-3 py-2.5 sm:table-cell">Дата</th>
+                <th className="hidden px-3 py-2.5 sm:table-cell">Вид</th>
+                <th className="hidden px-3 py-2.5 lg:table-cell">Точка</th>
+                <th className="hidden whitespace-normal px-3 py-2.5 md:table-cell">Поставщик или причина</th>
+                <th className={cn("px-3 py-2.5 text-right", data.canSeeCost && "hidden min-[1440px]:table-cell")}>Кол-во</th>
                 {data.canSeeCost ? <th className="px-3 py-2.5 text-right">Сумма</th> : null}
-                <th className="px-3 py-2.5">Статус</th>
-                <th className="px-3 py-2.5">Автор</th>
+                <th className="hidden px-3 py-2.5 sm:table-cell">Статус</th>
+                <th className="hidden px-3 py-2.5 min-[1440px]:table-cell">Автор</th>
               </tr>
             </thead>
             <tbody>
@@ -231,39 +255,65 @@ export function DocumentsList({ data }: { data: DocumentsPageData }) {
                 const href = `/dashboard/stock/documents/${item.id}`;
                 const time = new Date(item.createdAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: TIME_ZONE });
                 const [year, month, day] = item.docDate.split("-");
+                const date = `${day}.${month}${year !== String(new Date().getFullYear()) ? `.${year}` : ""}, ${time}`;
+                const route = item.toWarehouseName ? `${item.warehouseName} → ${item.toWarehouseName}` : null;
+                // Under the number while «Поставщик или причина» is hidden: a transfer shows its way.
+                const note = route ?? (text.main !== "—" ? text.main : null);
+                // Phone: the status sits under the key number, its own column is hidden.
+                const phoneStatus = (
+                  <span className="mt-1 block sm:hidden">
+                    <StatusBadge status={item.status} />
+                  </span>
+                );
                 return (
                   <tr
                     key={item.id}
                     className="cursor-pointer border-b last:border-b-0 hover:bg-slate-50"
                     onClick={() => router.push(href)}
                   >
-                    <td className="px-3 py-2.5 font-semibold">
-                      <Link href={href} onClick={(event) => event.stopPropagation()} className="hover:text-primary">
+                    <td className="px-3 py-2.5 max-sm:align-top">
+                      <Link href={href} onClick={(event) => event.stopPropagation()} className="whitespace-nowrap font-semibold hover:text-primary">
                         {documentNumber(item.kind, item.number)}
                       </Link>
+                      <span className="mt-0.5 block text-xs text-muted-foreground sm:hidden">
+                        {DOCUMENT_KINDS[item.kind].label} · <span className="whitespace-nowrap tabular-nums">{date}</span>
+                      </span>
+                      {note ? (
+                        <span className="mt-0.5 line-clamp-2 text-xs text-muted-foreground [overflow-wrap:anywhere] md:hidden">{note}</span>
+                      ) : null}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">
-                      {day}.{month}
-                      {year !== String(new Date().getFullYear()) ? `.${year}` : ""}, {time}
-                    </td>
-                    <td className="px-3 py-2.5">
+                    <td className="hidden whitespace-nowrap px-3 py-2.5 tabular-nums sm:table-cell">{date}</td>
+                    <td className="hidden px-3 py-2.5 sm:table-cell">
                       <DocumentKindLabel kind={item.kind} />
                     </td>
-                    <td className="max-w-56 px-3 py-2.5">
+                    <td className="hidden max-w-44 px-3 py-2.5 lg:table-cell 2xl:max-w-56">
                       <span className="block truncate">{item.warehouseName}</span>
                       {item.toWarehouseName ? (
                         <span className="block truncate text-xs text-muted-foreground">→ {item.toWarehouseName}</span>
                       ) : null}
                     </td>
-                    <td className="max-w-72 px-3 py-2.5">
-                      <span className="block truncate">{text.main}</span>
-                      {text.sub ? <span className="block truncate text-xs text-muted-foreground">{text.sub}</span> : null}
+                    {/*
+                      Two lines at most, in what is left of the row. A one-line cell would hold its full width
+                      and push the table sideways as soon as dates get a year or a name gets longer.
+                    */}
+                    <td className="hidden px-3 py-2.5 md:table-cell 2xl:max-w-96">
+                      <span className="line-clamp-2 [overflow-wrap:anywhere]">{text.main}</span>
+                      {text.sub ? (
+                        <span className="line-clamp-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{text.sub}</span>
+                      ) : null}
+                      {route ? <span className="line-clamp-2 text-xs text-muted-foreground [overflow-wrap:anywhere] lg:hidden">{route}</span> : null}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+                    <td
+                      className={cn(
+                        "whitespace-nowrap px-3 py-2.5 text-right tabular-nums max-sm:align-top",
+                        data.canSeeCost && "hidden min-[1440px]:table-cell",
+                      )}
+                    >
                       {item.kind === "count" ? signed(item.quantity, (value) => quantityFormat.format(value)) : quantityFormat.format(item.quantity)}
+                      {data.canSeeCost ? null : phoneStatus}
                     </td>
                     {data.canSeeCost ? (
-                      <td className="px-3 py-2.5 text-right tabular-nums">
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums max-sm:align-top">
                         {item.amount === null ? (
                           <span className="text-slate-300">—</span>
                         ) : item.kind === "count" ? (
@@ -271,12 +321,15 @@ export function DocumentsList({ data }: { data: DocumentsPageData }) {
                         ) : (
                           formatAmount(Math.round(item.amount))
                         )}
+                        {phoneStatus}
                       </td>
                     ) : null}
-                    <td className="px-3 py-2.5">
+                    <td className="hidden px-3 py-2.5 sm:table-cell">
                       <StatusBadge status={item.status} />
                     </td>
-                    <td className="max-w-40 truncate whitespace-nowrap px-3 py-2.5 text-muted-foreground">{item.authorName}</td>
+                    <td className="hidden max-w-28 truncate whitespace-nowrap px-3 py-2.5 text-muted-foreground min-[1440px]:table-cell 2xl:max-w-40">
+                      {item.authorName}
+                    </td>
                   </tr>
                 );
               })}

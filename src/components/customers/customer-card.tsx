@@ -39,11 +39,11 @@ function Stat({ label, value, sub, tone, unit }: { label: string; value: string;
   return (
     <Card className="px-4 py-3">
       <span className="block text-xs text-muted-foreground">{label}</span>
-      <b className={cn("block text-xl font-bold tabular-nums", tone)}>
+      <b className={cn("block whitespace-nowrap text-lg font-bold tabular-nums sm:text-xl", tone)}>
         {value}
         {unit ? <span className="ml-1 text-sm font-medium text-muted-foreground">{unit}</span> : null}
       </b>
-      <span className="block truncate text-xs text-muted-foreground">{sub}</span>
+      <span className="block text-xs text-muted-foreground">{sub}</span>
     </Card>
   );
 }
@@ -82,7 +82,7 @@ function TaskCheck({ done, disabled, label, onClick }: { done: boolean; disabled
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded border transition-colors disabled:cursor-default",
+        "relative mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded border transition-colors after:absolute after:-inset-2.5 after:content-[''] disabled:cursor-default sm:after:hidden",
         done ? "border-primary bg-primary text-white" : "border-slate-300 bg-white enabled:hover:border-primary",
       )}
     >
@@ -98,7 +98,7 @@ function TaskDelete({ onClick, disabled }: { onClick: () => void; disabled: bool
       onClick={onClick}
       disabled={disabled}
       aria-label="Удалить задачу"
-      className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+      className="-my-1.5 inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 sm:my-0 sm:size-auto sm:p-1 sm:opacity-0 sm:group-hover:opacity-100"
     >
       <Trash2 className="size-3.5" />
     </button>
@@ -163,7 +163,7 @@ function AddTaskForm({ customerId, today, onDone, onCancel }: { customerId: stri
         submit();
       }}
     >
-      <Input value={text} onChange={(event) => setText(event.target.value)} placeholder="Позвонить: пришла новая коллекция" autoFocus maxLength={300} aria-label="Задача" />
+      <Input value={text} onChange={(event) => setText(event.target.value)} placeholder="Позвонить: привезли нужный товар" autoFocus maxLength={300} aria-label="Задача" />
       <div className="flex flex-wrap items-center gap-2">
         <Input type="date" value={dueOn} min={today} onChange={(event) => setDueOn(event.target.value)} className="h-9 w-40" aria-label="Срок" />
         <span className="flex-1" />
@@ -236,7 +236,7 @@ function NotePanel({ customerId, note, canManage }: { customerId: string; note: 
         onBlur={save}
         maxLength={2000}
         rows={4}
-        placeholder="Размеры, пожелания, когда удобно звонить"
+        placeholder="Пожелания, что обычно берёт, когда удобно звонить"
         aria-label="Заметка о клиенте"
         className="min-h-24 border-amber-200 bg-amber-50/60 text-amber-950 placeholder:text-amber-900/40"
       />
@@ -366,9 +366,10 @@ export function CustomerCardView({ data }: { data: CustomerCard }) {
               )}
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          {/* On a phone the buttons share one row at equal width instead of leaving one alone on a second row. */}
+          <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-wrap">
             {whatsapp && !data.isRetail ? (
-              <Button asChild className="bg-green-600 text-white hover:bg-green-700">
+              <Button asChild className="bg-green-600 text-white hover:bg-green-700 max-sm:flex-1 max-sm:px-2">
                 <a href={whatsapp} target="_blank" rel="noreferrer">
                   <MessageCircle />
                   Написать
@@ -376,7 +377,7 @@ export function CustomerCardView({ data }: { data: CustomerCard }) {
               </Button>
             ) : null}
             {data.rights.createOrder && !data.isRetail ? (
-              <Button asChild>
+              <Button asChild className="max-sm:flex-1 max-sm:px-2">
                 <Link href={`/dashboard/orders/new?customer=${data.id}`}>
                   <Plus />
                   Заказ
@@ -384,7 +385,7 @@ export function CustomerCardView({ data }: { data: CustomerCard }) {
               </Button>
             ) : null}
             {canManage ? (
-              <Button variant="outline" onClick={() => setEditing(true)}>
+              <Button variant="outline" onClick={() => setEditing(true)} className="max-sm:flex-1 max-sm:px-2">
                 <Pencil />
                 Изменить
               </Button>
@@ -439,7 +440,7 @@ export function CustomerCardView({ data }: { data: CustomerCard }) {
             ))}
             {!data.isRetail ? (
               <span className="whitespace-nowrap px-3 py-2.5 text-sm text-slate-300" title="Появится после подключения бота BotFactory">
-                Переписка <small className="text-[11px]">после подключения бота</small>
+                Переписка <small className="hidden text-[11px] sm:inline lg:hidden xl:inline">после подключения бота</small>
               </span>
             ) : null}
           </div>
@@ -447,16 +448,20 @@ export function CustomerCardView({ data }: { data: CustomerCard }) {
           {tab === "orders" ? (
             <>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[760px] text-sm">
+                {/*
+                  Seven columns only from 1440 px. Below it the channel is an icon by the number and the payment a tag under
+                  the status; a phone also moves the date and the goods under the number. The sum and the status always show.
+                */}
+                <table className="w-full text-sm">
                   <thead>
                     <tr className="whitespace-nowrap border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                       <th className="px-3 py-2.5">№</th>
-                      <th className="px-3 py-2.5">Дата</th>
-                      <th className="px-3 py-2.5">Откуда</th>
-                      <th className="px-3 py-2.5">Товары</th>
+                      <th className="hidden px-3 py-2.5 sm:table-cell">Дата</th>
+                      <th className="hidden px-3 py-2.5 min-[1440px]:table-cell">Откуда</th>
+                      <th className="hidden px-3 py-2.5 sm:table-cell">Товары</th>
                       <th className="px-3 py-2.5 text-right">Сумма</th>
                       <th className="px-3 py-2.5">Статус</th>
-                      <th className="px-3 py-2.5">Оплата</th>
+                      <th className="hidden px-3 py-2.5 min-[1440px]:table-cell">Оплата</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -480,22 +485,30 @@ export function CustomerCardView({ data }: { data: CustomerCard }) {
                           )}
                           onClick={data.rights.orders ? () => router.push(orderHref(row.id)) : undefined}
                         >
-                          <td className="whitespace-nowrap px-3 py-2.5">
-                            {data.rights.orders ? (
-                              <Link href={orderHref(row.id)} onClick={(event) => event.stopPropagation()} className="font-semibold text-primary hover:underline">
-                                {orderLabel(row.number)}
-                              </Link>
-                            ) : (
-                              <span className="font-semibold">{orderLabel(row.number)}</span>
-                            )}
+                          {/* w-full + max-w-0: the cell that takes the spare width and cuts its long line — this one on a phone, «Товары» from sm. */}
+                          <td className="w-full max-w-0 px-3 py-2.5 sm:w-auto sm:max-w-none sm:whitespace-nowrap">
+                            <span className="flex items-center gap-1.5 whitespace-nowrap">
+                              <ChannelIcon channel={row.channel} className="min-[1440px]:hidden" />
+                              {data.rights.orders ? (
+                                <Link href={orderHref(row.id)} onClick={(event) => event.stopPropagation()} className="font-semibold text-primary hover:underline">
+                                  {orderLabel(row.number)}
+                                </Link>
+                              ) : (
+                                <span className="font-semibold">{orderLabel(row.number)}</span>
+                              )}
+                            </span>
+                            <span className="mt-0.5 block whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:hidden">
+                              {dayMonth(day, data.today)} {timeOf(row.date)}
+                            </span>
+                            {row.items ? <span className="block truncate text-xs text-muted-foreground sm:hidden">{row.items}</span> : null}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">
+                          <td className="hidden whitespace-nowrap px-3 py-2.5 tabular-nums sm:table-cell">
                             {dayMonth(day, data.today)} <span className="text-xs text-muted-foreground">{timeOf(row.date)}</span>
                           </td>
-                          <td className="px-3 py-2.5">
+                          <td className="hidden px-3 py-2.5 min-[1440px]:table-cell">
                             <ChannelIcon channel={row.channel} />
                           </td>
-                          <td className="max-w-60 px-3 py-2.5">
+                          <td className="hidden w-full max-w-0 px-3 py-2.5 sm:table-cell">
                             <span className="block truncate" title={row.items}>
                               {row.items || <span className="text-muted-foreground">—</span>}
                             </span>
@@ -506,8 +519,13 @@ export function CustomerCardView({ data }: { data: CustomerCard }) {
                           </td>
                           <td className="px-3 py-2.5">
                             {row.isSale ? <span className="whitespace-nowrap text-muted-foreground">чек кассы</span> : <OrderStatusBadge status={row.status} />}
+                            {cancelled ? null : (
+                              <span className="mt-1 block min-[1440px]:hidden">
+                                <PayState row={row} />
+                              </span>
+                            )}
                           </td>
-                          <td className="px-3 py-2.5">
+                          <td className="hidden px-3 py-2.5 min-[1440px]:table-cell">
                             <PayState row={row} />
                           </td>
                         </tr>
@@ -531,12 +549,12 @@ export function CustomerCardView({ data }: { data: CustomerCard }) {
 
           {tab === "payments" ? (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[620px] text-sm">
+              <table className="w-full text-sm">
                 <thead>
                   <tr className="whitespace-nowrap border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     <th className="px-3 py-2.5">Дата</th>
                     <th className="px-3 py-2.5">Заказ</th>
-                    <th className="px-3 py-2.5">Способ оплаты</th>
+                    <th className="hidden px-3 py-2.5 sm:table-cell">Способ оплаты</th>
                     <th className="px-3 py-2.5 text-right">Сумма, {data.unit}</th>
                   </tr>
                 </thead>
@@ -554,16 +572,20 @@ export function CustomerCardView({ data }: { data: CustomerCard }) {
                         {dayMonth(row.date, data.today)}
                         <span className="block text-xs text-muted-foreground">операция № {operationNumber(row.number)}</span>
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2.5">
+                      <td className="px-3 py-2.5 sm:whitespace-nowrap">
                         {data.rights.orders ? (
-                          <Link href={orderHref(row.orderId)} className="font-medium text-primary hover:underline">
+                          <Link href={orderHref(row.orderId)} className="whitespace-nowrap font-medium text-primary hover:underline">
                             {orderLabel(row.orderNumber)}
                           </Link>
                         ) : (
-                          orderLabel(row.orderNumber)
+                          <span className="whitespace-nowrap">{orderLabel(row.orderNumber)}</span>
                         )}
+                        <span className="block text-xs text-muted-foreground sm:hidden">
+                          {row.method ?? "—"}
+                          {row.refund ? " · возврат денег" : ""}
+                        </span>
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td className="hidden px-3 py-2.5 sm:table-cell">
                         {row.method ?? <span className="text-muted-foreground">—</span>}
                         {row.refund ? <span className="block text-xs text-muted-foreground">возврат денег клиенту</span> : null}
                       </td>
@@ -588,14 +610,14 @@ export function CustomerCardView({ data }: { data: CustomerCard }) {
 
           {tab === "tasks" && withTasks ? (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[620px] text-sm">
+              <table className="w-full text-sm">
                 <thead>
                   <tr className="whitespace-nowrap border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     <th className="w-10 px-3 py-2.5" />
                     <th className="px-3 py-2.5">Задача</th>
-                    <th className="px-3 py-2.5">Срок</th>
-                    <th className="px-3 py-2.5">Поставил</th>
-                    <th className="px-3 py-2.5">Сделано</th>
+                    <th className="hidden px-3 py-2.5 sm:table-cell">Срок</th>
+                    <th className="hidden px-3 py-2.5 sm:table-cell">Поставил</th>
+                    <th className="hidden px-3 py-2.5 sm:table-cell">Сделано</th>
                     {canManage ? <th className="w-10 px-2 py-2.5" /> : null}
                   </tr>
                 </thead>
@@ -603,13 +625,14 @@ export function CustomerCardView({ data }: { data: CustomerCard }) {
                   {tasks.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">
-                        Задач нет.{canManage ? " Добавьте первую справа — например, «позвонить, когда придёт новая коллекция»." : ""}
+                        Задач нет.{canManage ? " Добавьте первую в блоке «Задачи» — например, «позвонить, когда привезут товар»." : ""}
                       </td>
                     </tr>
                   ) : null}
                   {tasks.map((task) => {
                     const done = isDone(task);
                     const late = !done && task.dueOn !== null && task.dueOn < data.today;
+                    const meta = taskMeta(task, done, data.today);
                     return (
                       <tr key={task.id} className={cn("group border-b align-top last:border-b-0", done && "text-muted-foreground")}>
                         <td className="px-3 py-2.5">
@@ -620,12 +643,22 @@ export function CustomerCardView({ data }: { data: CustomerCard }) {
                             onClick={() => toggleTask(task)}
                           />
                         </td>
-                        <td className={cn("max-w-80 break-words px-3 py-2.5", done ? "line-through" : "font-medium")}>{task.text}</td>
-                        <td className={cn("whitespace-nowrap px-3 py-2.5 tabular-nums", late && "font-medium text-red-600")}>
+                        <td className="break-words px-3 py-2.5 [overflow-wrap:anywhere] sm:max-w-80">
+                          <span className={done ? "line-through" : "font-medium"}>{task.text}</span>
+                          <span className={cn("block text-xs text-muted-foreground sm:hidden", meta.late && "font-medium text-red-600", meta.soon && "text-amber-700")}>
+                            {meta.text}
+                          </span>
+                          {done || task.assigneeName ? (
+                            <span className="block text-xs text-muted-foreground sm:hidden">
+                              {[done && task.dueOn ? `срок ${dayMonth(task.dueOn, data.today)}` : null, `поставил(а): ${task.createdByName}`].filter(Boolean).join(" · ")}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className={cn("hidden whitespace-nowrap px-3 py-2.5 tabular-nums sm:table-cell", late && "font-medium text-red-600")}>
                           {task.dueOn ? dayMonth(task.dueOn, data.today) : "—"}
                         </td>
-                        <td className="px-3 py-2.5">{task.createdByName}</td>
-                        <td className="px-3 py-2.5">
+                        <td className="hidden px-3 py-2.5 sm:table-cell">{task.createdByName}</td>
+                        <td className="hidden px-3 py-2.5 sm:table-cell">
                           {done ? (
                             <>
                               {task.doneAt ? dayMonth(localDay(task.doneAt), data.today) : "да"}
@@ -743,7 +776,7 @@ export function CustomerCardView({ data }: { data: CustomerCard }) {
                 </h3>
                 {panelTasks.length === 0 && !adding ? (
                   <p className="text-sm text-muted-foreground">
-                    {canManage ? "Задач нет. Например: «позвонить, когда придёт новая коллекция»." : "Задач нет."}
+                    {canManage ? "Задач нет. Например: «позвонить, когда привезут товар»." : "Задач нет."}
                   </p>
                 ) : null}
                 {panelTasks.map((task) => (

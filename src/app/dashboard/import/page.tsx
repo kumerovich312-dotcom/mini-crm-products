@@ -67,6 +67,8 @@ import {
 import type { Category, CustomField } from "@/types/database";
 
 const STEPS = ["Файл", "Колонки и категории", "Проверка", "Запись", "Фото архивом"];
+/** One word under the step's number, for a phone: five steps share one row there. */
+const STEPS_SHORT = ["Файл", "Колонки", "Проверка", "Запись", "Фото"];
 const PHOTO_STEP = 4;
 const NEW_CATEGORY = "__new__";
 const ERRORS_SHOWN = 200;
@@ -625,7 +627,9 @@ export default function ImportPage({ searchParams }: { searchParams: Promise<{ p
         }
       />
 
-      <div className="mb-4 grid gap-1.5 sm:grid-cols-5">
+      {/* One row at every width. Below md a step is its number with one word under it; from md the full name,
+          on two lines when it is long. */}
+      <div className="mb-4 grid grid-cols-5 gap-1.5">
         {STEPS.map((label, index) => {
           const done = index < step && step !== PHOTO_STEP ? true : index < step && index === 3 && write?.phase === "done";
           const current = index === step;
@@ -637,7 +641,7 @@ export default function ImportPage({ searchParams }: { searchParams: Promise<{ p
               disabled={!clickable}
               onClick={() => goTo(index)}
               className={cn(
-                "flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-left text-[13px] text-muted-foreground",
+                "flex flex-col items-center gap-1 rounded-lg border bg-white px-1 py-2 text-center text-[11px] leading-tight text-muted-foreground md:flex-row md:gap-2 md:px-3 md:text-left md:text-[13px]",
                 done && "border-emerald-200 bg-emerald-50 text-emerald-700",
                 current && "border-blue-100 bg-blue-50 font-semibold text-blue-700",
                 clickable && "hover:border-blue-200",
@@ -652,7 +656,8 @@ export default function ImportPage({ searchParams }: { searchParams: Promise<{ p
               >
                 {done ? <Check className="size-3.5" /> : index + 1}
               </span>
-              <span className="truncate">{label}</span>
+              <span className="md:hidden">{STEPS_SHORT[index]}</span>
+              <span className="hidden md:inline">{label}</span>
             </button>
           );
         })}
@@ -844,7 +849,12 @@ function MappingStep(props: {
                 </p>
               </div>
             </div>
-            <div className="inline-flex flex-wrap gap-0.5 rounded-lg bg-slate-100 p-0.5" role="radiogroup" aria-label="Что делать с товарами">
+            {/* On a phone: three equal parts across the card, the names on two lines. */}
+            <div
+              className="grid w-full grid-cols-3 gap-0.5 rounded-lg bg-slate-100 p-0.5 sm:inline-flex sm:w-auto sm:flex-wrap"
+              role="radiogroup"
+              aria-label="Что делать с товарами"
+            >
               {IMPORT_MODES.map((item) => (
                 <button
                   key={item.value}
@@ -853,7 +863,7 @@ function MappingStep(props: {
                   aria-checked={mode === item.value}
                   onClick={() => props.onMode(item.value)}
                   className={cn(
-                    "rounded-md px-3 py-1.5 text-[13px] text-slate-600 transition-colors",
+                    "rounded-md px-1.5 py-1.5 text-[13px] leading-tight text-slate-600 transition-colors sm:px-3",
                     mode === item.value ? "bg-white font-semibold text-blue-700 shadow-sm" : "hover:text-foreground",
                   )}
                 >
@@ -881,24 +891,29 @@ function MappingStep(props: {
             </p>
           </div>
           <div className="max-h-[560px] overflow-auto">
-            <table className="w-full text-sm">
+            {/* Fixed column widths: the «куда» list keeps its width whatever the names and examples are, and the
+                table never gets wider than the card. On a phone the example goes under the column's name. */}
+            <table className="w-full table-fixed text-sm">
               <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs uppercase text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-2 font-medium">В файле</th>
-                  <th className="w-56 px-4 py-2 font-medium">Куда</th>
+                  <th className="px-3 py-2 font-medium sm:px-4">В файле</th>
+                  <th className="w-[58%] px-3 py-2 font-medium sm:w-56 sm:px-4">Куда</th>
                   <th className="hidden px-4 py-2 font-medium md:table-cell">Пример</th>
                 </tr>
               </thead>
               <tbody>
                 {parsed.headers.map((header, index) => (
                   <tr key={index} className="border-t">
-                    <td className="max-w-48 truncate px-4 py-2 font-medium" title={header}>
-                      {header}
+                    <td className="px-3 py-2 sm:px-4" title={header}>
+                      <div className="line-clamp-2 break-words font-medium">{header}</div>
+                      {examples[index] ? (
+                        <div className="truncate text-xs text-muted-foreground md:hidden">{examples[index]}</div>
+                      ) : null}
                     </td>
-                    <td className="px-4 py-2">
+                    <td className="px-3 py-2 sm:px-4">
                       <select
                         aria-label={`Куда загружать колонку «${header}»`}
-                        className={cn(selectClassName, "h-9", !targets[index] && "bg-slate-50 text-muted-foreground")}
+                        className={cn(selectClassName, "h-9 text-[13px] sm:text-sm", !targets[index] && "bg-slate-50 text-muted-foreground")}
                         value={targets[index] ?? ""}
                         onChange={(event) => props.onTarget(index, event.target.value)}
                       >
@@ -921,7 +936,7 @@ function MappingStep(props: {
                         ) : null}
                       </select>
                     </td>
-                    <td className="hidden max-w-60 truncate px-4 py-2 text-[13px] text-muted-foreground md:table-cell" title={examples[index]}>
+                    <td className="hidden truncate px-4 py-2 text-[13px] text-muted-foreground md:table-cell" title={examples[index]}>
                       {examples[index] || "—"}
                     </td>
                   </tr>
@@ -935,7 +950,7 @@ function MappingStep(props: {
           <CardContent className="space-y-3 p-4">
             <div>
               <h2 className="text-base font-semibold">Категории из файла</h2>
-              <p className="text-sm text-muted-foreground">«Обувь / Женская / Кроссовки» — путь до трёх уровней</p>
+              <p className="text-sm text-muted-foreground">«Техника / Для кухни / Чайники» — путь до трёх уровней</p>
             </div>
             {props.hasCategoryColumn ? (
               fileCategories.length === 0 ? (
@@ -964,9 +979,10 @@ function MappingStep(props: {
                     {fileCategories.map((item) => {
                       const tooDeep = item.names.length > MAX_CATEGORY_DEPTH;
                       return (
-                        <div key={item.key} className="flex items-center gap-3 py-2 text-sm">
+                        // On a phone the choice goes under the path, at full width.
+                        <div key={item.key} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2 text-sm sm:flex-nowrap">
                           <div className="min-w-0 flex-1">
-                            <p className="truncate" title={item.label}>
+                            <p className="line-clamp-2 break-words" title={item.label}>
                               {item.label}
                             </p>
                             <p className="text-xs text-muted-foreground">
@@ -975,12 +991,12 @@ function MappingStep(props: {
                             </p>
                           </div>
                           {item.matchId ? (
-                            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">Есть</span>
+                            <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">Есть</span>
                           ) : (
-                            <div className="relative w-52 shrink-0">
+                            <div className="relative w-full shrink-0 sm:w-52">
                               <select
                                 aria-label={`Категория для «${item.label}»`}
-                                className={cn(selectClassName, "h-8 appearance-none text-[13px]")}
+                                className={cn(selectClassName, "h-9 appearance-none text-[13px] sm:h-8")}
                                 value={decisions[item.key] ?? ""}
                                 onChange={(event) => props.onDecision(item.key, event.target.value)}
                               >
@@ -992,7 +1008,7 @@ function MappingStep(props: {
                                   </option>
                                 ))}
                               </select>
-                              <ChevronDown className="pointer-events-none absolute right-2 top-2 size-4 text-muted-foreground" />
+                              <ChevronDown className="pointer-events-none absolute right-2 top-2.5 size-4 text-muted-foreground sm:top-2" />
                             </div>
                           )}
                         </div>
@@ -1030,7 +1046,8 @@ function MappingStep(props: {
       </div>
 
       {props.error ? <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{props.error}</p> : null}
-      <div className="mt-4 flex justify-between gap-2">
+      {/* A phone: the main button on top at full width, «Назад» under it — side by side they do not fit. */}
+      <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
         <Button variant="outline" onClick={props.onBack}>
           <ArrowLeft />
           Назад
@@ -1066,7 +1083,7 @@ function CheckStep(props: {
       <Card className="mb-4">
         <CardContent className="space-y-3 p-4">
           <h2 className="text-base font-semibold">Что будет</h2>
-          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
             <Stat value={check.creates} label="новых товаров" tone="text-emerald-600" />
             <Stat value={check.updates} label="обновим" tone="text-blue-600" />
             <Stat value={check.skips} label={skipHint ? `пропустим: ${skipHint}` : "пропустим"} tone="text-slate-700" />
@@ -1086,7 +1103,8 @@ function CheckStep(props: {
 
       {check.errors.length > 0 ? <ErrorsCard errors={check.errors} onDownload={props.onDownloadErrors} /> : null}
 
-      <div className="mt-4 flex justify-between gap-2">
+      {/* A phone: the main button on top at full width, «Назад» under it — side by side they do not fit. */}
+      <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
         <Button variant="outline" onClick={props.onBack}>
           <ArrowLeft />
           Назад
@@ -1104,7 +1122,7 @@ function CheckStep(props: {
 function Stat({ value, label, tone }: { value: number; label: string; tone: string }) {
   return (
     <div className="rounded-lg border px-3 py-2.5">
-      <p className={cn("text-2xl font-semibold", tone)}>{number(value)}</p>
+      <p className={cn("whitespace-nowrap text-2xl font-semibold", tone)}>{number(value)}</p>
       <p className="text-xs text-muted-foreground">{label}</p>
     </div>
   );
@@ -1153,7 +1171,7 @@ function WriteStep(props: {
                     : "Товары записаны. Действие — в журнале."}
             </p>
           </div>
-          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
             <Stat value={write.processed} label={`из ${number(write.total)} строк`} tone="text-foreground" />
             <Stat value={write.created} label="создано" tone="text-emerald-600" />
             <Stat value={write.updated} label="обновлено" tone="text-blue-600" />
@@ -1185,14 +1203,15 @@ function WriteStep(props: {
                 Остановить
               </Button>
             ) : (
-              <div className="flex flex-wrap gap-2">
+              // A phone: the two plain buttons share a row, the main one takes the next.
+              <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
                 <Button variant="outline" size="sm" onClick={props.onAgain}>
                   Новый импорт
                 </Button>
                 <Button variant="outline" size="sm" asChild>
                   <Link href="/dashboard/products">К товарам</Link>
                 </Button>
-                <Button size="sm" onClick={props.onPhotos}>
+                <Button size="sm" className="col-span-2" onClick={props.onPhotos}>
                   <Images />
                   Загрузить фото архивом
                 </Button>
@@ -1219,24 +1238,30 @@ function ErrorsCard({ errors, onDownload }: { errors: ImportErrorItem[]; onDownl
           </Button>
         </div>
         <div className="max-h-[420px] overflow-auto rounded-lg border">
-          <table className="w-full min-w-[640px] text-sm">
+          {/* Below md the column and its value go above the message, so the table fits a phone. */}
+          <table className="w-full text-sm md:min-w-[640px]">
             <thead className="sticky top-0 bg-slate-50 text-left text-xs uppercase text-muted-foreground">
               <tr>
-                <th className="w-20 px-3 py-2 font-medium">Строка</th>
-                <th className="w-40 px-3 py-2 font-medium">Колонка</th>
-                <th className="w-48 px-3 py-2 font-medium">Значение</th>
+                <th className="w-16 px-3 py-2 font-medium md:w-20">Строка</th>
+                <th className="hidden w-40 px-3 py-2 font-medium md:table-cell">Колонка</th>
+                <th className="hidden w-48 px-3 py-2 font-medium md:table-cell">Значение</th>
                 <th className="px-3 py-2 font-medium">Что не так</th>
               </tr>
             </thead>
             <tbody>
               {errors.slice(0, ERRORS_SHOWN).map((error, index) => (
                 <tr key={`${error.row}-${index}`} className="border-t">
-                  <td className="px-3 py-2">{number(error.row)}</td>
-                  <td className="px-3 py-2">{error.field}</td>
-                  <td className="max-w-48 truncate px-3 py-2 text-muted-foreground" title={error.value}>
+                  <td className="px-3 py-2 align-top">{number(error.row)}</td>
+                  <td className="hidden px-3 py-2 align-top md:table-cell">{error.field}</td>
+                  <td className="hidden max-w-48 truncate px-3 py-2 align-top text-muted-foreground md:table-cell" title={error.value}>
                     {error.value || "пусто"}
                   </td>
-                  <td className="px-3 py-2 text-red-700">{error.error}</td>
+                  <td className="px-3 py-2 text-red-700">
+                    <div className="break-words text-xs text-muted-foreground md:hidden">
+                      <span className="font-medium text-foreground">{error.field}</span>: {error.value || "пусто"}
+                    </div>
+                    {error.error}
+                  </td>
                 </tr>
               ))}
             </tbody>

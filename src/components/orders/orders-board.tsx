@@ -128,36 +128,39 @@ export function OrdersBoard({ data }: { data: OrdersBoardData }) {
       />
 
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-56 flex-1 basis-64">
+        <div className="relative w-full sm:w-auto sm:min-w-56 sm:flex-1 sm:basis-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Номер, клиент, телефон" className="pl-9" />
         </div>
-        <select value={data.filters.channel} onChange={(event) => go({ channel: event.target.value, page: null })} className={cn(selectClassName, "w-44")} aria-label="Канал">
-          <option value="">Все каналы</option>
-          {ONLINE_CHANNELS.map((channel) => (
-            <option key={channel} value={channel}>
-              {CHANNEL_LABELS[channel]}
-            </option>
-          ))}
-        </select>
-        <select value={data.filters.manager} onChange={(event) => go({ manager: event.target.value, page: null })} className={cn(selectClassName, "w-48")} aria-label="Менеджер">
-          <option value="">Все менеджеры</option>
-          {data.managers.map((manager) => (
-            <option key={manager.id} value={manager.id}>
-              {manager.name}
-            </option>
-          ))}
-          <option value="none">Без менеджера</option>
-        </select>
-        {data.view === "list" ? (
-          <select value={data.filters.status} onChange={(event) => go({ status: event.target.value, page: null })} className={cn(selectClassName, "w-44")} aria-label="Статус">
-            {LIST_STATUSES.map((status) => (
-              <option key={status.value} value={status.value}>
-                {status.label}
+        {/* On a phone the selects sit two per row at equal width; from sm they are plain items of the toolbar. */}
+        <div className="grid w-full grid-cols-2 gap-2 sm:contents">
+          <select value={data.filters.channel} onChange={(event) => go({ channel: event.target.value, page: null })} className={cn(selectClassName, "pr-2 sm:w-44 sm:pr-8")} aria-label="Канал">
+            <option value="">Все каналы</option>
+            {ONLINE_CHANNELS.map((channel) => (
+              <option key={channel} value={channel}>
+                {CHANNEL_LABELS[channel]}
               </option>
             ))}
           </select>
-        ) : null}
+          <select value={data.filters.manager} onChange={(event) => go({ manager: event.target.value, page: null })} className={cn(selectClassName, "pr-2 sm:w-48 sm:pr-8")} aria-label="Менеджер">
+            <option value="">Все менеджеры</option>
+            {data.managers.map((manager) => (
+              <option key={manager.id} value={manager.id}>
+                {manager.name}
+              </option>
+            ))}
+            <option value="none">Без менеджера</option>
+          </select>
+          {data.view === "list" ? (
+            <select value={data.filters.status} onChange={(event) => go({ status: event.target.value, page: null })} className={cn(selectClassName, "col-span-2 sm:w-44")} aria-label="Статус">
+              {LIST_STATUSES.map((status) => (
+                <option key={status.value} value={status.value}>
+                  {status.label}
+                </option>
+              ))}
+            </select>
+          ) : null}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border bg-white px-4 py-2.5 text-sm shadow-sm">
@@ -188,7 +191,14 @@ export function OrdersBoard({ data }: { data: OrdersBoardData }) {
       <Notice notice={notice} onClose={() => setNotice(null)} />
 
       {data.view === "board" ? (
-        <div className={cn("grid gap-3 lg:grid-cols-5", pending && "opacity-70")}>
+        // Below 1440 px five columns are too narrow to read a card: the columns keep a readable width and the strip
+        // scrolls sideways inside itself (column by column on a phone), with the next column peeking in.
+        <div
+          className={cn(
+            "-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-2 sm:snap-none md:-mx-6 md:scroll-px-6 md:px-6 lg:mx-0 lg:px-0 min-[1440px]:overflow-visible min-[1440px]:pb-0",
+            pending && "opacity-70",
+          )}
+        >
           {data.columns.map((column) => (
             <div
               key={column.status}
@@ -206,7 +216,9 @@ export function OrdersBoard({ data }: { data: OrdersBoardData }) {
                 if (row) void move(row, column.status);
               }}
               className={cn(
-                "min-h-40 rounded-xl border bg-slate-50/80 p-2 transition-colors",
+                "min-h-40 shrink-0 snap-start rounded-xl border bg-slate-50/80 p-2 transition-colors sm:w-64 xl:w-56 min-[1440px]:w-auto min-[1440px]:min-w-0 min-[1440px]:flex-1 min-[1440px]:basis-0",
+                // On a phone an empty column is half as wide, so the next one with orders is already in view.
+                column.count === 0 ? "w-[45%]" : "w-[84%]",
                 over === column.status && dragging && dragging.status !== column.status ? "border-primary bg-primary/5" : "border-slate-200",
               )}
             >
@@ -317,18 +329,24 @@ function OrdersTable({ data, onPage }: { data: OrdersBoardData; onPage: (page: n
   return (
     <Card className="overflow-hidden">
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[980px] text-sm">
+        {/*
+          Nine columns do not fit beside the menu, so a column shows only where there is room for it, and what it held
+          moves into a second line of a cell that stays: the date under the number (below xl), the goods under the
+          client (below 1440 px), the delivery under the goods (below 1700 px). A phone keeps the order and its sum.
+          One cell (the client, from 1440 px the goods) takes the spare width and cuts its text, so the table always fits.
+        */}
+        <table className="w-full text-sm">
           <thead>
             <tr className="whitespace-nowrap border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               <th className="px-3 py-2.5">№</th>
-              <th className="px-3 py-2.5">Когда</th>
-              <th className="px-3 py-2.5">Клиент</th>
-              <th className="px-3 py-2.5">Товары</th>
+              <th className="hidden px-3 py-2.5 xl:table-cell">Когда</th>
+              <th className="hidden px-3 py-2.5 sm:table-cell">Клиент</th>
+              <th className="hidden px-3 py-2.5 min-[1440px]:table-cell">Товары</th>
               <th className="px-3 py-2.5 text-right">Сумма, {data.unit}</th>
-              <th className="px-3 py-2.5">Оплата</th>
-              <th className="px-3 py-2.5">Статус</th>
-              <th className="px-3 py-2.5">Доставка</th>
-              <th className="px-3 py-2.5">Менеджер</th>
+              <th className="hidden px-3 py-2.5 sm:table-cell">Оплата</th>
+              <th className="hidden px-3 py-2.5 sm:table-cell">Статус</th>
+              <th className="hidden px-3 py-2.5 min-[1700px]:table-cell">Доставка</th>
+              <th className="hidden px-3 py-2.5 lg:table-cell">Менеджер</th>
             </tr>
           </thead>
           <tbody>
@@ -342,30 +360,50 @@ function OrdersTable({ data, onPage }: { data: OrdersBoardData; onPage: (page: n
             ) : null}
             {rows.map((row) => (
               <tr key={row.id} className="cursor-pointer border-b last:border-b-0 hover:bg-slate-50" onClick={() => router.push(`/dashboard/orders/${row.id}`)}>
-                <td className="whitespace-nowrap px-3 py-2.5">
-                  <span className="inline-flex items-center gap-1.5">
+                {/* w-full + max-w-0: on a phone this cell takes what the sum leaves and its lines are cut with «…». */}
+                <td className="w-full max-w-0 px-3 py-2.5 sm:w-auto sm:max-w-none sm:whitespace-nowrap">
+                  <span className="flex items-center gap-1.5 whitespace-nowrap">
                     <ChannelIcon channel={row.channel} />
                     <Link href={`/dashboard/orders/${row.id}`} onClick={(event) => event.stopPropagation()} className="font-semibold hover:text-primary">
                       № {row.number}
                     </Link>
+                    <span className="truncate text-xs text-muted-foreground sm:hidden">{dateTime(row.createdAt)}</span>
+                  </span>
+                  <span className="mt-0.5 block truncate font-medium sm:hidden">{row.customerName}</span>
+                  {row.status !== "cancelled" ? (
+                    <span className="mt-1 block sm:hidden">
+                      <PayState total={row.total} paid={row.paid} due={row.due} payTerm={row.payTerm} />
+                    </span>
+                  ) : null}
+                  <span className="hidden text-xs font-normal text-muted-foreground sm:block xl:hidden">{dateTime(row.createdAt)}</span>
+                </td>
+                <td className="hidden whitespace-nowrap px-3 py-2.5 text-muted-foreground xl:table-cell">{dateTime(row.createdAt)}</td>
+                <td className="hidden w-full max-w-0 px-3 py-2.5 sm:table-cell min-[1440px]:w-auto min-[1440px]:max-w-48">
+                  <span className="block truncate font-medium">{row.customerName}</span>
+                  <span className="block truncate text-xs text-muted-foreground min-[1440px]:hidden">{row.items}</span>
+                </td>
+                <td className="hidden w-full max-w-0 px-3 py-2.5 text-muted-foreground min-[1440px]:table-cell">
+                  <span className="block truncate">{row.items}</span>
+                  {row.deliveryText ? <span className="block truncate text-xs min-[1700px]:hidden">{row.deliveryText}</span> : null}
+                </td>
+                <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums">
+                  {money(row.total)}
+                  <span className="mt-1 block sm:hidden">
+                    <StatusBadge status={row.status} />
                   </span>
                 </td>
-                <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground">{dateTime(row.createdAt)}</td>
-                <td className="max-w-48 truncate px-3 py-2.5 font-medium">{row.customerName}</td>
-                <td className="max-w-72 truncate px-3 py-2.5 text-muted-foreground">{row.items}</td>
-                <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{money(row.total)}</td>
-                <td className="px-3 py-2.5">
+                <td className="hidden px-3 py-2.5 sm:table-cell">
                   <PayState total={row.total} paid={row.paid} due={row.due} payTerm={row.payTerm} cancelled={row.status === "cancelled"} />
                 </td>
-                <td className="px-3 py-2.5">
+                <td className="hidden px-3 py-2.5 sm:table-cell">
                   <StatusBadge status={row.status} />
                 </td>
-                <td className="max-w-52 truncate px-3 py-2.5 text-muted-foreground">{row.deliveryText || "—"}</td>
-                <td className="whitespace-nowrap px-3 py-2.5">
+                <td className="hidden max-w-52 truncate px-3 py-2.5 text-muted-foreground min-[1700px]:table-cell">{row.deliveryText || "—"}</td>
+                <td className="hidden max-w-44 whitespace-nowrap px-3 py-2.5 lg:table-cell">
                   {row.managerName ? (
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="flex min-w-0 items-center gap-1.5">
                       <Avatar name={row.managerName} size="sm" />
-                      {row.managerName}
+                      <span className="truncate">{row.managerName}</span>
                     </span>
                   ) : (
                     <span className="text-muted-foreground">—</span>

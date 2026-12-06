@@ -6,6 +6,7 @@ import {
   NAV_GROUPS,
   SIDEBAR_CLOSED_GROUPS_COOKIE,
   SIDEBAR_COLLAPSED_COOKIE,
+  SIDEBAR_NARROW_COOKIE,
   type ShellInfo,
 } from "@/components/layout/nav-config";
 import { getSession } from "@/lib/auth/session";
@@ -69,13 +70,14 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   const store = await cookies();
   const collapsed = store.get(SIDEBAR_COLLAPSED_COOKIE)?.value === "1";
+  const narrow = store.get(SIDEBAR_NARROW_COOKIE)?.value === "1";
   // Only known group ids are kept, so a damaged cookie cannot break the page.
   const closedGroups = (store.get(SIDEBAR_CLOSED_GROUPS_COOKIE)?.value ?? "")
     .split(/,|%2C/i)
     .filter((id) => GROUP_IDS.has(id));
 
   return (
-    <DashboardShell info={info} initialCollapsed={collapsed} initialClosedGroups={closedGroups}>
+    <DashboardShell info={info} initialCollapsed={collapsed} initialNarrow={narrow} initialClosedGroups={closedGroups}>
       {children}
     </DashboardShell>
   );

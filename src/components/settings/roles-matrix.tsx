@@ -6,6 +6,7 @@ import { Check, Info, Loader2, Lock, RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { selectClassName } from "@/components/ui/select-style";
 import { cn } from "@/lib/utils";
 import { resetRoleRights, saveRoleRights, type RoleRightChange } from "@/modules/company/roles.actions";
 import {
@@ -21,6 +22,9 @@ import {
 } from "@/server/permissions";
 
 const key = (role: Role, permission: Permission) => `${role}:${permission}`;
+
+/** The «Действие» column stays in place while the role columns scroll sideways (a tablet held upright). */
+const STICKY = "md:sticky md:left-0 md:z-10 md:shadow-[1px_0_0_hsl(var(--border))] lg:shadow-none";
 
 function Tick({
   checked,
@@ -45,7 +49,8 @@ function Tick({
       disabled={disabled || locked}
       onClick={onClick}
       className={cn(
-        "inline-flex size-[18px] items-center justify-center rounded-[5px] border-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        // The invisible ::before makes the 18-px box a 38-px target for a finger.
+        "relative inline-flex size-[18px] items-center justify-center rounded-[5px] border-2 transition-colors before:absolute before:-inset-2.5 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         checked ? "border-primary bg-primary text-white" : "border-slate-300 bg-white",
         locked && "border-slate-400 bg-slate-400",
         disabled && !locked && "cursor-not-allowed opacity-60",
@@ -60,6 +65,8 @@ function Tick({
 export function RolesMatrix({ canEdit, overrides }: { canEdit: boolean; overrides: RoleRightChange[] }) {
   const router = useRouter();
   const [group, setGroup] = useState<PermissionGroup>("stock");
+  // Eight role columns do not fit a phone: it shows one role at a time, picked from a list.
+  const [phoneRole, setPhoneRole] = useState<Role>("admin");
   const [pending, setPending] = useState<Map<string, boolean>>(new Map());
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -164,7 +171,7 @@ export function RolesMatrix({ canEdit, overrides }: { canEdit: boolean; override
       ) : null}
 
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap gap-1 border-b px-4 py-2.5">
+        <div className="flex flex-wrap gap-1 border-b px-2 py-2 sm:px-4 sm:py-2.5">
           {PERMISSION_GROUPS.map((item) => (
             <button
               key={item.id}
@@ -180,13 +187,32 @@ export function RolesMatrix({ canEdit, overrides }: { canEdit: boolean; override
             </button>
           ))}
         </div>
+        <label className="flex items-center gap-3 border-b px-4 py-2.5 md:hidden">
+          <span className="shrink-0 text-sm font-medium text-muted-foreground">Роль</span>
+          <select className={selectClassName} value={phoneRole} onChange={(event) => setPhoneRole(event.target.value as Role)} aria-label="Роль">
+            {ROLES.map((role) => (
+              <option key={role} value={role}>
+                {ROLE_LABELS[role]}
+                {role === "owner" ? " — все права" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        {/* From a tablet up all roles are columns. On a tablet held upright they scroll past the action names,
+            which stay in place; from 1024 px the table fits. */}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[980px] text-sm">
+          <table className="w-full text-sm md:min-w-[860px] lg:min-w-0">
             <thead>
               <tr className="border-b bg-slate-50 text-xs text-muted-foreground">
-                <th className="px-4 py-2.5 text-left font-semibold uppercase tracking-wide">Действие</th>
+                <th className={cn("px-4 py-2.5 text-left font-semibold uppercase tracking-wide md:bg-slate-50", STICKY)}>Действие</th>
                 {ROLES.map((role) => (
-                  <th key={role} className="w-[92px] px-1 py-2.5 text-center text-[12.5px] font-medium leading-tight text-slate-700">
+                  <th
+                    key={role}
+                    className={cn(
+                      "w-[112px] px-1 py-2.5 text-center text-[12.5px] font-medium leading-tight text-slate-700 md:w-[72px] md:px-1.5 xl:w-[82px] min-[1400px]:w-[92px]",
+                      role !== phoneRole && "hidden md:table-cell",
+                    )}
+                  >
                     {ROLE_LABELS[role]}
                   </th>
                 ))}
@@ -202,7 +228,7 @@ export function RolesMatrix({ canEdit, overrides }: { canEdit: boolean; override
                         colSpan={ROLES.length + 1}
                         className="px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400"
                       >
-                        {info.section}
+                        <span className="inline-block md:sticky md:left-4">{info.section}</span>
                       </td>
                     </tr>
                   ) : null;
@@ -211,7 +237,7 @@ export function RolesMatrix({ canEdit, overrides }: { canEdit: boolean; override
                   <Fragment key={permission}>
                     {sectionRow}
                     <tr className="border-b last:border-b-0">
-                      <td className="px-4 py-2.5">
+                      <td className={cn("px-4 py-2.5 md:bg-white", STICKY)}>
                         <p className="font-medium">
                           {info.label}
                           {info.ownerOnly ? <Lock className="ml-1.5 inline size-3.5 text-muted-foreground" /> : null}
@@ -226,7 +252,11 @@ export function RolesMatrix({ canEdit, overrides }: { canEdit: boolean; override
                         return (
                           <td
                             key={role}
-                            className={cn("px-1 py-2 text-center align-middle", changed ? "bg-amber-50" : notDefault && "bg-blue-50/60")}
+                            className={cn(
+                              "px-1 py-2 text-center align-middle md:px-1.5",
+                              changed ? "bg-amber-50" : notDefault && "bg-blue-50/60",
+                              role !== phoneRole && "hidden md:table-cell",
+                            )}
                           >
                             <Tick
                               checked={checked}
@@ -251,19 +281,22 @@ export function RolesMatrix({ canEdit, overrides }: { canEdit: boolean; override
           </table>
         </div>
         {changes.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-3 border-t bg-amber-50 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t bg-amber-50 px-4 py-3">
             <Info className="size-4 shrink-0 text-amber-600" />
-            <span className="min-w-0 flex-1 text-sm text-amber-900">
+            {/* basis-48: on a phone the buttons go under the text instead of squeezing it into a narrow column. */}
+            <span className="min-w-0 flex-1 basis-48 text-sm text-amber-900">
               {changes.length === 1 ? "1 изменение" : `Изменений: ${changes.length}`}: {pendingText}
               {changes.length > 2 ? " и другие" : ""}
             </span>
-            <Button variant="outline" onClick={() => setPending(new Map())} disabled={busy}>
-              Отменить
-            </Button>
-            <Button onClick={save} disabled={busy}>
-              {busy ? <Loader2 className="animate-spin" /> : null}
-              Сохранить
-            </Button>
+            <div className="ml-auto flex gap-3">
+              <Button variant="outline" onClick={() => setPending(new Map())} disabled={busy}>
+                Отменить
+              </Button>
+              <Button onClick={save} disabled={busy}>
+                {busy ? <Loader2 className="animate-spin" /> : null}
+                Сохранить
+              </Button>
+            </div>
           </div>
         ) : null}
       </Card>

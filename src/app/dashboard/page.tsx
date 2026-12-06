@@ -209,20 +209,25 @@ export default function DashboardPage() {
         </Card>
       ) : null}
 
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-        {kpis.map((kpi) => {
+      {/*
+        Five in a row only from 1440 px — narrower, five cards squeeze their text into a column of short lines.
+        Before that two per row (three from lg), and the last card takes two cells so the grid has no hole.
+      */}
+      <section className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 min-[1440px]:grid-cols-5">
+        {kpis.map((kpi, index) => {
           const Icon = kpi.icon;
 
           return (
-            <Card key={kpi.label}>
+            <Card key={kpi.label} className={cn(index === kpis.length - 1 && "col-span-2 min-[1440px]:col-span-1")}>
               <CardContent className="p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm text-muted-foreground">{kpi.label}</p>
-                    <p className="mt-1 text-2xl font-semibold tracking-normal">{isLoading ? "..." : kpi.value}</p>
+                    <p className="mt-1 whitespace-nowrap text-2xl font-semibold tracking-normal">{isLoading ? "..." : kpi.value}</p>
                     <p className="mt-1 text-xs text-muted-foreground">{kpi.description}</p>
                   </div>
-                  <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+                  {/* A phone's half-width card has no room for the icon beside the text. */}
+                  <div className="hidden size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground sm:flex">
                     <Icon className="size-5" />
                   </div>
                 </div>
@@ -232,7 +237,7 @@ export default function DashboardPage() {
         })}
       </section>
 
-      <section className="mt-6 grid gap-6 xl:grid-cols-[0.9fr_1.1fr]">
+      <section className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
         <Card>
           <CardHeader>
             <CardTitle>Быстрые действия</CardTitle>
@@ -246,16 +251,20 @@ export default function DashboardPage() {
                 <Link
                   key={action.href}
                   href={action.href}
-                  className="group rounded-lg border bg-white p-4 transition-colors hover:border-primary/40 hover:bg-blue-50/50"
+                  className="group flex items-center gap-3 rounded-lg border bg-white p-3 transition-colors hover:border-primary/40 hover:bg-blue-50/50 sm:block sm:p-4"
                 >
-                  <div className="flex items-start justify-between gap-3">
+                  {/* A phone: one compact row — icon, text, arrow. From sm: the tile as designed. */}
+                  <div className="flex shrink-0 items-start justify-between gap-3">
                     <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
                       <Icon className="size-5" />
                     </div>
-                    <ArrowRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+                    <ArrowRight className="hidden size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary sm:block" />
                   </div>
-                  <h3 className="mt-4 text-sm font-semibold">{action.title}</h3>
-                  <p className="mt-1 text-sm text-muted-foreground">{action.description}</p>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-sm font-semibold sm:mt-4">{action.title}</h3>
+                    <p className="mt-0.5 text-sm text-muted-foreground sm:mt-1">{action.description}</p>
+                  </div>
+                  <ArrowRight className="size-4 shrink-0 text-muted-foreground sm:hidden" />
                 </Link>
               );
             })}
@@ -263,25 +272,29 @@ export default function DashboardPage() {
         </Card>
 
         <Card>
-          <CardHeader className="flex-row items-start justify-between space-y-0">
-            <div>
+          <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
+            <div className="min-w-0">
               <CardTitle>Недавние импорты</CardTitle>
               <CardDescription>Последние загрузки Excel/CSV и результат обработки.</CardDescription>
             </div>
-            <Button asChild variant="outline" size="sm">
+            <Button asChild variant="outline" size="sm" className="shrink-0">
               <Link href="/dashboard/import">Открыть импорт</Link>
             </Button>
           </CardHeader>
           <CardContent>
-            <div className="overflow-hidden rounded-lg border">
+            <div className="overflow-x-auto rounded-lg border">
+              {/*
+                The date is a column only where the card is wide (a tablet, or the desktop from 1440 px); in a narrow card
+                it goes under the file name. A phone also puts the errors under the count of products.
+              */}
               <table className="w-full border-collapse bg-white text-sm">
-                <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">
+                <thead className="whitespace-nowrap bg-slate-50 text-left text-xs uppercase text-muted-foreground">
                   <tr>
-                    <th className="px-4 py-3 font-medium">Файл</th>
-                    <th className="px-4 py-3 font-medium">Дата</th>
-                    <th className="px-4 py-3 font-medium">Статус</th>
-                    <th className="px-4 py-3 font-medium">Товары</th>
-                    <th className="px-4 py-3 font-medium">Ошибки</th>
+                    <th className="px-3 py-3 font-medium sm:px-4">Файл</th>
+                    <th className="hidden px-4 py-3 font-medium md:table-cell xl:hidden min-[1440px]:table-cell">Дата</th>
+                    <th className="px-3 py-3 font-medium sm:px-4">Статус</th>
+                    <th className="px-3 py-3 font-medium sm:px-4">Товары</th>
+                    <th className="hidden px-4 py-3 font-medium sm:table-cell">Ошибки</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -305,13 +318,28 @@ export default function DashboardPage() {
                   {!isLoading
                     ? imports.map((item) => (
                         <tr key={item.id} className="border-t">
-                          <td className="px-4 py-3 font-medium">{item.file_name}</td>
-                          <td className="px-4 py-3 text-muted-foreground">{formatDate(item.created_at)}</td>
-                          <td className="px-4 py-3">
-                            <Badge className={statusClass(item.status)}>{importStatusLabel(item.status)}</Badge>
+                          <td className="w-full px-3 py-3 font-medium sm:w-auto sm:px-4">
+                            <span className="line-clamp-2 [overflow-wrap:anywhere]">{item.file_name}</span>
+                            <span className="block whitespace-nowrap text-xs font-normal text-muted-foreground md:hidden xl:block min-[1440px]:hidden">
+                              {formatDate(item.created_at)}
+                            </span>
                           </td>
-                          <td className="px-4 py-3">{item.success_rows}</td>
-                          <td className="px-4 py-3">
+                          <td className="hidden whitespace-nowrap px-4 py-3 text-muted-foreground md:table-cell xl:hidden min-[1440px]:table-cell">
+                            {formatDate(item.created_at)}
+                          </td>
+                          <td className="px-3 py-3 sm:px-4">
+                            <Badge className={cn("whitespace-nowrap", statusClass(item.status))}>{importStatusLabel(item.status)}</Badge>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3 sm:px-4">
+                            {item.success_rows}
+                            {item.error_rows > 0 ? (
+                              <span className="flex items-center gap-1 text-xs text-amber-700 sm:hidden">
+                                <AlertTriangle className="size-3.5" />
+                                ошибок: {item.error_rows}
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="hidden px-4 py-3 sm:table-cell">
                             <span className={cn(item.error_rows > 0 && "inline-flex items-center gap-1 text-amber-700")}>
                               {item.error_rows > 0 ? <AlertTriangle className="size-4" /> : null}
                               {item.error_rows}
@@ -328,26 +356,30 @@ export default function DashboardPage() {
       </section>
 
       <Card className="mt-6">
-        <CardHeader className="flex-row items-start justify-between space-y-0">
-          <div>
+        <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
+          <div className="min-w-0">
             <CardTitle>Последние товары</CardTitle>
             <CardDescription>Свежие карточки товара с ценой, остатком и статусом видимости.</CardDescription>
           </div>
-          <Button asChild variant="outline" size="sm">
+          <Button asChild variant="outline" size="sm" className="shrink-0">
             <Link href="/dashboard/products">Все товары</Link>
           </Button>
         </CardHeader>
         <CardContent>
-          <div className="overflow-hidden rounded-lg border">
+          <div className="overflow-x-auto rounded-lg border">
+            {/*
+              A phone: the name (SKU, category and status under it) and the price with the stock under it.
+              From sm the stock and the status are columns; from lg the SKU and the category too.
+            */}
             <table className="w-full border-collapse bg-white text-sm">
-              <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">
+              <thead className="whitespace-nowrap bg-slate-50 text-left text-xs uppercase text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-3 font-medium">SKU</th>
-                  <th className="px-4 py-3 font-medium">Название</th>
-                  <th className="px-4 py-3 font-medium">Категория</th>
-                  <th className="px-4 py-3 font-medium">Цена</th>
-                  <th className="px-4 py-3 font-medium">Остаток</th>
-                  <th className="px-4 py-3 font-medium">Статус</th>
+                  <th className="hidden px-4 py-3 font-medium lg:table-cell">SKU</th>
+                  <th className="px-3 py-3 font-medium sm:px-4">Название</th>
+                  <th className="hidden px-4 py-3 font-medium lg:table-cell">Категория</th>
+                  <th className="px-3 py-3 text-right font-medium sm:px-4 sm:text-left">Цена</th>
+                  <th className="hidden px-4 py-3 font-medium sm:table-cell">Остаток</th>
+                  <th className="hidden px-4 py-3 font-medium sm:table-cell">Статус</th>
                 </tr>
               </thead>
               <tbody>
@@ -371,15 +403,26 @@ export default function DashboardPage() {
                 {!isLoading
                   ? products.map((product) => (
                       <tr key={product.id} className="border-t">
-                        <td className="px-4 py-3 font-mono text-xs text-muted-foreground">{product.sku}</td>
-                        <td className="px-4 py-3 font-medium">{product.name}</td>
-                        <td className="px-4 py-3">
+                        <td className="hidden px-4 py-3 font-mono text-xs text-muted-foreground lg:table-cell">{product.sku}</td>
+                        <td className="px-3 py-3 font-medium sm:px-4">
+                          <span className="line-clamp-2 [overflow-wrap:anywhere]">{product.name}</span>
+                          <span className="block text-xs font-normal text-muted-foreground [overflow-wrap:anywhere] lg:hidden">
+                            {product.sku} · {product.category_name ?? "Без категории"}
+                          </span>
+                          <div className="mt-1 sm:hidden">
+                            <Badge className={cn("whitespace-nowrap", statusClass(product.status))}>{productStatusLabel(product.status)}</Badge>
+                          </div>
+                        </td>
+                        <td className="hidden px-4 py-3 lg:table-cell">
                           {product.category_name ?? "Без категории"}
                         </td>
-                        <td className="px-4 py-3">{formatPrice(product.price)} KGS</td>
-                        <td className="px-4 py-3">{product.stock}</td>
-                        <td className="px-4 py-3">
-                          <Badge className={statusClass(product.status)}>{productStatusLabel(product.status)}</Badge>
+                        <td className="whitespace-nowrap px-3 py-3 text-right align-top sm:px-4 sm:text-left sm:align-middle">
+                          {formatPrice(product.price)} KGS
+                          <span className="block text-xs text-muted-foreground sm:hidden">остаток {product.stock}</span>
+                        </td>
+                        <td className="hidden px-4 py-3 sm:table-cell">{product.stock}</td>
+                        <td className="hidden px-4 py-3 sm:table-cell">
+                          <Badge className={cn("whitespace-nowrap", statusClass(product.status))}>{productStatusLabel(product.status)}</Badge>
                         </td>
                       </tr>
                     ))

@@ -289,15 +289,21 @@ function UserCard({ info, collapsed }: { info: ShellInfo; collapsed: boolean }) 
   );
 }
 
-/** Desktop menu (lg and wider): full width or a narrow column of icons. */
+/** Desktop menu (lg and wider): full width or a narrow column of icons. `onToggleCollapsed` folds it, or — where the window leaves room only for the icons — opens the full menu as a drawer. */
 export function Sidebar({
   collapsed,
+  animate,
   onToggleCollapsed,
   ...state
-}: NavState & { collapsed: boolean; onToggleCollapsed: () => void }) {
+}: NavState & {
+  collapsed: boolean;
+  /** Slide to the new width. Off until the user folds the menu: the width chosen for the window appears at once. */
+  animate: boolean;
+  onToggleCollapsed: (() => void) | null;
+}) {
   const toggleLabel = collapsed ? "Развернуть меню" : "Свернуть меню";
   const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
-  const toggle = (
+  const toggle = onToggleCollapsed ? (
     <Tooltip>
       <TooltipTrigger asChild>
         <button
@@ -314,12 +320,13 @@ export function Sidebar({
       </TooltipTrigger>
       <TooltipContent side="right">{toggleLabel}</TooltipContent>
     </Tooltip>
-  );
+  ) : null;
 
   return (
     <aside
       className={cn(
-        "sticky top-0 hidden h-screen shrink-0 flex-col border-r bg-white transition-[width] duration-200 lg:flex",
+        "sticky top-0 hidden h-screen shrink-0 flex-col border-r bg-white lg:flex",
+        animate && "transition-[width] duration-200",
         collapsed ? "w-[72px]" : "w-64",
       )}
     >
@@ -333,7 +340,7 @@ export function Sidebar({
         <NavGroups groups={visibleGroups(state.info, undefined)} state={state} collapsed={collapsed} />
         <div className="mt-auto border-t pt-3">
           <NavGroups groups={visibleGroups(state.info, "bottom")} state={state} collapsed={collapsed} />
-          {collapsed ? <div className="mt-1">{toggle}</div> : null}
+          {collapsed && toggle ? <div className="mt-1">{toggle}</div> : null}
         </div>
       </nav>
       <UserCard info={state.info} collapsed={collapsed} />
@@ -341,7 +348,7 @@ export function Sidebar({
   );
 }
 
-/** Phone and tablet menu: slides in from the left, closes on navigation, Esc or a tap outside. */
+/** Phone and tablet menu, and the full menu behind the icon rail of a small laptop: slides in from the left, closes on navigation, Esc or a tap outside. */
 export function MobileSidebar({
   open,
   onOpenChange,
@@ -351,7 +358,7 @@ export function MobileSidebar({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="lg:hidden">
+      <SheetContent className="xl:hidden">
         <SheetTitle className="sr-only">Меню</SheetTitle>
         <div className="flex h-16 shrink-0 items-center border-b px-4 pr-12">
           <Brand info={state.info} collapsed={false} />

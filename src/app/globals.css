@@ -2,6 +2,20 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer components {
+  /* A grid without `grid-cols-*` is one column that may be narrower than its content: a wide table then
+     scrolls inside its card instead of pushing the whole page sideways on a phone. Any `grid-cols-*` wins. */
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* A sideways scroller (a wide table) holds its own absolutely placed children, such as `sr-only` column
+     titles: otherwise they sit outside the visible part and stretch the page. */
+  .overflow-x-auto {
+    position: relative;
+  }
+}
+
 @layer base {
   :root {
     --background: 210 40% 98%;

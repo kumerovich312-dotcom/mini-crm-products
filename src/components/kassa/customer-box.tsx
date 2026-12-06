@@ -86,9 +86,10 @@ export function CustomerBox({
 
   return (
     <div ref={boxRef} className="relative">
-      <div className="flex items-center gap-3 rounded-xl border bg-slate-50 p-3">
+      <div className="flex items-center gap-2.5 rounded-xl border bg-slate-50 p-2.5 lg:gap-3 lg:p-3">
         {value.kind === "retail" ? (
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-slate-400 text-white">
+          // The receipt is 320 px wide on a tablet upright and a phone: the name needs the room more than the empty picture.
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-slate-400 text-white max-lg:hidden">
             <User className="size-4" />
           </span>
         ) : (
@@ -96,7 +97,7 @@ export function CustomerBox({
         )}
         <div className="min-w-0 flex-1">
           <b className="block text-sm leading-tight">{value.kind === "retail" ? "Розничный покупатель" : value.name}</b>
-          <small className="text-xs text-muted-foreground">
+          <small className="block text-xs text-muted-foreground">
             {value.kind === "retail" ? "без имени и телефона" : value.phone ? formatPhone(value.phone) : "без телефона"}
             {value.kind === "new" ? " · новый клиент" : ""}
             {value.kind === "existing" && value.debt > 0 ? <span className="font-semibold text-red-600"> · должен {fmt(value.debt)}</span> : null}
@@ -110,7 +111,7 @@ export function CustomerBox({
         <Button
           variant="outline"
           size="sm"
-          className="h-8 bg-white"
+          className="h-8 shrink-0 bg-white max-lg:px-2.5 max-lg:[&>svg]:hidden"
           onClick={() => {
             setOpen((current) => !current);
             reset();

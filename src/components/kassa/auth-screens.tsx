@@ -23,8 +23,8 @@ type BindList = {
 
 function Shell({ children, width = "w-[460px]" }: { children: React.ReactNode; width?: string }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
-      <div className={cn("max-w-full rounded-2xl border bg-white p-8 shadow-soft", width)}>{children}</div>
+    <div className="flex min-h-dvh items-center justify-center bg-slate-50 p-3 sm:p-4">
+      <div className={cn("max-w-full rounded-2xl border bg-white p-5 shadow-soft sm:p-8", width)}>{children}</div>
     </div>
   );
 }

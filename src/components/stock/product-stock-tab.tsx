@@ -110,19 +110,21 @@ export function ProductStockTab({
       </div>
 
       <div className="overflow-x-auto rounded-lg border">
+        {/* A phone: tighter cells and a first column wide enough for a short name on one line,
+            so «Всего» stays in view with two points; more points scroll inside the table. */}
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {withVariants ? <th className="px-3 py-2.5">Вариант</th> : null}
+              {withVariants ? <th className="min-w-28 px-2 py-2.5 sm:px-3">Вариант</th> : null}
               {points.map((point) => (
-                <th key={point.id} className="px-3 py-2.5 text-right normal-case">
+                <th key={point.id} className="px-2 py-2.5 text-right normal-case sm:px-3">
                   {point.name}
                   {point.archivedAt ? <span className="block text-[11px] font-normal">в архиве</span> : null}
                 </th>
               ))}
-              <th className="bg-slate-100/70 px-3 py-2.5 text-right">Всего</th>
-              <th className="px-3 py-2.5 text-right">Резерв</th>
-              <th className="px-3 py-2.5 text-right" title="Минимальный остаток: на нём и ниже — «мало», пора заказать">
+              <th className="bg-slate-100/70 px-2 py-2.5 text-right sm:px-3">Всего</th>
+              <th className="px-2 py-2.5 text-right sm:px-3">Резерв</th>
+              <th className="px-2 py-2.5 text-right sm:px-3" title="Минимальный остаток: на нём и ниже — «мало», пора заказать">
                 Мин.
               </th>
             </tr>
@@ -131,16 +133,16 @@ export function ProductStockTab({
             {data.variants.map((variant) => (
               <tr key={variant.variantId} className={cn("border-b last:border-b-0", !variant.isActive && "text-muted-foreground")}>
                 {withVariants ? (
-                  <td className="px-3 py-2">
+                  <td className="px-2 py-2 sm:px-3">
                     {variant.title || "—"}
-                    <span className="block font-mono text-xs text-muted-foreground">{variant.sku}</span>
+                    <span className="block whitespace-nowrap font-mono text-xs text-muted-foreground">{variant.sku}</span>
                   </td>
                 ) : null}
                 {points.map((point) => {
                   const quantity = variant.byWarehouse[point.id] ?? 0;
                   const editable = data.canAdjust && !point.archivedAt;
                   return (
-                    <td key={point.id} className="px-3 py-1.5 text-right tabular-nums">
+                    <td key={point.id} className="px-2 py-1.5 text-right tabular-nums sm:px-3">
                       {editable ? (
                         <button
                           type="button"
@@ -162,16 +164,16 @@ export function ProductStockTab({
                 })}
                 <td
                   className={cn(
-                    "bg-slate-50/70 px-3 py-2 text-right font-semibold tabular-nums",
+                    "bg-slate-50/70 px-2 py-2 text-right font-semibold tabular-nums sm:px-3",
                     stockTone(variant.total, variant.min, hasMinimums),
                   )}
                 >
                   {fq(variant.total)}
                 </td>
-                <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
+                <td className="px-2 py-2 text-right tabular-nums text-muted-foreground sm:px-3">
                   {variant.reserved ? fq(variant.reserved) : "—"}
                 </td>
-                <td className="px-3 py-1.5 text-right">
+                <td className="px-2 py-1.5 text-right sm:px-3">
                   <MinStockCell
                     variantId={variant.variantId}
                     value={variant.min}

@@ -170,7 +170,7 @@ function LineDialog({
                 </select>
               </Field>
               {other ? (
-                <div className="grid grid-cols-[1fr_8rem] gap-2">
+                <div className="grid gap-2 sm:grid-cols-[1fr_8rem]">
                   <Field label="Название">
                     <Input value={pieceName} maxLength={80} onChange={(event) => setPieceName(event.target.value)} aria-label="Название работы" placeholder="Например: сборка стеллажа" />
                   </Field>
@@ -207,7 +207,7 @@ function LineDialog({
               aria-label="За что"
               placeholder={
                 kind === "bonus"
-                  ? "Например: план по обуви"
+                  ? "Например: выполнен план продаж"
                   : kind === "fine"
                     ? shortage
                       ? "Например: сдача покупателю"
@@ -275,6 +275,7 @@ export function EmployeePayroll({ data }: { data: EmployeePayrollData }) {
   }
 
   const subtitle = [data.employee.position, data.employee.pointName, monthName(data.month)].filter(Boolean).join(" · ");
+  const canPay = data.rights.pay && row.due > 0;
   const history = data.history.filter((item) => item.month !== data.month).slice(0, 6);
 
   return (
@@ -288,10 +289,12 @@ export function EmployeePayroll({ data }: { data: EmployeePayrollData }) {
             <Button variant="outline" asChild>
               <Link href={`/print/payroll/${data.employee.id}?month=${data.month}`} target="_blank">
                 <Printer />
-                Расчётный листок
+                {/* Beside «Выплатить 34 433» the full name does not fit one row of a phone. */}
+                {canPay ? <span className="sm:hidden">Листок</span> : null}
+                <span className={cn(canPay && "max-sm:hidden")}>Расчётный листок</span>
               </Link>
             </Button>
-            {data.rights.pay && row.due > 0 ? (
+            {canPay ? (
               <Button onClick={() => setDialog({ type: "pay" })}>
                 <Wallet />
                 Выплатить {money(row.due)}
@@ -362,12 +365,13 @@ export function EmployeePayroll({ data }: { data: EmployeePayrollData }) {
                     onClick={() => removeLine(line.lineId!)}
                     disabled={removing}
                     aria-label={`Удалить: ${line.title}`}
-                    className="rounded p-1 text-slate-400 opacity-0 hover:bg-red-50 hover:text-red-600 focus:opacity-100 group-hover:opacity-100"
+                    // A touch screen has no hover: there the cross is always in sight and finger-sized.
+                    className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 focus:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:none)]:p-2.5"
                   >
                     <X className="size-3.5" />
                   </button>
                 ) : removable ? (
-                  <span className="w-[22px]" aria-hidden />
+                  <span className="w-[22px] [@media(hover:none)]:w-[34px]" aria-hidden />
                 ) : null}
               </div>
             </div>
@@ -409,15 +413,18 @@ export function EmployeePayroll({ data }: { data: EmployeePayrollData }) {
           </div>
           {editable ? (
             <div className="flex flex-wrap gap-2 border-t px-4 py-3">
-              <Button size="sm" variant="outline" onClick={() => setDialog({ type: "line", kind: "bonus", shortage: null })}>
+              {/* On a phone the three share one row: «Штраф или удержание» is «Штраф» there, the window it opens has the full name. */}
+              <Button size="sm" variant="outline" className="max-sm:flex-1 max-sm:px-2" onClick={() => setDialog({ type: "line", kind: "bonus", shortage: null })}>
                 <Gift />
                 Премия
               </Button>
-              <Button size="sm" variant="outline" onClick={() => setDialog({ type: "line", kind: "fine", shortage: null })}>
+              <Button size="sm" variant="outline" className="max-sm:flex-1 max-sm:px-2" onClick={() => setDialog({ type: "line", kind: "fine", shortage: null })}>
                 <Minus />
-                Штраф или удержание
+                <span>
+                  Штраф<span className="max-sm:hidden"> или удержание</span>
+                </span>
               </Button>
-              <Button size="sm" variant="outline" onClick={() => setDialog({ type: "line", kind: "piece", shortage: null })}>
+              <Button size="sm" variant="outline" className="max-sm:flex-1 max-sm:px-2" onClick={() => setDialog({ type: "line", kind: "piece", shortage: null })}>
                 <Plus />
                 Сдельно
               </Button>

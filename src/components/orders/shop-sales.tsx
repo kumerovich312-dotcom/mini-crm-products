@@ -88,14 +88,14 @@ export function ShopSales({ data, today }: { data: ShopSalesData; today: string 
       />
 
       <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-lg border bg-white p-1 shadow-sm">
+        <div className="grid w-full grid-cols-4 rounded-lg border bg-white p-1 shadow-sm sm:inline-flex sm:w-auto">
           {PERIODS.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => setParam({ period: item.id === "today" ? null : item.id })}
               className={cn(
-                "rounded-md px-3 py-1 text-sm transition-colors",
+                "rounded-md px-1 py-1.5 text-sm transition-colors sm:px-3 sm:py-1",
                 data.period === item.id ? "bg-primary/10 font-semibold text-primary" : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -104,7 +104,7 @@ export function ShopSales({ data, today }: { data: ShopSalesData; today: string 
           ))}
         </div>
         <select
-          className={cn(selectClassName, "w-64")}
+          className={cn(selectClassName, "sm:w-64")}
           value={data.register}
           onChange={(event) => setParam({ register: event.target.value || null })}
           aria-label="Касса"
@@ -134,12 +134,13 @@ export function ShopSales({ data, today }: { data: ShopSalesData; today: string 
         </div>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
+      {/* Seven in a row only from 1440 px; before that 2 or 4 columns, and «Выручка» is twice as wide so there is no hole. */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 min-[1440px]:grid-cols-7">
         <Tile
           label="Выручка"
           value={money(summary.revenue)}
           note={summary.returned > 0 ? "за вычетом возвратов" : period.text}
-          className="border-primary/30 bg-primary/5"
+          className="col-span-2 border-primary/30 bg-primary/5 min-[1440px]:col-span-1"
         />
         <Tile label="Чеков" value={String(summary.count)} note={period.text} />
         <Tile label="Средний чек" value={money(summary.average)} note={`${data.unit} на один чек`} />
@@ -151,19 +152,27 @@ export function ShopSales({ data, today }: { data: ShopSalesData; today: string 
 
       <Card className="overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1100px] text-sm">
+          {/*
+            Ten columns only from 1440 px. Narrower: the debt and the return go under the sum, the marks under the payment;
+            below lg the point, the till and the seller go under the number and a named customer under the payment;
+            a phone keeps two columns — the receipt (time, number, payment, who sold) and its sum.
+          */}
+          <table className="w-full text-sm min-[1440px]:min-w-[1100px]">
             <thead>
               <tr className="whitespace-nowrap border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                <th className="px-3 py-2.5">Время</th>
-                <th className="px-3 py-2.5">№ чека</th>
-                <th className="px-3 py-2.5">Точка, касса</th>
-                <th className="px-3 py-2.5">Продавец</th>
-                <th className="px-3 py-2.5">Клиент</th>
+                <th className="px-3 py-2.5">
+                  <span className="sm:hidden">Чек</span>
+                  <span className="hidden sm:inline">Время</span>
+                </th>
+                <th className="hidden px-3 py-2.5 sm:table-cell">№ чека</th>
+                <th className="hidden px-3 py-2.5 lg:table-cell">Точка, касса</th>
+                <th className="hidden px-3 py-2.5 lg:table-cell">Продавец</th>
+                <th className="hidden px-3 py-2.5 lg:table-cell">Клиент</th>
                 <th className="px-3 py-2.5 text-right">Сумма, {data.unit}</th>
-                <th className="px-3 py-2.5">Оплата</th>
-                <th className="px-3 py-2.5 text-right">Долг</th>
-                <th className="px-3 py-2.5 text-right">Возврат</th>
-                <th className="px-3 py-2.5">Отметки</th>
+                <th className="hidden px-3 py-2.5 sm:table-cell">Оплата</th>
+                <th className="hidden px-3 py-2.5 text-right min-[1440px]:table-cell">Долг</th>
+                <th className="hidden px-3 py-2.5 text-right min-[1440px]:table-cell">Возврат</th>
+                <th className="hidden px-3 py-2.5 min-[1440px]:table-cell">Отметки</th>
               </tr>
             </thead>
             <tbody>
@@ -213,9 +222,31 @@ function Tile({ label, value, note, tone, className }: { label: string; value: s
   return (
     <Card className={cn("p-3.5", className)}>
       <small className="text-xs text-muted-foreground">{label}</small>
-      <b className={cn("block text-xl font-semibold tabular-nums", tone)}>{value}</b>
+      <b className={cn("block whitespace-nowrap text-xl font-semibold tabular-nums", tone)}>{value}</b>
       <span className="block truncate text-xs text-muted-foreground">{note}</span>
     </Card>
+  );
+}
+
+function Flags({ row, className }: { row: ShopSaleRow; className?: string }) {
+  if (row.flags.length === 0) return null;
+  return (
+    <div className={cn("flex flex-wrap gap-1", className)}>
+      {row.flags.map((flag, index) => (
+        <Tooltip key={`${flag.kind}-${index}`}>
+          <TooltipTrigger asChild>
+            <span
+              className="inline-flex cursor-default items-center gap-1 whitespace-nowrap rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <TriangleAlert className="size-3" />
+              {FLAG_LABELS[flag.kind as FlagKind] ?? "отметка"}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-72">{flag.text}</TooltipContent>
+        </Tooltip>
+      ))}
+    </div>
   );
 }
 
@@ -223,70 +254,75 @@ function SaleLine({ row, today, onOpen }: { row: ShopSaleRow; today: string; onO
   const href = `/dashboard/orders/${row.id}`;
   const late = row.syncedAt !== null && Date.parse(row.syncedAt) - Date.parse(row.createdAt) > LATE_MS;
   const payments = paymentsText(row.payments);
+  const number = (
+    <Link href={href} onClick={(event) => event.stopPropagation()} className="font-mono text-xs font-semibold text-primary hover:underline">
+      {row.number}
+    </Link>
+  );
+  const customer = (
+    <Link href={`/dashboard/clients/${row.customerId}`} onClick={(event) => event.stopPropagation()} className="font-medium hover:text-primary hover:underline">
+      {row.customerName}
+    </Link>
+  );
+  // Where and who, for the windows that have no columns for them.
+  const place = [row.pointName, row.registerName, row.sellerName].filter(Boolean).join(" · ");
   return (
     <tr
       className={cn("cursor-pointer border-b align-top last:border-b-0 hover:bg-slate-50", row.flags.length > 0 && "bg-amber-50/40")}
       onClick={onOpen}
     >
-      <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">
-        {moment(row.createdAt, today)}
+      {/* w-full + max-w-0 on a phone: the cell takes what the sum leaves and cuts its long lines. */}
+      <td className="w-full max-w-0 px-3 py-2.5 tabular-nums sm:w-auto sm:max-w-none sm:whitespace-nowrap">
+        <span className="flex items-baseline gap-2 whitespace-nowrap">
+          {moment(row.createdAt, today)}
+          <span className="sm:hidden">{number}</span>
+        </span>
         {late && row.syncedAt ? (
-          <span className="mt-0.5 flex items-center gap-1 text-xs text-amber-700">
+          <span className="mt-0.5 flex items-center gap-1 whitespace-nowrap text-xs text-amber-700">
             <Clock className="size-3" />
             пришёл в {moment(row.syncedAt, dayOf(row.createdAt))}
           </span>
         ) : null}
+        <span className="mt-0.5 block truncate text-xs sm:hidden">
+          {payments || "—"}
+          {row.customerRetail ? "" : ` · ${row.customerName}`}
+        </span>
+        <span className="block truncate text-xs text-muted-foreground sm:hidden">{place}</span>
+        <Flags row={row} className="mt-1 sm:hidden" />
       </td>
-      <td className="whitespace-nowrap px-3 py-2.5">
-        <Link href={href} onClick={(event) => event.stopPropagation()} className="font-mono text-xs font-semibold text-primary hover:underline">
-          {row.number}
-        </Link>
+      <td className="hidden max-w-52 px-3 py-2.5 sm:table-cell md:max-w-72">
+        <span className="whitespace-nowrap">{number}</span>
+        <span className="block truncate text-xs text-muted-foreground lg:hidden">{place}</span>
       </td>
-      <td className="max-w-52 px-3 py-2.5">
+      {/* Between lg and 1440 px the names are cut a little earlier, so that seven columns fit beside the menu. */}
+      <td className="hidden max-w-40 px-3 py-2.5 lg:table-cell min-[1440px]:max-w-52">
         <span className="block truncate">{row.pointName}</span>
         <span className="block truncate text-xs text-muted-foreground">{row.registerName}</span>
       </td>
-      <td className="max-w-40 truncate px-3 py-2.5">{row.sellerName ?? <span className="text-muted-foreground">—</span>}</td>
-      <td className="max-w-52 truncate px-3 py-2.5">
-        {row.customerRetail ? (
-          <span className="text-muted-foreground">{row.customerName}</span>
-        ) : (
-          <Link
-            href={`/dashboard/clients/${row.customerId}`}
-            onClick={(event) => event.stopPropagation()}
-            className="font-medium hover:text-primary hover:underline"
-          >
-            {row.customerName}
-          </Link>
-        )}
+      <td className="hidden max-w-32 truncate px-3 py-2.5 lg:table-cell min-[1440px]:max-w-40">
+        {row.sellerName ?? <span className="text-muted-foreground">—</span>}
       </td>
-      <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums">{money(row.total)}</td>
-      <td className="max-w-56 px-3 py-2.5">
+      <td className="hidden max-w-44 truncate px-3 py-2.5 lg:table-cell min-[1440px]:max-w-52">
+        {row.customerRetail ? <span className="text-muted-foreground">{row.customerName}</span> : customer}
+      </td>
+      <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums">
+        {money(row.total)}
+        {row.due > 0 ? <span className="block text-xs text-red-600 min-[1440px]:hidden">долг {money(row.due)}</span> : null}
+        {row.returned > 0 ? <span className="block text-xs font-normal text-amber-700 min-[1440px]:hidden">возврат −{money(row.returned)}</span> : null}
+      </td>
+      <td className="hidden max-w-56 px-3 py-2.5 sm:table-cell">
         {payments ? <span className="line-clamp-2">{payments}</span> : <span className="text-muted-foreground">—</span>}
+        {row.customerRetail ? null : <span className="block truncate text-xs lg:hidden">{customer}</span>}
+        <Flags row={row} className="mt-1 min-[1440px]:hidden" />
       </td>
-      <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+      <td className="hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums min-[1440px]:table-cell">
         {row.due > 0 ? <b className="font-semibold text-red-600">{money(row.due)}</b> : <span className="text-slate-300">—</span>}
       </td>
-      <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+      <td className="hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums min-[1440px]:table-cell">
         {row.returned > 0 ? <span className="text-amber-700">−{money(row.returned)}</span> : <span className="text-slate-300">—</span>}
       </td>
-      <td className="px-3 py-2.5">
-        <div className="flex max-w-56 flex-wrap gap-1">
-          {row.flags.map((flag, index) => (
-            <Tooltip key={`${flag.kind}-${index}`}>
-              <TooltipTrigger asChild>
-                <span
-                  className="inline-flex cursor-default items-center gap-1 whitespace-nowrap rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800"
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <TriangleAlert className="size-3" />
-                  {FLAG_LABELS[flag.kind as FlagKind] ?? "отметка"}
-                </span>
-              </TooltipTrigger>
-              <TooltipContent className="max-w-72">{flag.text}</TooltipContent>
-            </Tooltip>
-          ))}
-        </div>
+      <td className="hidden px-3 py-2.5 min-[1440px]:table-cell">
+        <Flags row={row} className="max-w-56" />
       </td>
     </tr>
   );

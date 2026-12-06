@@ -21,7 +21,8 @@ export default async function WarehousesPage({ searchParams }: { searchParams: P
         description="Магазины, склады и пункты выдачи. Порядок здесь — порядок колонок в «Остатках»."
         action={
           result.ok && result.data.canManage ? (
-            <Button asChild>
+            // On a phone the same button is under the list of points: here it would sit alone on a second row.
+            <Button asChild className="hidden sm:inline-flex">
               <Link href={`/dashboard/warehouses?new=1${from ? `&from=${from}` : ""}`}>
                 <Plus />
                 Добавить точку

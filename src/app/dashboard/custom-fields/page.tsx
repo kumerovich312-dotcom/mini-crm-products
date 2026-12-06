@@ -1,12 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Braces, Code2, Edit3, Eye, Loader2, Plus, ShieldCheck, Trash2, X } from "lucide-react";
+import { Braces, Edit3, Eye, EyeOff, Loader2, MoreHorizontal, Plus, ShieldCheck, ShieldOff, Trash2, X } from "lucide-react";
 
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { selectClassName } from "@/components/ui/select-style";
 import { Switch } from "@/components/ui/switch";
@@ -312,7 +319,7 @@ export default function CustomFieldsPage() {
       <PageHeader
         title="Характеристики товаров"
         back={{ href: "/dashboard/products", label: "Товары" }}
-        description="Дополнительные поля карточки товара: размер, материал, цвет и другие."
+        description="Дополнительные поля карточки товара: размер, объём, материал, цвет, память и другие."
         hint={
           <p>
             Характеристики подстраивают карточку товара под нишу: размер и материал у обуви, память у телефонов.
@@ -345,24 +352,30 @@ export default function CustomFieldsPage() {
         <CardContent>
           <div className="overflow-hidden rounded-lg border">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1160px] border-collapse bg-white text-sm">
+              {/*
+                The table always fits its card. Narrower windows drop columns and repeat them under the name:
+                below md everything but the name and the actions, below lg the categories,
+                below 1400 px the unit (it joins the type) and the order (the rows are sorted by it).
+              */}
+              <table className="w-full border-collapse bg-white text-sm">
                 <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">
                   <tr>
-                    <th className="px-4 py-3 font-medium">Название</th>
-                    <th className="px-4 py-3 font-medium">Ключ</th>
-                    <th className="px-4 py-3 font-medium">Тип</th>
-                    <th className="px-4 py-3 font-medium">Категории</th>
-                    <th className="px-4 py-3 font-medium">Единица</th>
-                    <th className="px-4 py-3 font-medium">Обязательное</th>
-                    <th className="px-4 py-3 font-medium">Показывать в API</th>
-                    <th className="px-4 py-3 font-medium">Порядок</th>
-                    <th className="px-4 py-3 text-right font-medium">Действия</th>
+                    <th className="px-3 py-3 font-medium min-[1400px]:px-4">Название</th>
+                    <th className="hidden px-3 py-3 font-medium md:table-cell min-[1400px]:px-4">Тип</th>
+                    <th className="hidden px-3 py-3 font-medium lg:table-cell min-[1400px]:px-4">Категории</th>
+                    <th className="hidden px-4 py-3 font-medium min-[1400px]:table-cell">Единица</th>
+                    <th className="hidden px-3 py-3 font-medium md:table-cell min-[1400px]:px-4">Обязательное</th>
+                    <th className="hidden whitespace-nowrap px-3 py-3 font-medium md:table-cell min-[1400px]:px-4">В API</th>
+                    <th className="hidden px-4 py-3 font-medium min-[1400px]:table-cell">Порядок</th>
+                    <th className="px-3 py-3 text-right font-medium min-[1400px]:px-4">
+                      <span className="sr-only md:not-sr-only">Действия</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {isLoading ? (
                     <tr>
-                      <td className="px-4 py-8 text-center text-muted-foreground" colSpan={9}>
+                      <td className="px-4 py-8 text-center text-muted-foreground" colSpan={8}>
                         <span className="inline-flex items-center gap-2">
                           <Loader2 className="size-4 animate-spin" />
                           Загрузка пользовательских полей
@@ -372,94 +385,143 @@ export default function CustomFieldsPage() {
                   ) : null}
                   {!isLoading && sortedFields.length === 0 ? (
                     <tr>
-                      <td className="px-4 py-10 text-center text-muted-foreground" colSpan={9}>
+                      <td className="px-4 py-10 text-center text-muted-foreground" colSpan={8}>
                         Поля пока не добавлены
                       </td>
                     </tr>
                   ) : null}
                   {!isLoading
-                    ? sortedFields.map((field) => (
-                        <tr key={field.id} className="border-t hover:bg-slate-50/70">
-                          <td className="px-4 py-3">
-                            <div className="flex items-center gap-3">
-                              <div
-                                className="flex size-9 items-center justify-center rounded-md bg-accent text-accent-foreground"
-                                title="Пользовательское поле"
-                              >
-                                <Braces className="size-4" />
+                    ? sortedFields.map((field) => {
+                        const typeText = fieldTypeLabels[field.field_type];
+                        const categoriesText = field.category_ids.length === 0 ? "Все товары" : fieldCategoriesText(field);
+
+                        return (
+                          <tr key={field.id} className="border-t hover:bg-slate-50/70">
+                            <td className="px-3 py-3 min-[1400px]:px-4">
+                              <div className="flex items-center gap-3">
+                                <div
+                                  className="hidden size-9 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground lg:flex"
+                                  title="Пользовательское поле"
+                                >
+                                  <Braces className="size-4" />
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="line-clamp-2 font-medium [overflow-wrap:anywhere]">{field.name}</div>
+                                  <div className="truncate font-mono text-xs text-muted-foreground" title="Технический ключ поля">
+                                    {field.key}
+                                  </div>
+                                  {/* What the hidden columns say, for a phone. */}
+                                  <div className="mt-1 space-y-0.5 text-xs text-muted-foreground md:hidden">
+                                    <div className="line-clamp-2">
+                                      {typeText}
+                                      {field.unit ? `, ${field.unit}` : ""} · {categoriesText}
+                                    </div>
+                                    <div>
+                                      Обязательное: {field.is_required ? "да" : "нет"} · В API:{" "}
+                                      {field.is_visible_in_api ? "да" : "нет"}
+                                    </div>
+                                  </div>
+                                  <div className="mt-0.5 hidden text-xs text-muted-foreground md:block lg:hidden">
+                                    <div className="line-clamp-2">{categoriesText}</div>
+                                  </div>
+                                </div>
                               </div>
-                              <span className="font-medium">{field.name}</span>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3">
-                            <span
-                              className="inline-flex items-center gap-2 font-mono text-xs text-muted-foreground"
-                              title="Технический ключ поля"
-                            >
-                              <Code2 className="size-3" />
-                              {field.key}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3">{fieldTypeLabels[field.field_type]}</td>
-                          <td className="max-w-56 px-4 py-3">
-                            {field.category_ids.length === 0 ? (
-                              <Badge className="bg-slate-100 text-slate-700">Все товары</Badge>
-                            ) : (
-                              <span className="line-clamp-2" title={fieldCategoriesText(field)}>
-                                {fieldCategoriesText(field)}
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-4 py-3 text-muted-foreground">{field.unit || "—"}</td>
-                          <td className="px-4 py-3">
-                            {boolBadge(field.is_required, "Да", "Нет", "Обязательное поле")}
-                          </td>
-                          <td className="px-4 py-3">
-                            {boolBadge(field.is_visible_in_api, "Да", "Нет", "Доступно боту/API")}
-                          </td>
-                          <td className="px-4 py-3">{field.sort_order}</td>
-                          <td className="px-4 py-3">
-                            <div className="flex justify-end gap-1">
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Переключить API"
-                                title="Доступно боту/API"
-                                onClick={() => void toggleShowInApi(field)}
-                              >
-                                <Eye />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Переключить обязательность"
-                                title="Обязательное поле"
-                                onClick={() => void toggleRequired(field)}
-                              >
-                                <ShieldCheck />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Редактировать"
-                                title="Редактировать"
-                                onClick={() => openEditDialog(field)}
-                              >
-                                <Edit3 />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Удалить"
-                                title="Удалить"
-                                onClick={() => void deleteField(field.id)}
-                              >
-                                <Trash2 />
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
+                            </td>
+                            <td className="hidden px-3 py-3 md:table-cell min-[1400px]:px-4">
+                              {typeText}
+                              {field.unit ? <span className="text-muted-foreground min-[1400px]:hidden">, {field.unit}</span> : null}
+                            </td>
+                            <td className="hidden max-w-56 px-3 py-3 lg:table-cell min-[1400px]:px-4">
+                              {field.category_ids.length === 0 ? (
+                                <Badge className="bg-slate-100 text-slate-700">Все товары</Badge>
+                              ) : (
+                                <span className="line-clamp-2" title={categoriesText}>
+                                  {categoriesText}
+                                </span>
+                              )}
+                            </td>
+                            <td className="hidden px-4 py-3 text-muted-foreground min-[1400px]:table-cell">{field.unit || "—"}</td>
+                            <td className="hidden px-3 py-3 md:table-cell min-[1400px]:px-4">
+                              {boolBadge(field.is_required, "Да", "Нет", "Обязательное поле")}
+                            </td>
+                            <td className="hidden px-3 py-3 md:table-cell min-[1400px]:px-4">
+                              {boolBadge(field.is_visible_in_api, "Да", "Нет", "Доступно боту/API")}
+                            </td>
+                            <td className="hidden px-4 py-3 min-[1400px]:table-cell">{field.sort_order}</td>
+                            <td className="py-3 pl-1 pr-2 md:px-3 min-[1400px]:px-4">
+                              {/* A phone keeps «изменить» and «⋯»: the switches and «удалить» are in the menu, with words. */}
+                              <div className="flex justify-end gap-1 [&_button]:size-9 min-[1400px]:[&_button]:size-10">
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="hidden md:inline-flex"
+                                  aria-label="Переключить API"
+                                  title="Доступно боту/API"
+                                  onClick={() => void toggleShowInApi(field)}
+                                >
+                                  <Eye />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="hidden md:inline-flex"
+                                  aria-label="Переключить обязательность"
+                                  title="Обязательное поле"
+                                  onClick={() => void toggleRequired(field)}
+                                >
+                                  <ShieldCheck />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  aria-label="Редактировать"
+                                  title="Редактировать"
+                                  onClick={() => openEditDialog(field)}
+                                >
+                                  <Edit3 />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="hidden md:inline-flex"
+                                  aria-label="Удалить"
+                                  title="Удалить"
+                                  onClick={() => void deleteField(field.id)}
+                                >
+                                  <Trash2 />
+                                </Button>
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="md:hidden"
+                                      aria-label={`Ещё действия с «${field.name}»`}
+                                    >
+                                      <MoreHorizontal />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent>
+                                    <DropdownMenuItem onSelect={() => void toggleShowInApi(field)}>
+                                      {field.is_visible_in_api ? <EyeOff /> : <Eye />}
+                                      {field.is_visible_in_api ? "Не показывать в API" : "Показывать в API"}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => void toggleRequired(field)}>
+                                      {field.is_required ? <ShieldOff /> : <ShieldCheck />}
+                                      {field.is_required ? "Сделать необязательным" : "Сделать обязательным"}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem destructive onSelect={() => void deleteField(field.id)}>
+                                      <Trash2 />
+                                      Удалить
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
                     : null}
                 </tbody>
               </table>
@@ -469,9 +531,11 @@ export default function CustomFieldsPage() {
       </Card>
 
       {isDialogOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
-          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-lg border bg-white shadow-soft">
-            <div className="flex items-start justify-between gap-4 border-b p-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-3 sm:p-4">
+          {/* The title and the buttons stay in place, the fields scroll between them. dvh: on a phone the
+              address bar and the keyboard shrink the visible area. */}
+          <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-xl flex-col rounded-lg border bg-white shadow-soft sm:max-h-[90dvh]">
+            <div className="flex items-start justify-between gap-4 border-b p-4 sm:p-5">
               <div>
                 <h2 className="text-lg font-semibold">{isEditing ? "Редактировать поле" : "Добавить поле"}</h2>
                 <p className="mt-1 text-sm text-muted-foreground">
@@ -482,8 +546,8 @@ export default function CustomFieldsPage() {
                 <X />
               </Button>
             </div>
-            <div className="grid gap-4 p-5 md:grid-cols-2">
-              <div className="space-y-2 md:col-span-2">
+            <div className="grid min-h-0 flex-1 grid-cols-2 gap-x-3 gap-y-4 overflow-y-auto p-4 sm:gap-4 sm:p-5">
+              <div className="col-span-2 space-y-2">
                 <label className="text-sm font-medium" htmlFor="field-name">
                   Название поля
                 </label>
@@ -549,7 +613,7 @@ export default function CustomFieldsPage() {
                 {errors.order ? <p className="text-xs text-red-600">{errors.order}</p> : null}
               </div>
               {form.type === "select" ? (
-                <div className="space-y-2 md:col-span-2">
+                <div className="col-span-2 space-y-2">
                   <label className="text-sm font-medium" htmlFor="field-options">
                     Варианты списка
                   </label>
@@ -563,29 +627,30 @@ export default function CustomFieldsPage() {
                   {errors.optionsText ? <p className="text-xs text-red-600">{errors.optionsText}</p> : null}
                 </div>
               ) : null}
-              <label className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border bg-slate-50 p-4">
+              <label className="col-span-2 flex cursor-pointer items-center justify-between gap-4 rounded-lg border bg-slate-50 p-3 sm:p-4 md:col-span-1">
                 <span>
                   <span className="block text-sm font-medium">Обязательное</span>
                   <span className="mt-1 block text-sm text-muted-foreground">Поле нужно заполнить в товаре</span>
                 </span>
                 <Switch checked={form.required} onCheckedChange={(checked) => updateForm("required", checked)} />
               </label>
-              <label className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border bg-slate-50 p-4">
+              <label className="col-span-2 flex cursor-pointer items-center justify-between gap-4 rounded-lg border bg-slate-50 p-3 sm:p-4 md:col-span-1">
                 <span>
                   <span className="block text-sm font-medium">Показывать в API</span>
                   <span className="mt-1 block text-sm text-muted-foreground">Передавать поле внешнему AI-боту</span>
                 </span>
                 <Switch checked={form.showInApi} onCheckedChange={(checked) => updateForm("showInApi", checked)} />
               </label>
-              <div className="space-y-3 md:col-span-2">
+              <div className="col-span-2 space-y-3">
                 <div>
                   <span className="block text-sm font-medium">Для каких товаров</span>
                   <span className="mt-1 block text-sm text-muted-foreground">
-                    Например, «Размер обуви» — только для обуви. Подкатегории получают характеристику вместе с
+                    Например, «Объём памяти» — только для телефонов. Подкатегории получают характеристику вместе с
                     родительской категорией.
                   </span>
                 </div>
-                <div className="inline-flex rounded-md border bg-slate-50 p-0.5" role="group" aria-label="Для каких товаров">
+                {/* Full width on a phone: on a 360-px screen the two labels do not fit side by side unless one wraps. */}
+                <div className="flex rounded-md border bg-slate-50 p-0.5 sm:inline-flex" role="group" aria-label="Для каких товаров">
                   {[
                     { value: true, label: "Для всех товаров" },
                     { value: false, label: "Только для категорий" },
@@ -596,7 +661,7 @@ export default function CustomFieldsPage() {
                       aria-pressed={form.forAllCategories === choice.value}
                       onClick={() => updateForm("forAllCategories", choice.value)}
                       className={cn(
-                        "rounded px-3 py-1.5 text-sm text-muted-foreground transition-colors",
+                        "flex-auto rounded px-2 py-1.5 text-sm leading-tight text-muted-foreground transition-colors sm:px-3",
                         form.forAllCategories === choice.value && "bg-white font-medium text-foreground shadow-sm",
                       )}
                     >
@@ -619,7 +684,7 @@ export default function CustomFieldsPage() {
                           <label
                             key={row.id}
                             className={cn(
-                              "flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-slate-50",
+                              "flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-sm hover:bg-slate-50 sm:py-1.5",
                               parentChosen && !checked && "cursor-default text-muted-foreground",
                             )}
                             style={{ paddingLeft: 8 + row.depth * 20 }}
@@ -642,7 +707,7 @@ export default function CustomFieldsPage() {
                 {errors.categoryIds ? <p className="text-xs text-red-600">{errors.categoryIds}</p> : null}
               </div>
             </div>
-            <div className="flex justify-end gap-2 border-t p-5">
+            <div className="flex justify-end gap-2 border-t p-4 sm:p-5">
               <Button variant="outline" onClick={closeDialog} disabled={isSaving}>
                 Отмена
               </Button>

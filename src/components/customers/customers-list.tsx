@@ -123,7 +123,8 @@ export function CustomersList({ data, query, filter, today }: { data: CustomersP
         }
         action={
           data.rights.manage ? (
-            <Button onClick={() => setCreating(true)}>
+            // Slimmer on a phone: it stays on the title's row instead of dropping to a row of its own.
+            <Button onClick={() => setCreating(true)} className="max-sm:gap-1.5 max-sm:px-2.5">
               <Plus />
               Клиент
             </Button>
@@ -133,7 +134,7 @@ export function CustomersList({ data, query, filter, today }: { data: CustomersP
 
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b p-3">
-          <div className="inline-flex flex-wrap rounded-lg border bg-slate-50 p-1">
+          <div className="inline-flex max-w-full overflow-x-auto rounded-lg border bg-slate-50 p-1">
             {TABS.map((tab) => (
               <button
                 key={tab.id}
@@ -143,7 +144,7 @@ export function CustomersList({ data, query, filter, today }: { data: CustomersP
                   go(href({ filter: tab.id, q: search.trim() }));
                 }}
                 className={cn(
-                  "rounded-md px-3 py-1 text-sm transition-colors",
+                  "shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-sm transition-colors sm:px-3",
                   filter === tab.id ? "bg-white font-semibold text-primary shadow-sm" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -151,7 +152,7 @@ export function CustomersList({ data, query, filter, today }: { data: CustomersP
               </button>
             ))}
           </div>
-          <div className="relative min-w-56 flex-1">
+          <div className="relative min-w-56 flex-1 basis-full sm:basis-0">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={search}
@@ -165,17 +166,21 @@ export function CustomersList({ data, query, filter, today }: { data: CustomersP
           </div>
         </div>
         <div className={cn("overflow-x-auto transition-opacity", pending && "opacity-60")}>
-          <table className="w-full min-w-[1000px] text-sm">
+          {/*
+            A phone shows the client, the sum and the debt under it; columns come back as the window grows:
+            «Покупок» and «Долг» from sm, «Последний раз» and «В работе» from md, «Откуда» from lg, «Менеджер» from 1440 px.
+          */}
+          <table className="w-full text-sm min-[1440px]:min-w-[1000px]">
             <thead>
               <tr className="whitespace-nowrap border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 <th className="px-3 py-2.5">Клиент</th>
-                <th className="px-3 py-2.5">Откуда</th>
-                <th className="px-3 py-2.5 text-right">Покупок</th>
+                <th className="hidden px-3 py-2.5 lg:table-cell">Откуда</th>
+                <th className="hidden px-3 py-2.5 text-right sm:table-cell">Покупок</th>
                 <th className="px-3 py-2.5 text-right">Сумма, {data.unit}</th>
-                <th className="px-3 py-2.5">Последний раз</th>
-                <th className="px-3 py-2.5 text-right">Долг, {data.unit}</th>
-                <th className="px-3 py-2.5">Менеджер</th>
-                <th className="px-3 py-2.5 text-right" title="Заказы в работе">В работе</th>
+                <th className="hidden px-3 py-2.5 md:table-cell">Последний раз</th>
+                <th className="hidden px-3 py-2.5 text-right sm:table-cell">Долг, {data.unit}</th>
+                <th className="hidden px-3 py-2.5 min-[1440px]:table-cell">Менеджер</th>
+                <th className="hidden px-3 py-2.5 text-right md:table-cell" title="Заказы в работе">В работе</th>
               </tr>
             </thead>
             <tbody>
@@ -195,12 +200,14 @@ export function CustomersList({ data, query, filter, today }: { data: CustomersP
                     className={cn("cursor-pointer border-b last:border-b-0 hover:bg-slate-50", row.isRetail && "bg-slate-50/60")}
                     onClick={() => router.push(link)}
                   >
-                    <td className="max-w-80 px-3 py-2.5">
+                    {/* w-full + max-w-0: below 1440 px this cell takes what the other columns leave, and long lines are cut inside it. */}
+                    <td className="w-full max-w-0 px-3 py-2.5 min-[1440px]:w-auto min-[1440px]:max-w-80">
                       <div className="flex min-w-0 items-center gap-2.5">
                         <CustomerAvatar name={row.name} seed={row.id} retail={row.isRetail} />
                         <div className="min-w-0">
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <Link href={link} onClick={(event) => event.stopPropagation()} className="truncate font-semibold hover:text-primary">
+                          {/* A tag that does not fit beside the name drops under it; the name itself wraps by words. */}
+                          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
+                            <Link href={link} onClick={(event) => event.stopPropagation()} className="line-clamp-2 break-words font-semibold hover:text-primary">
                               {row.name}
                             </Link>
                             {row.vip ? <VipTag /> : null}
@@ -209,23 +216,33 @@ export function CustomersList({ data, query, filter, today }: { data: CustomersP
                           <span className="block truncate text-xs text-muted-foreground">
                             {row.isRetail ? "продажи без имени и телефона" : row.phone ? formatPhone(row.phone) : "без телефона"}
                           </span>
+                          {row.openOrders > 0 ? (
+                            <span className="block text-xs font-medium text-blue-700 md:hidden">
+                              в работе: {row.openOrders} {plural(row.openOrders, "заказ", "заказа", "заказов")}
+                            </span>
+                          ) : null}
                         </div>
                       </div>
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td className="hidden px-3 py-2.5 lg:table-cell">
                       <SourceCell source={row.source} />
                     </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{row.purchases || <span className="text-slate-300">0</span>}</td>
+                    <td className="hidden px-3 py-2.5 text-right tabular-nums sm:table-cell">{row.purchases || <span className="text-slate-300">0</span>}</td>
                     <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
                       {row.spent ? money(row.spent) : <span className="text-slate-300">0</span>}
+                      {row.debt > 0 ? (
+                        <span className="block text-xs font-semibold text-red-600 sm:hidden">долг {money(row.debt)}</span>
+                      ) : row.debt < 0 ? (
+                        <span className="block text-xs font-medium text-emerald-700 sm:hidden">переплата {money(-row.debt)}</span>
+                      ) : null}
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td className="hidden px-3 py-2.5 md:table-cell">
                       <LastCell row={row} today={today} />
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                    <td className="hidden whitespace-nowrap px-3 py-2.5 text-right sm:table-cell">
                       <DebtCell debt={row.debt} />
                     </td>
-                    <td className="max-w-44 px-3 py-2.5">
+                    <td className="hidden max-w-44 px-3 py-2.5 min-[1440px]:table-cell">
                       {row.managerName ? (
                         <span className="flex min-w-0 items-center gap-1.5">
                           <CustomerAvatar name={row.managerName} seed={row.managerName} size="xs" />
@@ -235,7 +252,7 @@ export function CustomersList({ data, query, filter, today }: { data: CustomersP
                         <span className="text-slate-300">—</span>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 text-right">
+                    <td className="hidden px-3 py-2.5 text-right md:table-cell">
                       {row.openOrders > 0 ? (
                         <span className="inline-flex min-w-6 justify-center rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold tabular-nums text-blue-700">
                           {row.openOrders}

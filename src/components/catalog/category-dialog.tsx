@@ -234,7 +234,7 @@ export function CategoryDialog({
         <DialogHeader>
           <DialogTitle className="text-lg font-semibold">{editing ? "Категория" : "Новая категория"}</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            До трёх уровней: например, Обувь › Женская › Кроссовки.
+            До трёх уровней: например, Бытовая техника › Для кухни › Чайники.
           </DialogDescription>
         </DialogHeader>
 
@@ -247,7 +247,7 @@ export function CategoryDialog({
               id="category-name"
               autoFocus
               value={form.name}
-              placeholder="Например: Кроссовки"
+              placeholder="Например: Чайники"
               onChange={(event) => update("name", event.target.value)}
             />
             {errors.name ? <p className="text-xs text-red-600">{errors.name}</p> : null}
@@ -284,7 +284,7 @@ export function CategoryDialog({
             <Input
               id="category-search-words"
               value={form.searchWords}
-              placeholder="Например: кеды, сникерсы, krossovki"
+              placeholder="Например: электрочайник, чайник, kettle"
               onChange={(event) => update("searchWords", event.target.value)}
             />
             {errors.searchWords ? (

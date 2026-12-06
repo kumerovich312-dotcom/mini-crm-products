@@ -36,7 +36,8 @@ function Section({ title, rows }: { title: string; rows: Row[] }) {
             </span>
             <span className="min-w-0 flex-1">
               <b className="block truncate text-[15px] font-semibold">{row.title}</b>
-              <small className="block truncate text-[13px] text-muted-foreground">{row.text}</small>
+              {/* On a phone the value on the right is hidden, so the description may take two lines instead of being cut. */}
+              <small className="block text-[13px] text-muted-foreground max-sm:line-clamp-2 sm:truncate">{row.text}</small>
             </span>
             {row.value ? (
               <span className={cn("max-w-[45%] truncate text-right text-sm text-slate-700 max-sm:hidden", row.tone === "ok" && "font-semibold text-emerald-600")}>
@@ -127,7 +128,7 @@ export default async function SettingsPage() {
   if (data.catalog) {
     goods.push(
       { href: "/dashboard/categories", icon: FolderTree, title: "Категории", text: "Дерево категорий товаров" },
-      { href: "/dashboard/custom-fields", icon: ListChecks, title: "Характеристики", text: "Размеры, цвета и свои поля товаров" },
+      { href: "/dashboard/custom-fields", icon: ListChecks, title: "Характеристики", text: "Свои поля товаров: размер, объём, цвет, память" },
     );
   }
   if (data.money) {

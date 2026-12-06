@@ -494,7 +494,7 @@ function rowProblems(
   if (existing?.has_variants && plan.stock !== null && Number(existing.stock) === plan.stock) plan.stock = null;
   if (existing?.has_variants && plan.stock !== null) {
     errors.push(
-      rowError(row, "Остаток", String(plan.stock), "У товара есть варианты (размеры, цвета): остаток меняется у каждого в карточке товара."),
+      rowError(row, "Остаток", String(plan.stock), "У товара есть варианты: остаток меняется у каждого в карточке товара."),
     );
   }
   if (existing?.has_variants && plan.barcode !== null) {

@@ -68,7 +68,8 @@ function PlaceCard({
           <small className="block truncate text-xs text-muted-foreground">{hint}</small>
         </div>
       </div>
-      <div className="mt-3 text-2xl font-semibold tabular-nums">
+      {/* Three cards across a tablet are narrow: a smaller figure there, so that millions still fit. */}
+      <div className="mt-3 whitespace-nowrap text-2xl font-semibold tabular-nums md:text-xl lg:text-2xl">
         {money(balance)}
         <i className="ml-1 text-sm font-normal not-italic text-muted-foreground">{unit}</i>
       </div>
@@ -81,41 +82,46 @@ function PlaceCard({
 function DeskRow({ desk, onShift }: { desk: CashDesk; onShift: (desk: CashDesk, mode: "open" | "close") => void }) {
   return (
     <div className="rounded-lg border px-3 py-2">
-      <div className="flex items-center justify-between gap-2 text-sm">
-        <span className="truncate font-medium">
+      <div className="flex items-start justify-between gap-2 text-sm">
+        <span className="line-clamp-2 min-w-0 font-medium">
           {desk.warehouseName}
           {desk.archived ? <span className="ml-1 text-xs font-normal text-muted-foreground">(в архиве)</span> : null}
         </span>
-        <b className="tabular-nums">{money(desk.balance)}</b>
+        <b className="whitespace-nowrap tabular-nums">{money(desk.balance)}</b>
       </div>
-      <div className="mt-1 flex min-h-7 items-center gap-2 text-xs text-muted-foreground">
+      {/* In a narrow card the shift button drops under the status and takes the whole line instead of covering it. */}
+      <div className="mt-1 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
         {desk.openShift ? (
           <>
-            <span className="size-2 shrink-0 rounded-full bg-emerald-500" />
-            <span className="min-w-0 flex-1 leading-tight">
-              Смена с {timeOf(desk.openShift.openedAt)}
-              <span className="block truncate">{desk.openShift.openedByName}</span>
+            <span className="flex min-w-0 flex-[999_1_6.5rem] items-center gap-2">
+              <span className="size-2 shrink-0 rounded-full bg-emerald-500" />
+              <span className="min-w-0 leading-tight">
+                Смена с {timeOf(desk.openShift.openedAt)}
+                <span className="block truncate">{desk.openShift.openedByName}</span>
+              </span>
             </span>
-            <Button size="sm" variant="outline" className="h-7 shrink-0 px-2 text-xs" onClick={() => onShift(desk, "close")}>
+            <Button size="sm" variant="outline" className="h-9 grow px-3 text-xs sm:h-7 sm:px-2" onClick={() => onShift(desk, "close")}>
               Закрыть смену
             </Button>
           </>
         ) : desk.shiftsEnabled ? (
           <>
-            <span className="size-2 shrink-0 rounded-full bg-amber-500" />
-            <span className="min-w-0 flex-1 leading-tight">
-              Смена закрыта
-              {desk.lastShift && desk.lastShift.difference !== 0 ? (
-                <span
-                  className={cn("block truncate", desk.lastShift.difference < 0 ? "text-red-600" : "text-emerald-700")}
-                  title={`Прошлая смена: ${desk.lastShift.difference < 0 ? "недостача" : "излишек"} ${money(Math.abs(desk.lastShift.difference))}`}
-                >
-                  {desk.lastShift.difference < 0 ? "недостача" : "излишек"} {money(Math.abs(desk.lastShift.difference))}
-                </span>
-              ) : null}
+            <span className="flex min-w-0 flex-[999_1_6.5rem] items-center gap-2">
+              <span className="size-2 shrink-0 rounded-full bg-amber-500" />
+              <span className="min-w-0 leading-tight">
+                Смена закрыта
+                {desk.lastShift && desk.lastShift.difference !== 0 ? (
+                  <span
+                    className={cn("block truncate", desk.lastShift.difference < 0 ? "text-red-600" : "text-emerald-700")}
+                    title={`Прошлая смена: ${desk.lastShift.difference < 0 ? "недостача" : "излишек"} ${money(Math.abs(desk.lastShift.difference))}`}
+                  >
+                    {desk.lastShift.difference < 0 ? "недостача" : "излишек"} {money(Math.abs(desk.lastShift.difference))}
+                  </span>
+                ) : null}
+              </span>
             </span>
             {!desk.archived ? (
-              <Button size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => onShift(desk, "open")}>
+              <Button size="sm" className="h-9 grow px-3 text-xs sm:h-7 sm:px-2" onClick={() => onShift(desk, "open")}>
                 Открыть смену
               </Button>
             ) : null}
@@ -138,11 +144,11 @@ function MethodRows({ place }: { place: PlaceSummary }) {
       <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Пришло сегодня — как платили</div>
       {place.todayByMethod.map((item) => (
         <div key={item.name} className="flex items-center justify-between gap-2 text-sm">
-          <span className="flex items-center gap-1.5 truncate">
+          <span className="flex min-w-0 items-center gap-1.5">
             <PlaceDot place={place.place} />
-            {item.name}
+            <span className="truncate">{item.name}</span>
           </span>
-          <b className="tabular-nums text-emerald-700">+{money(item.amount)}</b>
+          <b className="whitespace-nowrap tabular-nums text-emerald-700">+{money(item.amount)}</b>
         </div>
       ))}
     </div>
@@ -168,26 +174,32 @@ export function CashPage({ data }: { data: CashPageData }) {
     router.refresh();
   }
 
+  // A phone: the buttons share one row at equal width with «⋯» at its end. A column may be narrower than a
+  // button likes — its words then take from its padding (under 380 px the icons go, so the words still fit).
+  // From 640 both wrappers dissolve and the buttons sit in the header's own row as before.
+  const phoneButton = "gap-1.5 max-[379px]:[&>svg]:hidden sm:gap-2";
   const actions = (
-    <>
-      <Button variant="outline" className="text-emerald-700" onClick={() => setDialog({ type: "operation", kind: "in" })}>
-        <ArrowDownLeft />
-        Приход
-      </Button>
-      <Button variant="outline" className="text-red-600" onClick={() => setDialog({ type: "operation", kind: "out" })}>
-        <ArrowUpRight />
-        Расход
-      </Button>
-      {data.form.canTransfer ? (
-        <Button onClick={() => setDialog({ type: "operation", kind: "transfer" })}>
-          <ArrowLeftRight />
-          Перевод
+    <div className="flex gap-2 sm:contents">
+      <div className="grid min-w-0 flex-1 grid-flow-col auto-cols-fr gap-2 sm:contents">
+        <Button variant="outline" className={cn(phoneButton, "text-emerald-700")} onClick={() => setDialog({ type: "operation", kind: "in" })}>
+          <ArrowDownLeft />
+          Приход
         </Button>
-      ) : null}
+        <Button variant="outline" className={cn(phoneButton, "text-red-600")} onClick={() => setDialog({ type: "operation", kind: "out" })}>
+          <ArrowUpRight />
+          Расход
+        </Button>
+        {data.form.canTransfer ? (
+          <Button className={phoneButton} onClick={() => setDialog({ type: "operation", kind: "transfer" })}>
+            <ArrowLeftRight />
+            Перевод
+          </Button>
+        ) : null}
+      </div>
       {data.rights.manage ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="icon" aria-label="Ещё действия">
+            <Button variant="outline" size="icon" className="shrink-0" aria-label="Ещё действия">
               <MoreHorizontal />
             </Button>
           </DropdownMenuTrigger>
@@ -199,8 +211,11 @@ export function CashPage({ data }: { data: CashPageData }) {
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
-    </>
+    </div>
   );
+  // The figures on the left: a column beside the three places only on a wide screen; narrower, a row above them.
+  const statCards = (data.total !== null ? 1 : 0) + 1 + (data.debt ? 1 : 0);
+  const statColumn = data.places ? "min-[1440px]:grid-cols-1" : "lg:grid-cols-1";
 
   return (
     <div className="space-y-4">
@@ -218,27 +233,34 @@ export function CashPage({ data }: { data: CashPageData }) {
       />
       <Notice notice={notice} onClose={() => setNotice(null)} />
 
-      <div className={cn("grid gap-3", data.places ? "lg:grid-cols-[220px_repeat(3,minmax(0,1fr))]" : "lg:grid-cols-[220px_minmax(0,1fr)]")}>
-        <div className="grid content-start gap-3">
+      <div className={cn("grid gap-3", data.places ? "min-[1440px]:grid-cols-[220px_minmax(0,1fr)]" : "lg:grid-cols-[220px_minmax(0,1fr)]")}>
+        <div className={cn("grid content-start gap-3", statCards > 1 && "grid-cols-2", statCards === 3 && "sm:grid-cols-3", statCards > 1 && statColumn)}>
           {data.total !== null ? (
-            <Card className="border-primary/30 bg-primary/5 p-4">
+            // Three figures on a phone: the total takes the whole row, the other two share the next one.
+            <Card className={cn("border-primary/30 bg-primary/5 p-4", statCards === 3 && "max-sm:col-span-2")}>
               <small className="text-xs text-muted-foreground">Всего денег</small>
-              <b className="block text-2xl font-semibold tabular-nums">{money(data.total)}</b>
+              <b className="block whitespace-nowrap text-2xl font-semibold tabular-nums">{money(data.total)}</b>
               <span className="text-xs text-muted-foreground">{unit}, во всех трёх местах</span>
             </Card>
           ) : null}
           <Card className="p-4">
             <small className="text-xs text-muted-foreground">Сегодня</small>
-            <b className="block text-base font-semibold tabular-nums">
-              <span className="text-emerald-700">+{money(data.todayIn)}</span> · <span className="text-red-600">−{money(data.todayOut)}</span>
+            {/* In half a phone's width two long sums go one under the other, never cut inside a number. */}
+            <b className="flex flex-wrap gap-x-1.5 text-base font-semibold tabular-nums">
+              <span className="whitespace-nowrap">
+                <span className="text-emerald-700">+{money(data.todayIn)}</span> ·
+              </span>
+              <span className="whitespace-nowrap text-red-600">−{money(data.todayOut)}</span>
             </b>
             <span className="text-xs text-muted-foreground">{data.places ? "пришло · ушло, без переводов" : "пришло · ушло в вашей кассе"}</span>
           </Card>
           {data.debt ? (
             <Link href="/dashboard/suppliers" className="block">
-              <Card className="border-red-100 p-4 transition-colors hover:bg-red-50/40">
+              <Card className="h-full border-red-100 p-4 transition-colors hover:bg-red-50/40">
                 <small className="text-xs text-muted-foreground">Должны поставщикам</small>
-                <b className={cn("block text-2xl font-semibold tabular-nums", data.debt.total > 0 && "text-red-600")}>{money(data.debt.total)}</b>
+                <b className={cn("block whitespace-nowrap text-xl font-semibold tabular-nums sm:text-2xl", data.debt.total > 0 && "text-red-600")}>
+                  {money(data.debt.total)}
+                </b>
                 <span className="text-xs text-muted-foreground">
                   {data.debt.overdue > 0
                     ? `просрочено ${money(data.debt.overdue)}${data.debt.overdueName ? ` · «${data.debt.overdueName}»` : ""}`
@@ -251,50 +273,52 @@ export function CashPage({ data }: { data: CashPageData }) {
           ) : null}
         </div>
 
-        <PlaceCard
-          icon={Banknote}
-          tone="bg-emerald-50 text-emerald-700"
-          title={PLACE_LABELS.cash}
-          hint={data.places ? PLACE_HINTS.cash : "касса вашей точки"}
-          balance={cashTotal}
-          unit={unit}
-          foot={data.desks.length === 0 ? "Точек пока нет: касса появится у каждой точки." : null}
-        >
-          <Today income={cashIn} expense={cashOut} />
-          {data.desks.map((desk) => (
-            <DeskRow key={desk.warehouseId} desk={desk} onShift={(item, mode) => setDialog({ type: "shift", desk: item, mode })} />
-          ))}
-        </PlaceCard>
-
-        {cashless ? (
+        <div className={cn("grid gap-3", data.places && "md:grid-cols-3")}>
           <PlaceCard
-            icon={CreditCard}
-            tone="bg-violet-50 text-violet-700"
-            title={PLACE_LABELS.cashless}
-            hint={PLACE_HINTS.cashless}
-            balance={cashless.balance}
+            icon={Banknote}
+            tone="bg-emerald-50 text-emerald-700"
+            title={PLACE_LABELS.cash}
+            hint={data.places ? PLACE_HINTS.cash : "касса вашей точки"}
+            balance={cashTotal}
             unit={unit}
-            foot="У способа оплаты нет своего остатка — всё здесь."
+            foot={data.desks.length === 0 ? "Точек пока нет: касса появится у каждой точки." : null}
           >
-            <Today income={cashless.todayIn} expense={cashless.todayOut} />
-            <MethodRows place={cashless} />
+            <Today income={cashIn} expense={cashOut} />
+            {data.desks.map((desk) => (
+              <DeskRow key={desk.warehouseId} desk={desk} onShift={(item, mode) => setDialog({ type: "shift", desk: item, mode })} />
+            ))}
           </PlaceCard>
-        ) : null}
 
-        {bank ? (
-          <PlaceCard
-            icon={Building2}
-            tone="bg-blue-50 text-blue-700"
-            title={PLACE_LABELS.bank}
-            hint={PLACE_HINTS.bank}
-            balance={bank.balance}
-            unit={unit}
-            foot="Сдали выручку в банк — это «Перевод» из кассы."
-          >
-            <Today income={bank.todayIn} expense={bank.todayOut} />
-            <MethodRows place={bank} />
-          </PlaceCard>
-        ) : null}
+          {cashless ? (
+            <PlaceCard
+              icon={CreditCard}
+              tone="bg-violet-50 text-violet-700"
+              title={PLACE_LABELS.cashless}
+              hint={PLACE_HINTS.cashless}
+              balance={cashless.balance}
+              unit={unit}
+              foot="У способа оплаты нет своего остатка — всё здесь."
+            >
+              <Today income={cashless.todayIn} expense={cashless.todayOut} />
+              <MethodRows place={cashless} />
+            </PlaceCard>
+          ) : null}
+
+          {bank ? (
+            <PlaceCard
+              icon={Building2}
+              tone="bg-blue-50 text-blue-700"
+              title={PLACE_LABELS.bank}
+              hint={PLACE_HINTS.bank}
+              balance={bank.balance}
+              unit={unit}
+              foot="Сдали выручку в банк — это «Перевод» из кассы."
+            >
+              <Today income={bank.todayIn} expense={bank.todayOut} />
+              <MethodRows place={bank} />
+            </PlaceCard>
+          ) : null}
+        </div>
       </div>
 
       <Card className="overflow-hidden">

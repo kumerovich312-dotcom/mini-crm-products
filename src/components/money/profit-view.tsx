@@ -53,7 +53,7 @@ function Row({
           {label}
           {note ? <span className="ml-1 text-xs font-normal text-muted-foreground">{note}</span> : null}
         </span>
-        <span className={cn("tabular-nums", tone && shown < 0 && "text-red-600", tone && shown > 0 && "text-emerald-700")}>
+        <span className={cn("whitespace-nowrap tabular-nums", tone && shown < 0 && "text-red-600", tone && shown > 0 && "text-emerald-700")}>
           {tone ? sign(shown) : plain(value)}
         </span>
       </div>
@@ -61,7 +61,7 @@ function Row({
         ? sub.map((line) => (
             <div key={line.key} className="flex justify-between gap-3 px-4 py-1 pl-8 text-[13px] text-muted-foreground">
               <span>{line.name}</span>
-              <span className="tabular-nums">{plain(line.amount)}</span>
+              <span className="whitespace-nowrap tabular-nums">{plain(line.amount)}</span>
             </div>
           ))
         : null}
@@ -84,10 +84,11 @@ export function ProfitView({ profit, period, unit }: { profit: ProfitReport; per
 
   return (
     <>
-      <div className="grid gap-3 md:grid-cols-4">
+      {/* Two cards per row on a phone; the figure is smaller in a narrow card, so that millions fit. */}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Card className="p-4">
           <small className="text-xs text-muted-foreground">Выручка</small>
-          <b className="block text-2xl font-semibold tabular-nums">{plain(profit.revenue)}</b>
+          <b className="block whitespace-nowrap text-xl font-semibold tabular-nums lg:text-2xl">{plain(profit.revenue)}</b>
           <span className="text-xs text-muted-foreground">
             продажи {money(profit.sales)}
             {profit.manualSales ? ` + без чеков ${money(profit.manualSales)}` : ""}
@@ -96,7 +97,7 @@ export function ProfitView({ profit, period, unit }: { profit: ProfitReport; per
         </Card>
         <Card className="p-4">
           <small className="text-xs text-muted-foreground">Валовая прибыль</small>
-          <b className="block text-2xl font-semibold tabular-nums">{sign(profit.gross)}</b>
+          <b className="block whitespace-nowrap text-xl font-semibold tabular-nums lg:text-2xl">{sign(profit.gross)}</b>
           <span className="text-xs text-muted-foreground">
             {percentText(grossShare)} выручки · наценка {percentText(markup)}
             {shareNote}
@@ -104,14 +105,19 @@ export function ProfitView({ profit, period, unit }: { profit: ProfitReport; per
         </Card>
         <Card className="p-4">
           <small className="text-xs text-muted-foreground">Расходы и списания</small>
-          <b className={cn("block text-2xl font-semibold tabular-nums", spent > 0 && "text-red-600")}>{sign(-spent)}</b>
+          <b className={cn("block whitespace-nowrap text-xl font-semibold tabular-nums lg:text-2xl", spent > 0 && "text-red-600")}>{sign(-spent)}</b>
           <span className="block truncate text-xs text-muted-foreground" title={spentNote}>
             {spentNote || "за месяц не было"}
           </span>
         </Card>
         <Card className={cn("p-4", profit.profit >= 0 ? "border-emerald-200 bg-emerald-50/60" : "border-red-200 bg-red-50/60")}>
           <small className="text-xs text-muted-foreground">Прибыль</small>
-          <b className={cn("block text-2xl font-semibold tabular-nums", profit.profit >= 0 ? "text-emerald-700" : "text-red-600")}>
+          <b
+            className={cn(
+              "block whitespace-nowrap text-xl font-semibold tabular-nums lg:text-2xl",
+              profit.profit >= 0 ? "text-emerald-700" : "text-red-600",
+            )}
+          >
             {sign(profit.profit)}
           </b>
           <span className="text-xs text-muted-foreground">
@@ -139,7 +145,8 @@ export function ProfitView({ profit, period, unit }: { profit: ProfitReport; per
               )}
             >
               <AlertTriangle className="size-4 shrink-0 text-amber-600" />
-              <span className="min-w-0 flex-1">
+              {/* The text keeps at least 12rem: on a phone the link then drops under it instead of squeezing it. */}
+              <span className="min-w-0 flex-1 basis-48">
                 <b>
                   У {profit.noCost.lines} {plural(profit.noCost.lines, "проданной строки", "проданных строк", "проданных строк")} нет
                   себестоимости
@@ -149,7 +156,7 @@ export function ProfitView({ profit, period, unit }: { profit: ProfitReport; per
               <button
                 type="button"
                 onClick={() => setShowNoCost((value) => !value)}
-                className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                className="inline-flex items-center gap-1 whitespace-nowrap py-1 font-medium text-primary hover:underline max-sm:ml-7"
               >
                 Какие товары
                 <ChevronDown className={cn("size-4 transition-transform", showNoCost && "rotate-180")} />
@@ -166,8 +173,10 @@ export function ProfitView({ profit, period, unit }: { profit: ProfitReport; per
                         {item.name}
                         {item.label ? <span className="ml-1 text-muted-foreground">{item.label}</span> : null}
                       </td>
-                      <td className="py-1.5 text-right tabular-nums text-muted-foreground">{item.quantity.toLocaleString("ru-RU")} шт</td>
-                      <td className="w-28 py-1.5 text-right tabular-nums">{plain(item.revenue)}</td>
+                      <td className="whitespace-nowrap py-1.5 pl-2 text-right tabular-nums text-muted-foreground">
+                        {item.quantity.toLocaleString("ru-RU")} шт
+                      </td>
+                      <td className="whitespace-nowrap py-1.5 pl-2 text-right tabular-nums sm:w-28">{plain(item.revenue)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -182,7 +191,8 @@ export function ProfitView({ profit, period, unit }: { profit: ProfitReport; per
         </Card>
       ) : null}
 
-      <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+      {/* On a small laptop the two halves are equal: the tables on the right need the width more than the list. */}
+      <div className="grid items-start gap-3 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <Card className="overflow-hidden p-0">
           <h3 className="flex items-center gap-2 px-4 pb-2 pt-4 text-sm font-semibold">
             <TrendingUp className="size-4" />
@@ -246,14 +256,14 @@ export function ProfitView({ profit, period, unit }: { profit: ProfitReport; per
                   <tr>
                     <th className="px-4 py-2 text-left font-semibold">Где продали</th>
                     <th className="px-2 py-2 text-right font-semibold">Выручка</th>
-                    <th className="px-2 py-2 text-right font-semibold">Валовая</th>
-                    <th className="px-4 py-2 text-right font-semibold">%</th>
+                    <th className="py-2 pl-2 pr-4 text-right font-semibold sm:px-2">Валовая</th>
+                    <th className="hidden px-4 py-2 text-right font-semibold sm:table-cell">%</th>
                   </tr>
                 </thead>
                 <tbody>
                   {profit.byPlace.map((place) => (
                     <tr key={place.key} className="border-t">
-                      <td className="px-4 py-2">
+                      <td className="px-4 py-2 [overflow-wrap:anywhere]">
                         {place.name}
                         <span className="block text-[11px] text-muted-foreground">
                           {place.note ? `${place.note} · ` : ""}
@@ -263,9 +273,15 @@ export function ProfitView({ profit, period, unit }: { profit: ProfitReport; per
                             : plural(place.count, "продажа", "продажи", "продаж")}
                         </span>
                       </td>
-                      <td className="px-2 py-2 text-right tabular-nums">{plain(place.revenue)}</td>
-                      <td className="px-2 py-2 text-right tabular-nums">{place.gross === null ? "—" : plain(place.gross)}</td>
-                      <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">
+                      <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">{plain(place.revenue)}</td>
+                      <td className="whitespace-nowrap py-2 pl-2 pr-4 text-right tabular-nums sm:px-2">
+                        {place.gross === null ? "—" : plain(place.gross)}
+                        {/* A phone has no «%» column: the share stands under the profit. */}
+                        {place.gross === null ? null : (
+                          <span className="block text-[11px] text-muted-foreground sm:hidden">{percentText(percent(place.gross, place.revenue))}</span>
+                        )}
+                      </td>
+                      <td className="hidden whitespace-nowrap px-4 py-2 text-right tabular-nums text-muted-foreground sm:table-cell">
                         {place.gross === null ? "—" : percentText(percent(place.gross, place.revenue))}
                       </td>
                     </tr>
@@ -287,15 +303,15 @@ export function ProfitView({ profit, period, unit }: { profit: ProfitReport; per
                 <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-muted-foreground">
                   <tr>
                     <th className="px-4 py-2 text-left font-semibold">Товар</th>
-                    <th className="px-2 py-2 text-right font-semibold">Продано</th>
-                    <th className="px-2 py-2 text-right font-semibold">Выручка</th>
+                    <th className="hidden px-2 py-2 text-right font-semibold sm:table-cell">Продано</th>
+                    <th className="hidden px-2 py-2 text-right font-semibold sm:table-cell">Выручка</th>
                     <th className="px-4 py-2 text-right font-semibold">Валовая</th>
                   </tr>
                 </thead>
                 <tbody>
                   {profit.topGoods.map((item) => (
                     <tr key={item.key} className="border-t">
-                      <td className="px-4 py-2">
+                      <td className="px-4 py-2 [overflow-wrap:anywhere]">
                         {item.name}
                         {item.noCost ? (
                           <span
@@ -305,10 +321,14 @@ export function ProfitView({ profit, period, unit }: { profit: ProfitReport; per
                             нет цены
                           </span>
                         ) : null}
+                        {/* A phone keeps the name and the profit; how many and for how much go under the name. */}
+                        <span className="block text-[11px] text-muted-foreground sm:hidden">
+                          {item.quantity.toLocaleString("ru-RU")} шт · выручка {plain(item.revenue)}
+                        </span>
                       </td>
-                      <td className="px-2 py-2 text-right tabular-nums">{item.quantity.toLocaleString("ru-RU")}</td>
-                      <td className="px-2 py-2 text-right tabular-nums">{plain(item.revenue)}</td>
-                      <td className="px-4 py-2 text-right tabular-nums">{plain(item.gross)}</td>
+                      <td className="hidden whitespace-nowrap px-2 py-2 text-right tabular-nums sm:table-cell">{item.quantity.toLocaleString("ru-RU")}</td>
+                      <td className="hidden whitespace-nowrap px-2 py-2 text-right tabular-nums sm:table-cell">{plain(item.revenue)}</td>
+                      <td className="whitespace-nowrap px-4 py-2 text-right tabular-nums">{plain(item.gross)}</td>
                     </tr>
                   ))}
                 </tbody>

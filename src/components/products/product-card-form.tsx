@@ -341,6 +341,16 @@ export function ProductCardForm({
   const [pageError, setPageError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<CardTab>("main");
+  // A jump from the passport («Фото», «Цена») or from an error opens another tab. On a phone the passport is
+  // far below the form, and the strip of tabs scrolls sideways: bring the chosen tab into sight.
+  const tabShown = useRef(false);
+  useEffect(() => {
+    if (!tabShown.current) {
+      tabShown.current = true;
+      return;
+    }
+    document.getElementById(`card-tab-${tab}`)?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  }, [tab]);
   const [form, setForm] = useState<ProductFormState>(() => emptyForm(isEdit ? "active" : "draft"));
   const [keywords, setKeywords] = useState<string[]>([]);
   const [keywordInput, setKeywordInput] = useState("");
@@ -920,7 +930,7 @@ export function ProductCardForm({
     }
     const slug = form.slug.trim().toLowerCase();
     if (slug && (slug.length > MAX_SLUG_LENGTH || !SLUG_PATTERN.test(slug))) {
-      return fail("Адрес страницы: латинские буквы, цифры и дефисы, например futbolka-oversayz.", "seo");
+      return fail("Адрес страницы: латинские буквы, цифры и дефисы, например chaynik-elektricheskiy.", "seo");
     }
     if (form.seoTitle.trim().length > MAX_SEO_TITLE_LENGTH) return fail("SEO-заголовок — не длиннее 120 символов.", "seo");
     if (form.seoDescription.trim().length > MAX_SEO_DESCRIPTION_LENGTH) {
@@ -1156,7 +1166,7 @@ export function ProductCardForm({
     <div className="space-y-4">
       {/* Sticky bar: name, status, neighbours, Save. */}
       <div className="sticky top-[var(--shell-top,0px)] z-10 -mx-4 -mt-4 border-b bg-slate-50/95 px-4 py-2.5 backdrop-blur md:-mx-6 md:px-6 lg:-mt-5">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 sm:gap-x-4">
           <div className="min-w-0 flex-1 basis-56">
             <nav aria-label="Путь" className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
               <Link href="/dashboard/products" className="shrink-0 hover:text-primary">
@@ -1173,7 +1183,7 @@ export function ProductCardForm({
             </p>
           </div>
           <StatusSegment value={form.status} disabled={isSaving} onChange={(status) => updateForm("status", status)} />
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-2">
             {isEdit ? (
               <div className="hidden items-center gap-1 sm:flex">
                 <Button
@@ -1208,6 +1218,7 @@ export function ProductCardForm({
             ) : null}
             <Button
               type="button"
+              className="px-3 sm:px-4"
               onClick={() => void handleSave()}
               disabled={isSaving || isLoading}
               title={isDirty ? "Есть несохранённые изменения" : undefined}
@@ -1244,7 +1255,7 @@ export function ProductCardForm({
       {aiUndo ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-violet-100 bg-violet-50 px-4 py-2.5 text-sm text-violet-950">
           <Sparkles className="size-4 shrink-0 text-violet-600" />
-          <span className="min-w-0 flex-1">
+          <span className="min-w-0 flex-1 basis-64">
             Вставлено из черновика ИИ: {aiUndo.summary}. Проверьте и сохраните.
           </span>
           <Button type="button" variant="outline" size="sm" className="bg-white" onClick={undoAi}>
@@ -1257,7 +1268,7 @@ export function ProductCardForm({
       {aiUnchecked && !aiUndo ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-violet-200 bg-violet-50 px-4 py-2.5 text-sm text-violet-950">
           <Sparkles className="size-4 shrink-0 text-violet-600" />
-          <span className="min-w-0 flex-1">
+          <span className="min-w-0 flex-1 basis-64">
             <b>✦ ИИ · проверить.</b> Тексты товара написал ИИ: прочитайте краткое описание и ключевые слова на
             вкладке «Основное», полное — на «Описание». Сохранение карточки тоже снимает метку.
           </span>
@@ -1278,7 +1289,7 @@ export function ProductCardForm({
       {askMarks > 0 ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-950">
           <AlertTriangle className="size-4 shrink-0 text-amber-600" />
-          <span className="min-w-0 flex-1">
+          <span className="min-w-0 flex-1 basis-64">
             В тексте есть <b>{AI_ASK_MARK}</b> ({askMarks}) — впишите, чего не знал ИИ, или удалите эту строку. До этого
             карточка не сохранится.
           </span>
@@ -1288,11 +1299,20 @@ export function ProductCardForm({
         </div>
       ) : null}
 
-      <div className="grid items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)] 2xl:grid-cols-[340px_minmax(0,1fr)]">
+      {/* Two columns from 1360 px, where the tab card fits all its tabs and tables next to the passport.
+          Narrower, the fields come first: the tab card, then the passport blocks under it
+          (photo on the left, the rest on the right from 768; one column on a phone).
+          The ranges do not overlap, so the order of the generated CSS does not matter. */}
+      <div className="grid items-start gap-4 md:max-[1359px]:grid-cols-[minmax(0,300px)_minmax(0,1fr)] md:max-[1359px]:grid-rows-[auto_auto_1fr] min-[1360px]:max-[1439px]:grid-cols-[288px_minmax(0,1fr)] min-[1440px]:max-2xl:grid-cols-[300px_minmax(0,1fr)] 2xl:grid-cols-[340px_minmax(0,1fr)]">
         {/* Passport: what matters at a glance. */}
-        <aside className="space-y-4">
-          <section className="overflow-hidden rounded-lg border bg-white shadow-soft">
-            <div className={cn("relative bg-slate-50", media.length > 0 ? "aspect-[4/3] lg:aspect-square" : "aspect-[5/3]")}>
+        <aside className="max-[1359px]:contents min-[1360px]:space-y-4">
+          <section className="overflow-hidden rounded-lg border bg-white shadow-soft md:max-[1359px]:row-span-2">
+            <div
+              className={cn(
+                "relative bg-slate-50",
+                media.length > 0 ? "aspect-[4/3] min-[1360px]:aspect-square" : "aspect-[5/3]",
+              )}
+            >
               {hero?.type === "photo" && (hero.fullUrl || hero.previewUrl) ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img alt={form.name} src={hero.fullUrl ?? hero.previewUrl} className="size-full object-contain" />
@@ -1400,7 +1420,8 @@ export function ProductCardForm({
 
           <CompletenessCard items={completeness} onGo={setTab} />
 
-          <section className="space-y-2 rounded-lg border bg-white p-4 shadow-soft">
+          {/* On a phone the two switches follow the fields at once, before the photo. */}
+          <section className="space-y-2 rounded-lg border bg-white p-4 shadow-soft max-md:-order-1">
             <CheckFlag
               label="На сайте"
               note="Показывать на сайте магазина"
@@ -1419,8 +1440,8 @@ export function ProductCardForm({
               onChange={(checked) => setVisibility((current) => ({ ...current, forBot: checked }))}
             />
             {isEdit && productId ? (
-              <div className="flex gap-2 pt-1">
-                <Button asChild type="button" variant="outline" size="sm" className="flex-1">
+              <div className="flex flex-wrap gap-2 pt-1">
+                <Button asChild type="button" variant="outline" size="sm" className="flex-1 px-2">
                   <Link href={`/print/labels?products=${productId}`} target="_blank" rel="noopener">
                     <Printer />
                     Этикетки
@@ -1430,7 +1451,7 @@ export function ProductCardForm({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="flex-1"
+                  className="flex-1 px-2"
                   disabled={duplicating}
                   title="Новый черновик с теми же данными, без фото и остатков"
                   onClick={() => void handleDuplicate()}
@@ -1443,9 +1464,9 @@ export function ProductCardForm({
           </section>
         </aside>
 
-        {/* Tabs: one topic at a time. */}
-        <Card className="min-w-0 overflow-hidden">
-          <div role="tablist" aria-label="Разделы карточки" className="flex gap-0.5 overflow-x-auto border-b px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {/* Tabs: one topic at a time. Between 1360 and 1440 the tabs are a little tighter, so all of them fit. */}
+        <Card className="min-w-0 overflow-hidden max-[1359px]:order-first md:max-[1359px]:col-span-2">
+          <div role="tablist" aria-label="Разделы карточки" className="flex gap-0.5 overflow-x-auto border-b px-2 [scrollbar-width:none] min-[1360px]:max-[1439px]:gap-0 [&::-webkit-scrollbar]:hidden">
             {tabs.map((item) => (
               <button
                 key={item.id}
@@ -1456,7 +1477,7 @@ export function ProductCardForm({
                 aria-controls="card-tab-panel"
                 onClick={() => setTab(item.id)}
                 className={cn(
-                  "relative shrink-0 whitespace-nowrap px-2.5 py-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
+                  "relative shrink-0 scroll-mt-28 whitespace-nowrap px-2.5 py-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground min-[1360px]:max-[1439px]:px-1.5 min-[1360px]:max-[1439px]:text-[13px] min-[1440px]:max-2xl:px-2",
                   tab === item.id &&
                     "text-primary after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary hover:text-primary",
                 )}
@@ -1486,7 +1507,7 @@ export function ProductCardForm({
                     <Input
                       id="name"
                       value={form.name}
-                      placeholder="Например: Футболка базовая оверсайз"
+                      placeholder="Например: Чайник электрический 1,7 л"
                       onChange={(event) => updateForm("name", event.target.value)}
                     />
                   </div>
@@ -1558,7 +1579,7 @@ export function ProductCardForm({
                   </div>
                 </div>
 
-                <div className="grid gap-4 sm:grid-cols-3">
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
                   <div className="space-y-1.5">
                     <FieldLabel htmlFor="price">Цена</FieldLabel>
                     <div className="relative">
@@ -1608,12 +1629,12 @@ export function ProductCardForm({
                         : "Зачёркнутая цена для скидки."}
                     </p>
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="col-span-2 space-y-1.5 sm:col-span-1">
                     <FieldLabel htmlFor="stock">{isEdit || variants.enabled ? "Остаток" : "Начальный остаток"}</FieldLabel>
                     {isEdit || variants.enabled ? (
                       <>
-                        <div className="flex gap-2">
-                          <Input id="stock" value={`${formatQuantity(totalStock)} шт`} disabled className="flex-1" />
+                        <div className="flex flex-wrap gap-2">
+                          <Input id="stock" value={`${formatQuantity(totalStock)} шт`} disabled className="min-w-20 flex-1" />
                           {isEdit && meta.stock.view ? (
                             <Button type="button" variant="outline" onClick={() => setTab("stock")}>
                               {meta.stock.adjust ? "Поправить" : "По точкам"}
@@ -1755,7 +1776,7 @@ export function ProductCardForm({
                     rows={3}
                     className="min-h-0"
                     value={form.shortDescription}
-                    placeholder="Одна-две фразы: чем товар хорош. Например: Свободная футболка из плотного хлопка, не садится после стирки."
+                    placeholder="Одна-две фразы: чем товар хорош и кому подойдёт."
                     onChange={(event) => updateForm("shortDescription", event.target.value)}
                   />
                 </section>
@@ -1764,7 +1785,7 @@ export function ProductCardForm({
                   <FieldLabel htmlFor="keyword-input">
                     <span>Ключевые слова</span>
                     <span className="text-xs font-normal text-muted-foreground">
-                      как клиенты ищут товар: «футболка женская», «оверсайз»
+                      как клиенты называют товар своими словами
                     </span>
                   </FieldLabel>
                   <div className="flex flex-wrap items-center gap-2">
@@ -1852,7 +1873,7 @@ export function ProductCardForm({
             {tab === "description" ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-start gap-3">
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 basis-56">
                     <h3 className="text-sm font-semibold">Полное описание</h3>
                     <p className="text-xs text-muted-foreground">
                       Для страницы товара на сайте и подробного ответа бота. Краткое описание — на вкладке «Основное».
@@ -1906,7 +1927,7 @@ export function ProductCardForm({
                     id="slug"
                     className={cn("font-mono", slugError && "border-red-300 focus-visible:ring-red-300")}
                     value={form.slug}
-                    placeholder={slugify(form.name) || "futbolka-oversayz"}
+                    placeholder={slugify(form.name) || "chaynik-elektricheskiy"}
                     onChange={(event) => updateForm("slug", event.target.value.toLowerCase().replace(/\s+/g, "-"))}
                   />
                   <p className={cn("text-xs", slugError ? "text-red-600" : "text-muted-foreground")}>
@@ -1949,7 +1970,7 @@ export function ProductCardForm({
                   }
                 />
                 <p className="text-xs text-muted-foreground">
-                  Показ на сайте включается галочкой «На сайте» слева. Пустые поля заполнятся из названия и описания.
+                  Показ на сайте включается галочкой «На сайте». Пустые поля заполнятся из названия и описания.
                 </p>
               </div>
             ) : null}

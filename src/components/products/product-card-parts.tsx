@@ -76,7 +76,7 @@ export function StatusSegment({
           disabled={disabled}
           onClick={() => onChange(option.value)}
           className={cn(
-            "rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60 sm:text-sm",
+            "rounded-md px-1.5 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60 sm:px-2.5 sm:py-1 sm:text-sm",
             value === option.value &&
               (option.value === "active"
                 ? "bg-emerald-50 text-emerald-700 hover:text-emerald-700"
@@ -430,7 +430,8 @@ export function ClientPreview({ data }: { data: ClientPreviewData }) {
         </div>
       ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      {/* Side by side only where each preview gets about 400 px: the one-column card from 1024, the two-column from 1440. */}
+      <div className="grid gap-4 lg:max-[1359px]:grid-cols-2 min-[1440px]:grid-cols-2">
         <section className="rounded-lg border bg-[#efeae2] p-4">
           <p className="mb-3 flex items-center gap-2 text-xs font-medium text-slate-600">
             <MessageCircle className="size-4" />

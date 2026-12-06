@@ -175,6 +175,8 @@ export function isNavItemActive(item: NavItem, pathname: string) {
 /** Cookies that keep the menu as the user left it, read by the dashboard layout on the server. */
 export const SIDEBAR_COLLAPSED_COOKIE = "sidebar_collapsed";
 export const SIDEBAR_CLOSED_GROUPS_COOKIE = "sidebar_closed_groups";
+/** "1" — the window is a small laptop or a tablet on its side: the menu is a column of icons there. */
+export const SIDEBAR_NARROW_COOKIE = "sidebar_narrow";
 
 /** What the menu shows about the company and the signed-in user. Built on the server. */
 export type ShellInfo = {

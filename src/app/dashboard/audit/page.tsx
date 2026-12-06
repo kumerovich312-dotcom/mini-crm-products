@@ -33,6 +33,8 @@ const ENTITY_LABELS: Record<string, string> = {
   customer: "Клиент",
   order: "Заказ",
   pos_register: "Касса",
+  pos_display: "Экран покупателя",
+  payment_method: "Способ оплаты",
   ai_description_run: "Описания с ИИ",
 };
 
@@ -165,14 +167,19 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
             {entries.map((entry) => {
               const changes = describeChanges(entry);
               return (
-                <div key={entry.id} className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-start sm:gap-4">
-                  <div className="w-40 shrink-0 text-sm text-muted-foreground">
+                // A phone and a tablet: when and who share the first line, what was done goes under them at full
+                // width. From 1024 it is one row — when, what, who.
+                <div
+                  key={entry.id}
+                  className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 px-4 py-3 sm:px-5 lg:flex lg:items-start lg:gap-4 lg:py-4"
+                >
+                  <div className="whitespace-nowrap text-xs text-muted-foreground lg:w-40 lg:shrink-0 lg:text-sm">
                     {dateFormat.format(new Date(entry.created_at))}
                   </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge>{ENTITY_LABELS[entry.entity_type] ?? entry.entity_type}</Badge>
-                      <p className="text-sm font-medium">{entry.summary}</p>
+                  <div className="order-last col-span-2 min-w-0 space-y-1 lg:order-none lg:flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap sm:items-baseline">
+                      <Badge className="shrink-0">{ENTITY_LABELS[entry.entity_type] ?? entry.entity_type}</Badge>
+                      <p className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{entry.summary}</p>
                     </div>
                     {changes.length > 0 ? (
                       <ul className="space-y-0.5 text-xs text-muted-foreground">
@@ -184,7 +191,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
                       </ul>
                     ) : null}
                   </div>
-                  <div className="shrink-0 text-sm text-muted-foreground sm:w-48 sm:text-right">{entry.actor_name}</div>
+                  <div className="text-right text-xs text-muted-foreground max-lg:truncate lg:w-36 lg:shrink-0 lg:text-sm xl:w-48">{entry.actor_name}</div>
                 </div>
               );
             })}

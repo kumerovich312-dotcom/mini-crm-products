@@ -179,7 +179,7 @@ export function SchemeDialog({ form, unit, onClose, onSaved }: { form: SchemeFor
           >
             <UnitInput value={percent} onChange={setPercent} unit="%" label="Процент" width="w-24" autoFocus />
             <select
-              className={cn(selectClassName, "h-9 w-auto min-w-64")}
+              className={cn(selectClassName, "h-9 w-auto min-w-0 max-w-full sm:min-w-64")}
               value={percentBase === "all" ? "all" : `point:${pointId}`}
               onChange={(event) => {
                 const value = event.target.value;
@@ -199,8 +199,8 @@ export function SchemeDialog({ form, unit, onClose, onSaved }: { form: SchemeFor
               <option value="all">всех точек за месяц</option>
             </select>
             <label className="flex w-full items-center gap-2 text-xs text-muted-foreground">
-              статья выручки
-              <select className={cn(selectClassName, "h-8 w-auto text-xs")} value={categoryId} onChange={(event) => setCategoryId(event.target.value)} aria-label="Статья выручки">
+              <span className="shrink-0">статья выручки</span>
+              <select className={cn(selectClassName, "h-8 w-auto min-w-0 text-xs")} value={categoryId} onChange={(event) => setCategoryId(event.target.value)} aria-label="Статья выручки">
                 {form.categories.map((category) => (
                   <option key={category.id} value={category.id}>
                     {category.name}
@@ -267,13 +267,14 @@ export function SchemeDialog({ form, unit, onClose, onSaved }: { form: SchemeFor
           >
             <div className="w-full space-y-2">
               {pieces.map((piece, index) => (
-                <div key={index} className="flex items-center gap-2">
+                <div key={index} className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+                  {/* On a phone the name takes the whole row, the rate goes under it. */}
                   <Input
                     value={piece.name}
                     maxLength={80}
                     placeholder="Например: разгрузка машины"
                     aria-label="За что"
-                    className="h-9 flex-1"
+                    className="h-9 basis-full sm:flex-1 sm:basis-0"
                     onChange={(event) => setPieces(pieces.map((item, i) => (i === index ? { ...item, name: event.target.value } : item)))}
                   />
                   <UnitInput
@@ -281,7 +282,7 @@ export function SchemeDialog({ form, unit, onClose, onSaved }: { form: SchemeFor
                     onChange={(value) => setPieces(pieces.map((item, i) => (i === index ? { ...item, rate: value } : item)))}
                     unit={unit}
                     label="Ставка"
-                    width="w-32"
+                    width="min-w-0 flex-1 sm:w-32 sm:flex-none"
                   />
                   <Button
                     type="button"
@@ -414,18 +415,19 @@ export function SalaryTab({ employeeId, data }: { employeeId: string; data: Sala
         ) : (
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground">
+              {/* Four columns in 324 px on a phone: smaller headings, and the month's status drops under its name. */}
+              <tr className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground max-sm:text-[11px] max-sm:tracking-normal">
                 <th className="py-2 font-medium">Месяц</th>
-                <th className="py-2 text-right font-medium">Начислено</th>
-                <th className="py-2 text-right font-medium">Выплачено</th>
-                <th className="py-2 text-right font-medium">Остаток</th>
+                <th className="py-2 pl-2 text-right font-medium">Начислено</th>
+                <th className="py-2 pl-2 text-right font-medium">Выплачено</th>
+                <th className="py-2 pl-2 text-right font-medium">Остаток</th>
               </tr>
             </thead>
             <tbody>
               {data.history.map((row) => (
                 <tr key={row.month} className="border-b last:border-0">
                   <td className="py-2">
-                    <Link href={`/dashboard/payroll/${employeeId}?month=${row.month}`} className="inline-flex items-center gap-1.5 hover:text-primary">
+                    <Link href={`/dashboard/payroll/${employeeId}?month=${row.month}`} className="inline-flex flex-wrap items-center gap-x-1.5 hover:text-primary">
                       {monthName(row.month, data.today)}
                       {row.status === "closed" ? (
                         <Lock className="size-3 text-slate-400" aria-label="закрыт" />
@@ -434,9 +436,9 @@ export function SalaryTab({ employeeId, data }: { employeeId: string; data: Sala
                       )}
                     </Link>
                   </td>
-                  <td className="py-2 text-right tabular-nums">{money(row.accrued)}</td>
-                  <td className="py-2 text-right tabular-nums">{money(row.paid)}</td>
-                  <td className={cn("py-2 text-right font-semibold tabular-nums", Math.abs(row.rest) < 0.005 ? "text-slate-400" : row.rest > 0 ? "text-blue-700" : "text-amber-700")}>
+                  <td className="whitespace-nowrap py-2 pl-2 text-right tabular-nums">{money(row.accrued)}</td>
+                  <td className="whitespace-nowrap py-2 pl-2 text-right tabular-nums">{money(row.paid)}</td>
+                  <td className={cn("whitespace-nowrap py-2 pl-2 text-right font-semibold tabular-nums", Math.abs(row.rest) < 0.005 ? "text-slate-400" : row.rest > 0 ? "text-blue-700" : "text-amber-700")}>
                     {money(row.rest)}
                   </td>
                 </tr>

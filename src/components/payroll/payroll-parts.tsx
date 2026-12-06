@@ -2,6 +2,7 @@
 
 // Shared parts of the payroll screens: the month switcher, the «Как платим» chips, small sums.
 
+import { useEffect, useRef } from "react";
 import { Lock } from "lucide-react";
 
 import { selectClassName } from "@/components/ui/select-style";
@@ -33,9 +34,16 @@ const STATUS_NOTE = { open: "считаем", current: "идёт" } as const;
 export function MonthTabs({ tabs, month, today, onOpen }: { tabs: MonthTab[]; month: MonthKey; today: string; onOpen: (month: MonthKey) => void }) {
   const recent = tabs.slice(-5);
   const older = tabs.slice(0, -5).reverse();
+  // Five months are wider than a phone: the strip scrolls sideways inside itself and opens at the chosen month.
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = strip.current;
+    const chosen = box?.querySelector<HTMLElement>("[aria-current]");
+    if (box && chosen) box.scrollLeft = chosen.offsetLeft - (box.clientWidth - chosen.offsetWidth) / 2;
+  }, [month]);
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="inline-flex rounded-lg border bg-slate-50 p-1">
+    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+      <div ref={strip} className="relative flex max-w-full overflow-x-auto rounded-lg border bg-slate-50 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {recent.map((tab) => (
           <button
             key={tab.month}
@@ -43,7 +51,7 @@ export function MonthTabs({ tabs, month, today, onOpen }: { tabs: MonthTab[]; mo
             onClick={() => onOpen(tab.month)}
             aria-current={tab.month === month ? "page" : undefined}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-sm transition-colors",
+              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 text-sm transition-colors",
               tab.month === month ? "bg-white font-semibold text-primary shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >

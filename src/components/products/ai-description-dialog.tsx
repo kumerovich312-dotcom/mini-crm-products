@@ -362,7 +362,7 @@ export function AiDescriptionDialog({
                   className="min-h-0"
                   value={hint}
                   maxLength={AI_HINT_LIMIT}
-                  placeholder="Например: лёгкие, для бега по асфальту. Маломерят на полразмера."
+                  placeholder="Например: чем отличается от похожих, кому подойдёт, о чём предупредить покупателя."
                   onChange={(event) => setHint(event.target.value)}
                 />
               </section>

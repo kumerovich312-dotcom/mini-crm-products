@@ -76,7 +76,7 @@ export function CountSheet({ data, printedAt }: { data: DocumentPrintData; print
         <thead>
           <tr>
             <th style={{ width: 30 }}>№</th>
-            <th>Товар и размер</th>
+            <th>Товар и вариант</th>
             <th style={{ width: 100 }}>Артикул</th>
             <th style={{ width: 112 }}>Штрих-код</th>
             {withBook ? (

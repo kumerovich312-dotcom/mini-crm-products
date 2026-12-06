@@ -112,6 +112,37 @@ export function PayCell({ row }: { row: OperationRow }) {
   );
 }
 
+/** The same in one line of small text: for the widths where «Способ оплаты» has no column of its own. */
+function PayLine({ row }: { row: OperationRow }) {
+  const dot = (place: MoneyPlace) => <PlaceDot place={place} className="mr-1.5 align-middle" />;
+  const side = (place: MoneyPlace, point: string | null) => (
+    <>
+      {dot(place)}
+      {PLACE_LABELS[place]}
+      {place === "cash" && point ? ` · ${point}` : ""}
+    </>
+  );
+  if (row.kind === "transfer" && row.toPlace) {
+    return (
+      <>
+        {side(row.place, row.pointName)} → {side(row.toPlace, row.toPointName)}
+      </>
+    );
+  }
+  return (
+    <>
+      {dot(row.place)}
+      {row.methodName ?? PLACE_LABELS[row.place]}
+      {row.place === "cash" ? (
+        row.pointName ? ` · ${row.pointName}` : ""
+      ) : row.methodName ? (
+        // On a phone the dot's colour says where the money lies; wider, there is room for the word.
+        <span className="hidden sm:inline"> · {PLACE_LABELS[row.place].toLowerCase()}</span>
+      ) : null}
+    </>
+  );
+}
+
 export function CategoryChip({ name, system }: { name: string | null; system?: boolean }) {
   if (!name) return <span className="text-muted-foreground">—</span>;
   return (
@@ -146,9 +177,9 @@ function WhatCell({ row }: { row: OperationRow }) {
   if (row.counterparty) parts.push(<span key="c">{row.counterparty}</span>);
   if (row.comment) parts.push(<span key="m">{row.comment}</span>);
   return (
-    <div className="min-w-48 max-w-80">
+    <div className="sm:min-w-48 min-[1440px]:max-w-80">
       <span className="line-clamp-2">
-        {parts.length === 0 ? <span className="text-muted-foreground">—</span> : null}
+        {parts.length === 0 ? <span className="hidden text-muted-foreground sm:inline">—</span> : null}
         {parts.map((part, index) => (
           <span key={index}>
             {index > 0 ? <span className="text-muted-foreground"> · </span> : null}
@@ -185,18 +216,23 @@ export function OperationsTable({
   empty?: React.ReactNode;
 }) {
   return (
+    // Columns come in as the window widens: a phone has «what» and the sum, then «Когда» and «Вид» (640),
+    // «Способ оплаты» (1024), «№» (1280), «Статья» (1440). What has no column yet is a small line under «what».
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[900px] text-sm">
+      <table className="w-full text-sm">
         <thead>
           <tr className="whitespace-nowrap border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            {withNumber ? <th className="w-16 px-3 py-2.5">№</th> : null}
-            <th className="w-32 px-3 py-2.5">Когда, кто</th>
-            <th className="w-28 px-3 py-2.5">Вид</th>
-            <th className="px-3 py-2.5">Способ оплаты</th>
-            <th className="px-3 py-2.5">Статья</th>
-            <th className="px-3 py-2.5">Кому, за что</th>
-            <th className="px-3 py-2.5 text-right">Сумма</th>
-            {canCancel ? <th className="w-10 px-2 py-2.5" /> : null}
+            {withNumber ? <th className="hidden w-16 px-3 py-2.5 xl:table-cell">№</th> : null}
+            <th className="hidden px-3 py-2.5 sm:table-cell min-[1440px]:w-32">Когда, кто</th>
+            <th className="hidden px-3 py-2.5 sm:table-cell min-[1440px]:w-28">Вид</th>
+            <th className="hidden px-3 py-2.5 lg:table-cell">Способ оплаты</th>
+            <th className="hidden px-3 py-2.5 min-[1440px]:table-cell">Статья</th>
+            <th className="py-2.5 pl-3 pr-2 max-[1439px]:w-full sm:px-3">
+              <span className="sm:hidden">Операция</span>
+              <span className="hidden sm:inline">Кому, за что</span>
+            </th>
+            <th className={cn("py-2.5 pl-2 text-right sm:px-3", canCancel ? "pr-1" : "pr-3")}>Сумма</th>
+            {canCancel ? <th className="w-10 px-1 py-2.5 sm:px-2" /> : null}
           </tr>
         </thead>
         <tbody>
@@ -213,37 +249,71 @@ export function OperationsTable({
             const reversal = row.reversesNumber !== null;
             return (
               <tr key={row.id} className={cn("border-b align-top last:border-b-0", cancelled && "bg-slate-50/60 text-muted-foreground")}>
-                {withNumber ? <td className="px-3 py-2.5 tabular-nums text-muted-foreground">{operationNumber(row.number)}</td> : null}
-                <td className="max-w-36 px-3 py-2.5">
+                {withNumber ? (
+                  <td className="hidden px-3 py-2.5 tabular-nums text-muted-foreground xl:table-cell">{operationNumber(row.number)}</td>
+                ) : null}
+                <td className="hidden max-w-36 px-3 py-2.5 sm:table-cell">
                   <span className="block whitespace-nowrap tabular-nums">
                     {dayMonth(row.opDate, today)} <span className="text-muted-foreground">{timeOf(row.createdAt)}</span>
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">{row.createdByName}</span>
                 </td>
-                <td className="px-3 py-2.5">
+                <td className="hidden px-3 py-2.5 sm:table-cell">
                   <KindBadge kind={row.kind} reversal={reversal} />
+                  {withNumber ? (
+                    <span className="mt-0.5 block whitespace-nowrap text-xs tabular-nums text-muted-foreground xl:hidden">
+                      № {operationNumber(row.number)}
+                    </span>
+                  ) : null}
                 </td>
-                <td className="px-3 py-2.5">
+                <td className="hidden px-3 py-2.5 lg:table-cell">
                   <PayCell row={row} />
                 </td>
-                <td className="px-3 py-2.5">
+                <td className="hidden px-3 py-2.5 min-[1440px]:table-cell">
                   <CategoryChip name={row.categoryName} system={Boolean(row.systemKey)} />
                 </td>
-                <td className="px-3 py-2.5">
+                <td className="py-2.5 pl-3 pr-2 max-[1439px]:w-full sm:px-3">
+                  {/* A phone has no «Когда» and «Вид» columns: they open the row. */}
+                  <span className="mb-1 flex items-center gap-2 sm:hidden">
+                    <KindBadge kind={row.kind} reversal={reversal} />
+                    <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                      {dayMonth(row.opDate, today)} {timeOf(row.createdAt)}
+                    </span>
+                  </span>
                   <WhatCell row={row} />
+                  <span className="mt-0.5 block text-xs text-muted-foreground lg:hidden">
+                    <PayLine row={row} />
+                    {row.categoryName ? ` · ${row.categoryName}` : ""}
+                  </span>
+                  {row.categoryName ? (
+                    <span className="mt-1 hidden lg:block min-[1440px]:hidden">
+                      <CategoryChip name={row.categoryName} system={Boolean(row.systemKey)} />
+                    </span>
+                  ) : null}
+                  <span className="mt-0.5 block text-xs text-muted-foreground sm:hidden">
+                    {row.createdByName}
+                    {withNumber ? ` · № ${operationNumber(row.number)}` : ""}
+                  </span>
                 </td>
-                <td className={cn("whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums", change.tone, cancelled && "line-through opacity-60")}>
+                <td
+                  className={cn(
+                    "whitespace-nowrap py-2.5 pl-2 text-right font-semibold tabular-nums sm:px-3",
+                    canCancel ? "pr-1" : "pr-3",
+                    change.tone,
+                    cancelled && "line-through opacity-60",
+                  )}
+                >
                   {change.text}
                 </td>
                 {canCancel ? (
-                  <td className="px-2 py-2">
+                  <td className="px-1 py-1 sm:px-2 sm:py-2">
                     {!cancelled && !reversal && onCancel ? (
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <button
                             type="button"
                             onClick={() => onCancel(row)}
-                            className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-600"
+                            className="rounded-md p-2.5 text-muted-foreground transition-colors hover:bg-red-50 hover:text-red-600 sm:p-1.5"
                             aria-label={`Отменить операцию № ${operationNumber(row.number)}`}
                           >
                             <Undo2 className="size-4" />

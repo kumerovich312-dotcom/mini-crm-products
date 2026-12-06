@@ -51,7 +51,7 @@ type ShowKey = "showCompany" | "showName" | "showVariant" | "showPrice" | "showS
 const ELEMENTS: Array<{ key: ShowKey; label: string }> = [
   { key: "showCompany", label: "Название магазина" },
   { key: "showName", label: "Название товара" },
-  { key: "showVariant", label: "Размер и цвет" },
+  { key: "showVariant", label: "Вариант (размер, цвет, объём)" },
   { key: "showPrice", label: "Цена" },
   { key: "showSku", label: "Артикул" },
   { key: "showBarcode", label: "Штрих-код" },
@@ -63,22 +63,25 @@ type Draft = Omit<LabelTemplateSettings, LabelNumberField> &
 
 type SampleId = "long" | "short";
 
-function samples(skuPrefix: string): Record<SampleId, { label: string; item: LabelContent }> {
+/** shortLabel: for a phone, where the switch shares a row with the card's title. */
+function samples(skuPrefix: string): Record<SampleId, { label: string; shortLabel: string; item: LabelContent }> {
   const prefix = skuPrefix || "ART";
   return {
     long: {
       label: "Длинное название",
+      shortLabel: "Длинное",
       item: {
-        productName: "Кроссовки беговые мужские, дышащая сетка, лёгкая подошва, весна-лето",
-        variantTitle: "42 / чёрный",
-        sku: `${prefix}-0124-42`,
+        productName: "Чайник электрический стеклянный, с подсветкой и выбором температуры, 2200 Вт",
+        variantTitle: "1,7 л / чёрный",
+        sku: `${prefix}-0124-17`,
         barcode: "2000000000015",
         price: 12500,
       },
     },
     short: {
       label: "Короткое",
-      item: { productName: "Носки", variantTitle: "", sku: `${prefix}-0125`, barcode: "2000000000022", price: 150 },
+      shortLabel: "Короткое",
+      item: { productName: "Скотч", variantTitle: "", sku: `${prefix}-0125`, barcode: "2000000000022", price: 150 },
     },
   };
 }
@@ -223,11 +226,18 @@ export function LabelDesigner() {
   const [sampleId, setSampleId] = useState<SampleId>("long");
   const [overflows, setOverflows] = useState(false);
   const labelRef = useRef<HTMLDivElement>(null);
-  /** Width of the grey stage the enlarged label sits on: the label is enlarged to fit it. */
-  const [stageWidth, setStageWidth] = useState(0);
+  /**
+   * The grey stage the enlarged label sits on: the label is enlarged to fit its width and a height limit.
+   * The limit comes from the stage's classes (--label-max-h): lower where the preview is pinned above the settings.
+   */
+  const [stage, setStage] = useState({ width: 0, maxHeight: 320 });
   const observeStage = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setStageWidth(entry.contentRect.width));
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      const maxHeight = Number.parseFloat(getComputedStyle(element).getPropertyValue("--label-max-h")) || 320;
+      setStage((current) => (current.width === width && current.maxHeight === maxHeight ? current : { width, maxHeight }));
+    });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -451,10 +461,29 @@ export function LabelDesigner() {
     }
     const widthPx = preview.widthMm * PX_PER_MM;
     const heightPx = preview.heightMm * PX_PER_MM;
-    const fit = Math.min(3, (stageWidth || widthPx) / widthPx, 320 / heightPx);
+    const fit = Math.min(3, (stage.width || widthPx) / widthPx, stage.maxHeight / heightPx);
     scale = Math.max(0.3, Math.floor(fit * 10) / 10);
     if (preview.paper === "a4") layout = sheetLayout(preview);
   }
+
+  const actualSize = preview ? (
+    <div className="flex flex-wrap items-end gap-6">
+      <div className="space-y-1.5">
+        <p className="text-xs text-muted-foreground">В натуральную величину (примерно, зависит от экрана)</p>
+        <div className="inline-block ring-1 ring-slate-300">
+          <LabelView item={sample.item} template={preview} shop={shop} />
+        </div>
+      </div>
+      {layout ? (
+        <div className="space-y-1.5">
+          <p className="text-xs text-muted-foreground">
+            Лист A4: {layout.columns} × {layout.rows}
+          </p>
+          <SheetDiagram template={preview} />
+        </div>
+      ) : null}
+    </div>
+  ) : null;
 
   return (
     <>
@@ -489,7 +518,11 @@ export function LabelDesigner() {
 
       {data && draft && settings && preview ? (
         <div className="space-y-5">
-          <div className="flex flex-wrap gap-2" aria-label="Шаблоны этикеток">
+          {/* A phone gets one strip that scrolls sideways: wrapped, every template would take its own row. */}
+          <div
+            className="-mx-4 flex gap-2 overflow-x-auto px-4 py-1 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:p-0 [&::-webkit-scrollbar]:hidden"
+            aria-label="Шаблоны этикеток"
+          >
             {templates.map((template) => {
               const selected = template.id === selectedId;
               return (
@@ -499,7 +532,7 @@ export function LabelDesigner() {
                   aria-pressed={selected}
                   onClick={() => selectTemplate(template)}
                   className={cn(
-                    "flex min-w-44 flex-col items-start rounded-lg border bg-white px-3 py-2 text-left shadow-sm transition-colors hover:border-primary/60",
+                    "flex shrink-0 flex-col items-start whitespace-nowrap rounded-lg border bg-white px-3 py-2 text-left shadow-sm transition-colors hover:border-primary/60 sm:min-w-44",
                     selected && "border-primary bg-primary/5 ring-1 ring-primary",
                   )}
                 >
@@ -514,14 +547,18 @@ export function LabelDesigner() {
               );
             })}
             {selectedId === null ? (
-              <div className="flex min-w-44 flex-col items-start rounded-lg border border-dashed border-primary bg-primary/5 px-3 py-2">
+              <div className="flex shrink-0 flex-col items-start whitespace-nowrap rounded-lg border border-dashed border-primary bg-primary/5 px-3 py-2 sm:min-w-44">
                 <span className="text-sm font-medium">{draft.name.trim() || "Новый шаблон"}</span>
                 <span className="text-xs text-primary">не сохранён</span>
               </div>
             ) : null}
           </div>
 
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          {/*
+            From 1024 px: settings and preview side by side (the settings a little wider until 1400 px, they hold
+            two-column rows). Narrower: one column with the preview first — see the preview block below.
+          */}
+          <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:items-start min-[1400px]:grid-cols-2">
             <Card>
               <CardHeader>
                 <CardTitle>{saved ? `Шаблон «${saved.name}»` : "Новый шаблон"}</CardTitle>
@@ -535,7 +572,8 @@ export function LabelDesigner() {
                 <fieldset disabled={readOnly || isSaving} className="space-y-6">
                   <section className="space-y-4">
                     <SectionTitle>Основное</SectionTitle>
-                    <div className="grid gap-4 sm:grid-cols-2">
+                    {/* One column between 1024 and 1400: beside the preview the paper list would be cut. */}
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1 min-[1400px]:grid-cols-2">
                       <Field label="Название шаблона">
                         <Input value={draft.name} maxLength={60} onChange={(event) => update("name", event.target.value)} />
                       </Field>
@@ -579,7 +617,7 @@ export function LabelDesigner() {
                             type="button"
                             onClick={() => applySize(size.widthMm, size.heightMm)}
                             className={cn(
-                              "rounded-md border bg-white px-2.5 py-1 text-sm transition-colors hover:border-primary/60 disabled:opacity-50",
+                              "rounded-md border bg-white px-2.5 py-2 text-sm transition-colors hover:border-primary/60 disabled:opacity-50 sm:py-1",
                               active && "border-primary bg-primary/5 font-medium text-primary",
                             )}
                           >
@@ -591,10 +629,10 @@ export function LabelDesigner() {
                     <p className="text-xs text-muted-foreground">
                       Готовый размер сразу подбирает шрифт и высоту штрих-кода. Свой размер — введите ниже.
                     </p>
-                    <div className="grid gap-4 sm:grid-cols-3">
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 sm:gap-4">
                       {numberInput("widthMm", "мм")}
                       {numberInput("heightMm", "мм")}
-                      {numberInput("paddingMm", "мм")}
+                      <div className="col-span-2 sm:col-span-1">{numberInput("paddingMm", "мм")}</div>
                     </div>
                     {layout ? (
                       <p className="rounded-lg border bg-slate-50 px-3 py-2 text-sm text-muted-foreground">
@@ -626,7 +664,7 @@ export function LabelDesigner() {
                             {element.label}
                           </label>
                           {element.key === "showName" && draft.showName ? (
-                            <label className="flex items-center gap-2 pl-14 text-xs text-muted-foreground">
+                            <label className="flex items-center gap-2 pl-14 text-xs text-muted-foreground lg:pl-0 2xl:pl-14">
                               Строк, не больше
                               <select
                                 className={cn(selectClassName, "h-8 w-16 px-2 pr-6 text-xs")}
@@ -642,7 +680,7 @@ export function LabelDesigner() {
                             </label>
                           ) : null}
                           {element.key === "showBarcode" && draft.showBarcode ? (
-                            <label className="flex items-center gap-2 pl-14 text-xs text-muted-foreground">
+                            <label className="flex items-center gap-2 pl-14 text-xs text-muted-foreground lg:pl-0 2xl:pl-14">
                               <input
                                 type="checkbox"
                                 className="size-4 accent-primary"
@@ -659,20 +697,22 @@ export function LabelDesigner() {
 
                   <section className="space-y-4">
                     <SectionTitle>Шрифт и штрих-код</SectionTitle>
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <Field label="Выравнивание">
-                        <select
-                          className={selectClassName}
-                          value={draft.align}
-                          onChange={(event) => update("align", event.target.value === "center" ? "center" : "left")}
-                        >
-                          <option value="left">Слева, цена справа</option>
-                          <option value="center">По центру</option>
-                        </select>
-                      </Field>
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:gap-4">
+                      <div className="col-span-2 sm:col-span-1">
+                        <Field label="Выравнивание">
+                          <select
+                            className={selectClassName}
+                            value={draft.align}
+                            onChange={(event) => update("align", event.target.value === "center" ? "center" : "left")}
+                          >
+                            <option value="left">Слева, цена справа</option>
+                            <option value="center">По центру</option>
+                          </select>
+                        </Field>
+                      </div>
                       {numberInput("fontPt", "pt")}
                       {numberInput("pricePt", "pt")}
-                      {numberInput("barcodeHeightMm", "мм")}
+                      <div className="col-span-2 sm:col-span-1">{numberInput("barcodeHeightMm", "мм")}</div>
                     </div>
                     <p className="text-xs text-muted-foreground">
                       pt — пункты, как в Word: 6 pt — мелко, 8 pt — обычный текст на этикетке, 12 pt — крупно.
@@ -682,7 +722,7 @@ export function LabelDesigner() {
                   {!readOnly ? (
                     <div className="space-y-3 border-t pt-4">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Button onClick={save} disabled={!canSave}>
+                        <Button className="w-full sm:w-auto" onClick={save} disabled={!canSave}>
                           {isSaving ? <Loader2 className="animate-spin" /> : <Save />}
                           {saved ? "Сохранить" : "Создать шаблон"}
                         </Button>
@@ -698,7 +738,7 @@ export function LabelDesigner() {
                           </Button>
                         ) : null}
                         {saved ? (
-                          <div className="ml-auto flex flex-wrap gap-2">
+                          <div className="grid w-full grid-cols-2 gap-2 sm:ml-auto sm:flex sm:w-auto sm:flex-wrap">
                             <Button variant="outline" onClick={copyTemplate} disabled={atLimit}>
                               <Copy />
                               Копия
@@ -729,77 +769,78 @@ export function LabelDesigner() {
               </CardContent>
             </Card>
 
-            <Card className="xl:sticky xl:top-[calc(var(--shell-top,0px)+1rem)]">
-              <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0">
-                <div className="space-y-1.5">
-                  <CardTitle>Предпросмотр</CardTitle>
-                  <CardDescription>
-                    {scale === 1 ? "Так этикетка будет напечатана." : `Увеличено ×${formatMm(scale)}. Так этикетка будет напечатана.`}
-                  </CardDescription>
-                </div>
-                <div className="inline-flex rounded-md border bg-slate-50 p-0.5" role="group" aria-label="Пример товара">
-                  {(Object.keys(samples("")) as SampleId[]).map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-pressed={sampleId === id}
-                      onClick={() => setSampleId(id)}
-                      className={cn(
-                        "rounded px-2.5 py-1 text-xs text-muted-foreground transition-colors",
-                        sampleId === id && "bg-white font-medium text-foreground shadow-sm",
-                      )}
-                    >
-                      {samples("")[id].label}
-                    </button>
-                  ))}
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div ref={observeStage} className="flex justify-center overflow-hidden rounded-lg bg-slate-100 p-6">
-                  <div
-                    className="shadow-md ring-1 ring-slate-300"
-                    style={{ width: preview.widthMm * PX_PER_MM * scale, height: preview.heightMm * PX_PER_MM * scale }}
-                  >
-                    <div style={{ transform: `scale(${scale})`, transformOrigin: "top left" }}>
-                      <LabelView ref={labelRef} item={sample.item} template={preview} shop={shop} />
-                    </div>
-                  </div>
-                </div>
-
-                {warnings.length > 0 ? (
-                  warnings.map((warning) => (
-                    <p
-                      key={warning}
-                      className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"
-                    >
-                      <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                      {warning}
-                    </p>
-                  ))
-                ) : (
-                  <p className="flex items-center gap-2 text-sm text-emerald-700">
-                    <CheckCircle2 className="size-4" />
-                    Всё помещается.
-                  </p>
-                )}
-
-                <div className="flex flex-wrap items-end gap-6">
+            {/*
+              The preview. Beside the settings from 1024 px, pinned while they scroll. On narrower windows it goes
+              first and stays under the top bar as a low strip, so a changed setting shows at once — only when the
+              window is tall enough (600 px) to leave room for the settings; a phone held sideways just scrolls.
+            */}
+            <div className="top-[var(--shell-top,0px)] z-10 order-first -mx-4 -my-2 bg-slate-50/95 px-4 py-2 backdrop-blur md:-mx-6 md:px-6 lg:sticky lg:top-[calc(var(--shell-top,0px)+1rem)] lg:order-none lg:m-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none [@media(max-width:1023px)_and_(min-height:600px)]:sticky">
+              <Card className="lg:max-h-[calc(100dvh_-_var(--shell-top,0px)_-_2rem)] lg:overflow-y-auto">
+                <CardHeader className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 space-y-0 px-3 pb-2 pt-2.5 lg:items-start lg:p-5">
                   <div className="space-y-1.5">
-                    <p className="text-xs text-muted-foreground">В натуральную величину (примерно, зависит от экрана)</p>
-                    <div className="inline-block ring-1 ring-slate-300">
-                      <LabelView item={sample.item} template={preview} shop={shop} />
+                    <CardTitle>Предпросмотр</CardTitle>
+                    <CardDescription className="hidden lg:block">
+                      {scale === 1 ? "Так этикетка будет напечатана." : `Увеличено ×${formatMm(scale)}. Так этикетка будет напечатана.`}
+                    </CardDescription>
+                  </div>
+                  <div className="inline-flex rounded-md border bg-slate-50 p-0.5" role="group" aria-label="Пример товара">
+                    {(Object.keys(samples("")) as SampleId[]).map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={sampleId === id}
+                        onClick={() => setSampleId(id)}
+                        className={cn(
+                          "rounded px-2.5 py-1 text-xs text-muted-foreground transition-colors",
+                          sampleId === id && "bg-white font-medium text-foreground shadow-sm",
+                        )}
+                      >
+                        <span className="sm:hidden">{samples("")[id].shortLabel}</span>
+                        <span className="hidden sm:inline">{samples("")[id].label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-2 p-3 pt-0 lg:space-y-4 lg:p-5 lg:pt-0">
+                  <div
+                    ref={observeStage}
+                    className="flex justify-center overflow-hidden rounded-lg bg-slate-100 p-3 [--label-max-h:152] sm:[--label-max-h:200] lg:p-6 lg:[--label-max-h:320]"
+                  >
+                    <div
+                      className="shadow-md ring-1 ring-slate-300"
+                      style={{ width: preview.widthMm * PX_PER_MM * scale, height: preview.heightMm * PX_PER_MM * scale }}
+                    >
+                      <div style={{ transform: `scale(${scale})`, transformOrigin: "top left" }}>
+                        <LabelView ref={labelRef} item={sample.item} template={preview} shop={shop} />
+                      </div>
                     </div>
                   </div>
-                  {layout ? (
-                    <div className="space-y-1.5">
-                      <p className="text-xs text-muted-foreground">
-                        Лист A4: {layout.columns} × {layout.rows}
+
+                  {warnings.length > 0 ? (
+                    warnings.map((warning) => (
+                      <p
+                        key={warning}
+                        className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 lg:text-sm"
+                      >
+                        <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                        {warning}
                       </p>
-                      <SheetDiagram template={preview} />
-                    </div>
-                  ) : null}
-                </div>
-              </CardContent>
+                    ))
+                  ) : (
+                    <p className="flex items-center gap-2 text-xs text-emerald-700 lg:text-sm">
+                      <CheckCircle2 className="size-4" />
+                      Всё помещается.
+                    </p>
+                  )}
+
+                  <div className="hidden lg:block">{actualSize}</div>
+                </CardContent>
+              </Card>
+            </div>
+
+            {/* Narrow windows: the real-size label and the sheet go under the settings, to keep the pinned strip low. */}
+            <Card className="lg:hidden">
+              <CardContent className="p-4">{actualSize}</CardContent>
             </Card>
           </div>
         </div>

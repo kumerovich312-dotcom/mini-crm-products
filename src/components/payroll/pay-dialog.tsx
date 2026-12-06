@@ -138,7 +138,7 @@ export function PayDialog({
           ) : null}
           {form ? (
             <>
-              <div className="inline-flex rounded-lg border bg-slate-50 p-1">
+              <div className="grid grid-cols-2 rounded-lg border bg-slate-50 p-1 sm:inline-flex">
                 {(
                   [
                     ["salary", `Зарплата за ${monthLower(form.salaryMonth, form.today)}`],
@@ -150,7 +150,7 @@ export function PayDialog({
                     type="button"
                     onClick={() => changeKind(id)}
                     className={cn(
-                      "rounded-md px-3 py-1 text-sm transition-colors",
+                      "rounded-md px-2 py-1 text-sm transition-colors sm:px-3",
                       kind === id ? "bg-white font-semibold text-primary shadow-sm" : "text-muted-foreground hover:text-foreground",
                     )}
                   >
@@ -165,7 +165,10 @@ export function PayDialog({
               ) : (
                 <div className="max-h-80 overflow-y-auto rounded-lg border">
                   {lines.map((line) => (
-                    <div key={line.employeeId} className="grid grid-cols-[24px_minmax(0,1fr)_auto_8.5rem] items-center gap-3 border-b px-3 py-2 last:border-0">
+                    <div
+                      key={line.employeeId}
+                      className="grid grid-cols-[24px_minmax(0,1fr)_7rem] items-center gap-x-3 border-b px-3 py-2 last:border-0 sm:grid-cols-[24px_minmax(0,1fr)_auto_8.5rem]"
+                    >
                       <button
                         type="button"
                         role="checkbox"
@@ -179,8 +182,12 @@ export function PayDialog({
                       >
                         {line.on ? <Check className="size-3.5" /> : null}
                       </button>
-                      <span className="truncate">{line.fullName}</span>
-                      <span className="text-right text-xs tabular-nums text-muted-foreground">{line.note}</span>
+                      {/* On a phone the note goes under the name: four columns leave the name no room. */}
+                      <span className="min-w-0">
+                        <span className="line-clamp-2 [overflow-wrap:anywhere] sm:block sm:truncate">{line.fullName}</span>
+                        <span className="block text-xs tabular-nums text-muted-foreground sm:hidden">{line.note}</span>
+                      </span>
+                      <span className="hidden text-right text-xs tabular-nums text-muted-foreground sm:block">{line.note}</span>
                       <div className={cn("flex h-9 items-center rounded-md border bg-white px-2.5 shadow-sm", !line.on && "opacity-50")}>
                         <input
                           value={line.amount}

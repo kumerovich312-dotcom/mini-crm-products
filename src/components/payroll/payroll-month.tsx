@@ -14,6 +14,9 @@ import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { monthLower, monthSince, plural, type PayrollMonthData } from "@/modules/payroll/types";
 
+/** The figure of a stat card: smaller on a phone, where the cards go two per row, and never wrapped. */
+const STAT_NUMBER = "block whitespace-nowrap text-xl font-semibold tabular-nums sm:text-2xl";
+
 function printedAt(iso: string) {
   return new Date(iso).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bishkek" });
 }
@@ -25,6 +28,7 @@ export function PayrollMonth({ data }: { data: PayrollMonthData }) {
   const name = monthLower(data.month, data.today);
   const open = (month: string) => router.push(`/dashboard/payroll?month=${month}`);
   const rows = data.rows;
+  const canClose = data.rights.close && data.status === "open";
   const carryRows = rows.filter((row) => Math.abs(row.carry) >= 0.005);
 
   const statusNote =
@@ -56,13 +60,16 @@ export function PayrollMonth({ data }: { data: PayrollMonthData }) {
             <Button variant="outline" asChild>
               <Link href={`/dashboard/timesheet?month=${data.month}`}>
                 <CalendarDays />
-                Табель
+                {/* Three buttons with full text do not fit one row of a phone: the two secondary ones get shorter. */}
+                <span className={cn(canClose && "max-sm:sr-only")}>Табель</span>
               </Link>
             </Button>
-            {data.rights.close && data.status === "open" ? (
+            {canClose ? (
               <Button variant="outline" onClick={() => setDialog({ type: "close" })} disabled={data.closeBlocked !== null} title={data.closeBlocked ?? undefined}>
                 <Lock />
-                Закрыть {name}
+                <span>
+                  Закрыть<span className="max-sm:hidden"> {name}</span>
+                </span>
               </Button>
             ) : null}
             {data.rights.pay ? (
@@ -82,22 +89,22 @@ export function PayrollMonth({ data }: { data: PayrollMonthData }) {
 
       <Notice notice={notice} onClose={() => setNotice(null)} />
 
-      <div className="grid gap-3 md:grid-cols-4">
-        <Card className="p-4">
-          <small className="text-xs text-muted-foreground">Начислено за {name}</small>
-          <b className="block text-2xl font-semibold tabular-nums">{money(data.totals.accrued)}</b>
-          <span className="text-xs text-muted-foreground">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Card className="p-3 sm:p-4">
+          <small className="block truncate text-xs text-muted-foreground">Начислено за {name}</small>
+          <b className={STAT_NUMBER}>{money(data.totals.accrued)}</b>
+          <span className="block truncate text-xs text-muted-foreground">
             {rows.length} {plural(rows.length, "сотрудник", "сотрудника", "сотрудников")}
           </span>
         </Card>
-        <Card className="p-4">
-          <small className="text-xs text-muted-foreground">Уже выплачено</small>
-          <b className="block text-2xl font-semibold tabular-nums">{money(data.totals.paid)}</b>
-          <span className="text-xs text-muted-foreground">{data.totals.advances > 0 ? `из них авансы ${money(data.totals.advances)}` : "за этот месяц"}</span>
+        <Card className="p-3 sm:p-4">
+          <small className="block truncate text-xs text-muted-foreground">Уже выплачено</small>
+          <b className={STAT_NUMBER}>{money(data.totals.paid)}</b>
+          <span className="block truncate text-xs text-muted-foreground">{data.totals.advances > 0 ? `из них авансы ${money(data.totals.advances)}` : "за этот месяц"}</span>
         </Card>
-        <Card className="p-4">
-          <small className="text-xs text-muted-foreground">С прошлых месяцев</small>
-          <b className="block text-2xl font-semibold tabular-nums">{signedMoney(data.totals.carry)}</b>
+        <Card className="p-3 sm:p-4">
+          <small className="block truncate text-xs text-muted-foreground">С прошлых месяцев</small>
+          <b className={STAT_NUMBER}>{signedMoney(data.totals.carry)}</b>
           <span className="block truncate text-xs text-muted-foreground">
             {carryRows.length === 0
               ? "долгов нет"
@@ -106,10 +113,10 @@ export function PayrollMonth({ data }: { data: PayrollMonthData }) {
                 : `у ${carryRows.length} сотрудников`}
           </span>
         </Card>
-        <Card className="border-primary/30 bg-primary/5 p-4">
-          <small className="text-xs text-muted-foreground">Осталось выплатить</small>
-          <b className="block text-2xl font-semibold tabular-nums text-blue-900">{money(data.totals.due)}</b>
-          <span className="text-xs text-muted-foreground">{data.unit}</span>
+        <Card className="border-primary/30 bg-primary/5 p-3 sm:p-4">
+          <small className="block truncate text-xs text-muted-foreground">Осталось выплатить</small>
+          <b className={cn(STAT_NUMBER, "text-blue-900")}>{money(data.totals.due)}</b>
+          <span className="block truncate text-xs text-muted-foreground">{data.unit}</span>
         </Card>
       </div>
 
@@ -129,16 +136,19 @@ export function PayrollMonth({ data }: { data: PayrollMonthData }) {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-sm">
+            {/* The name, «к выплате» and the way to pay are always in sight. The other columns come as the window
+                grows: «начислено» from 640 px, the timesheet and «выплачено» from 1024, the scheme from 1400. Until
+                then their figures are a line under the name; the scheme is in the employee's own page. */}
+            <table className="w-full text-sm">
               <thead>
-                <tr className="border-b bg-slate-50 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                  <th className="px-4 py-2.5 font-medium">Сотрудник</th>
-                  <th className="px-3 py-2.5 font-medium">Как платим</th>
-                  <th className="px-3 py-2.5 font-medium">Табель</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Начислено</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Выплачено</th>
-                  <th className="px-3 py-2.5 text-right font-medium">К выплате</th>
-                  <th className="w-28 px-3 py-2.5" />
+                <tr className="whitespace-nowrap border-b bg-slate-50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <th className="px-3 py-2.5 font-medium sm:px-4">Сотрудник</th>
+                  <th className="hidden px-3 py-2.5 font-medium min-[1400px]:table-cell">Как платим</th>
+                  <th className="hidden px-3 py-2.5 font-medium lg:table-cell">Табель</th>
+                  <th className="hidden px-3 py-2.5 text-right font-medium sm:table-cell">Начислено</th>
+                  <th className="hidden px-3 py-2.5 text-right font-medium lg:table-cell">Выплачено</th>
+                  <th className="px-2 py-2.5 text-right font-medium sm:px-3">К выплате</th>
+                  <th className="w-11 py-2.5 pl-0 pr-2 sm:w-28 sm:px-3" />
                 </tr>
               </thead>
               <tbody>
@@ -146,41 +156,63 @@ export function PayrollMonth({ data }: { data: PayrollMonthData }) {
                   const sub = [row.bonuses ? `премия ${signedMoney(row.bonuses)}` : null, row.fines ? `штрафы ${signedMoney(row.fines)}` : null].filter(Boolean);
                   return (
                     <tr key={row.employeeId} className="border-b last:border-0 hover:bg-slate-50/60">
-                      <td className="px-4 py-2.5">
-                        <Link href={`/dashboard/payroll/${row.employeeId}?month=${data.month}`} className="flex min-w-[190px] items-center gap-2.5">
-                          <Avatar name={row.fullName} />
+                      <td className="px-3 py-2.5 sm:px-4">
+                        <Link href={`/dashboard/payroll/${row.employeeId}?month=${data.month}`} className="flex items-center gap-2.5 sm:min-w-[190px]">
+                          <Avatar name={row.fullName} className="max-sm:hidden" />
                           <span className="min-w-0">
-                            <b className="block truncate font-semibold hover:text-primary">{row.fullName}</b>
-                            <small className="block truncate text-xs text-muted-foreground">
+                            <b className="line-clamp-2 font-semibold [overflow-wrap:anywhere] hover:text-primary">{row.fullName}</b>
+                            <small className="hidden truncate text-xs text-muted-foreground sm:block">
                               {[row.position, row.pointName].filter(Boolean).join(" · ") || "—"}
+                            </small>
+                            {/* &nbsp;: a sum stays on one line with its word. */}
+                            <small className="block text-xs text-muted-foreground lg:hidden">
+                              {row.tabel}
+                              {row.tabelNote ? `, ${row.tabelNote}` : ""}
+                              <span className="sm:hidden"> · начислено&nbsp;{money(row.accrued)}</span>
+                              {row.paid !== 0 ? <> · выплачено&nbsp;{money(row.paid)}</> : null}
                             </small>
                           </span>
                         </Link>
                       </td>
-                      <td className="max-w-56 px-3 py-2.5">
+                      <td className="hidden max-w-56 px-3 py-2.5 min-[1400px]:table-cell">
                         <SchemeChips chips={row.chips} />
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2.5">
+                      <td className="hidden whitespace-nowrap px-3 py-2.5 lg:table-cell">
                         {row.tabel}
                         {row.tabelNote ? <small className="block text-xs text-muted-foreground">{row.tabelNote}</small> : null}
                       </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums">
+                      <td className="hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums sm:table-cell">
                         <b className="font-semibold">{money(row.accrued)}</b>
-                        {sub.length ? <small className="block text-xs text-muted-foreground">{sub.join(" · ")}</small> : null}
+                        {/* One line each: «штрафы −300» is not to be torn in two. */}
+                        {sub.map((item) => (
+                          <small key={item} className="block text-xs text-muted-foreground">
+                            {item}
+                          </small>
+                        ))}
                       </td>
-                      <td className={cn("px-3 py-2.5 text-right tabular-nums", row.paid === 0 && "text-slate-400")}>{row.paid === 0 ? "—" : money(row.paid)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums">
+                      <td className={cn("hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums lg:table-cell", row.paid === 0 && "text-slate-400")}>
+                        {row.paid === 0 ? "—" : money(row.paid)}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums sm:px-3">
                         <b className={cn("text-[15px] font-semibold", row.due < 0 && "text-amber-700")}>{money(row.due)}</b>
                         {Math.abs(row.carry) >= 0.005 ? (
-                          <small className="block whitespace-nowrap text-xs text-muted-foreground">
-                            {signedMoney(row.carry)} {row.carry > 0 && row.carryFrom ? monthSince(row.carryFrom) : "с прошлых месяцев"}
+                          <small className="block whitespace-nowrap text-xs text-muted-foreground max-sm:whitespace-normal">
+                            <span className="whitespace-nowrap">{signedMoney(row.carry)}</span>{" "}
+                            {row.carry > 0 && row.carryFrom ? monthSince(row.carryFrom) : "с прошлых месяцев"}
                           </small>
                         ) : null}
                       </td>
-                      <td className="px-3 py-2.5 text-right">
+                      <td className="py-2.5 pl-0 pr-2 text-right sm:px-3">
                         {data.rights.pay && row.due > 0 ? (
-                          <Button size="sm" variant="outline" onClick={() => setDialog({ type: "pay", employeeId: row.employeeId })}>
-                            Выплатить
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="max-sm:size-9 max-sm:px-0"
+                            aria-label={`Выплатить: ${row.fullName}`}
+                            onClick={() => setDialog({ type: "pay", employeeId: row.employeeId })}
+                          >
+                            <Wallet className="sm:hidden" />
+                            <span className="max-sm:hidden">Выплатить</span>
                           </Button>
                         ) : null}
                       </td>

@@ -52,6 +52,8 @@ function EventWhat({ event, today }: { event: SupplierEvent; today: string }) {
   }
   return (
     <div className="min-w-0">
+      {/* A phone has no «Дата» column: the day opens the line. */}
+      <span className="mr-1.5 whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:hidden">{dayMonth(event.date, today)}</span>
       {title}
       {sub}
     </div>
@@ -147,7 +149,8 @@ export function SupplierCardView({ data }: { data: SupplierCardData }) {
       />
       <Notice notice={notice} onClose={() => setNotice(null)} />
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+      {/* The side column stands beside the table only from 1280: narrower, the table needs the whole width. */}
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
         <Card className="min-w-0 overflow-hidden">
           <div className="flex gap-1 border-b px-4">
             {(
@@ -172,13 +175,16 @@ export function SupplierCardView({ data }: { data: SupplierCardData }) {
           </div>
           <div className="overflow-x-auto">
             {tab === "events" ? (
-              <table className="w-full min-w-[640px] text-sm">
+              // A phone: what happened (with the day), the sum and the debt after it; the two sum columns and
+              // «Дата» come at 640. Below 1440 the long headers may take two lines when «Что» needs the width.
+              <table className="w-full text-sm">
                 <thead>
-                  <tr className="whitespace-nowrap border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    <th className="w-20 px-3 py-2.5">Дата</th>
+                  <tr className="border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground min-[1440px]:whitespace-nowrap">
+                    <th className="hidden w-20 px-3 py-2.5 sm:table-cell">Дата</th>
                     <th className="px-3 py-2.5">Что</th>
-                    <th className="px-3 py-2.5 text-right">Товар пришёл</th>
-                    <th className="px-3 py-2.5 text-right">Оплатили, вернули</th>
+                    <th className="px-2 py-2.5 text-right sm:hidden">Сумма</th>
+                    <th className="hidden px-3 py-2.5 text-right sm:table-cell">Товар пришёл</th>
+                    <th className="hidden px-3 py-2.5 text-right sm:table-cell">Оплатили, вернули</th>
                     <th className="px-3 py-2.5 text-right">Долг после</th>
                   </tr>
                 </thead>
@@ -194,14 +200,23 @@ export function SupplierCardView({ data }: { data: SupplierCardData }) {
                     const goods = event.type === "receipt" || event.type === "opening";
                     return (
                       <tr key={event.key} className="border-b align-top last:border-b-0">
-                        <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{dayMonth(event.date, data.today)}</td>
+                        <td className="hidden whitespace-nowrap px-3 py-2.5 tabular-nums sm:table-cell">{dayMonth(event.date, data.today)}</td>
                         <td className="px-3 py-2.5">
                           <EventWhat event={event} today={data.today} />
                         </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{goods ? `+${money(event.change)}` : ""}</td>
+                        {/* A phone: one sum column for both — goods as they are, money in its colour. */}
                         <td
                           className={cn(
-                            "whitespace-nowrap px-3 py-2.5 text-right tabular-nums",
+                            "whitespace-nowrap px-2 py-2.5 text-right tabular-nums sm:hidden",
+                            !goods && (event.change < 0 ? "text-emerald-700" : "text-red-600"),
+                          )}
+                        >
+                          {event.change < 0 ? `−${money(-event.change)}` : `+${money(event.change)}`}
+                        </td>
+                        <td className="hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums sm:table-cell">{goods ? `+${money(event.change)}` : ""}</td>
+                        <td
+                          className={cn(
+                            "hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums sm:table-cell",
                             event.change < 0 ? "text-emerald-700" : "text-red-600",
                           )}
                         >
@@ -216,13 +231,15 @@ export function SupplierCardView({ data }: { data: SupplierCardData }) {
                 </tbody>
               </table>
             ) : (
-              <table className="w-full min-w-[640px] text-sm">
+              // A phone: the document, its sum and status; the date, the point and the invoice go under the
+              // document's number until their columns come at 768 (the invoice hides again beside the side column).
+              <table className="w-full text-sm">
                 <thead>
                   <tr className="whitespace-nowrap border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     <th className="px-3 py-2.5">Документ</th>
-                    <th className="px-3 py-2.5">Дата</th>
-                    <th className="px-3 py-2.5">Точка</th>
-                    <th className="px-3 py-2.5">Накладная</th>
+                    <th className="hidden px-3 py-2.5 md:table-cell">Дата</th>
+                    <th className="hidden px-3 py-2.5 md:table-cell">Точка</th>
+                    <th className="hidden px-3 py-2.5 md:table-cell xl:hidden min-[1440px]:table-cell">Накладная</th>
                     <th className="px-3 py-2.5 text-right">Сумма</th>
                     <th className="px-3 py-2.5">Статус</th>
                   </tr>
@@ -242,10 +259,19 @@ export function SupplierCardView({ data }: { data: SupplierCardData }) {
                           {doc.label}
                         </Link>
                         {doc.kind === "supplier_return" ? <span className="ml-1.5 text-xs text-muted-foreground">возврат</span> : null}
+                        <span className="block text-xs text-muted-foreground md:hidden">
+                          {dayMonth(doc.docDate, data.today)} · {doc.warehouseName}
+                          {doc.supplierDoc ? ` · накладная ${doc.supplierDoc}` : ""}
+                        </span>
+                        {doc.supplierDoc ? (
+                          <span className="hidden text-xs text-muted-foreground xl:block min-[1440px]:hidden">накладная {doc.supplierDoc}</span>
+                        ) : null}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{dayMonth(doc.docDate, data.today)}</td>
-                      <td className="max-w-48 truncate px-3 py-2.5">{doc.warehouseName}</td>
-                      <td className="max-w-40 truncate px-3 py-2.5 text-muted-foreground">{doc.supplierDoc ?? "—"}</td>
+                      <td className="hidden whitespace-nowrap px-3 py-2.5 tabular-nums md:table-cell">{dayMonth(doc.docDate, data.today)}</td>
+                      <td className="hidden max-w-48 truncate px-3 py-2.5 md:table-cell">{doc.warehouseName}</td>
+                      <td className="hidden max-w-40 truncate px-3 py-2.5 text-muted-foreground md:table-cell xl:hidden min-[1440px]:table-cell">
+                        {doc.supplierDoc ?? "—"}
+                      </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{doc.amount === null ? "—" : money(doc.amount)}</td>
                       <td className="px-3 py-2.5">
                         <StatusBadge status={doc.status} />
@@ -258,7 +284,7 @@ export function SupplierCardView({ data }: { data: SupplierCardData }) {
           </div>
         </Card>
 
-        <div className="grid content-start gap-3">
+        <div className="grid content-start gap-3 sm:grid-cols-2 xl:grid-cols-1">
           <Card className="p-4">
             <h3 className="mb-2 text-sm font-semibold">К оплате</h3>
             {data.due.length === 0 ? (

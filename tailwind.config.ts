@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss";
+import plugin from "tailwindcss/plugin";
 
 const config: Config = {
   darkMode: ["class"],
@@ -50,7 +51,16 @@ const config: Config = {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    plugin(({ addVariant }) => {
+      // The till's two panes (goods | receipt) that fit the screen: a tablet or wider, and tall enough for the
+      // receipt with its pay button. A phone held sideways is wide but too low for it — it gets the stacked page.
+      addVariant("till", "@media (min-width: 768px) and (min-height: 480px)");
+      // The pane this element sits in (an ancestor with container-type) is wide enough for a full row.
+      // The window's width does not say it: the goods pane is 400 px on a tablet and 800 px on a laptop.
+      addVariant("roomy", "@container (min-width: 520px)");
+    }),
+  ],
 };
 
 export default config;

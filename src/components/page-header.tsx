@@ -38,12 +38,15 @@ export function PageHeader({ title, description, hint, back, action, badge }: Pa
             {back.label}
           </Link>
         ) : null}
-        <div className="flex min-w-0 items-center gap-1">
-          <h1 className="truncate text-lg font-semibold leading-tight md:text-xl" title={title}>
-            {title}
-          </h1>
-          {notes ? <PageHint>{notes}</PageHint> : null}
-          {badge ? <div className="ml-2 flex shrink-0 items-center gap-2">{badge}</div> : null}
+        {/* A long title takes two lines and the badge drops under it: on a phone neither is cut to a few letters. */}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="flex min-w-0 items-center gap-1">
+            <h1 className="line-clamp-2 min-w-0 text-lg font-semibold leading-tight [overflow-wrap:anywhere] md:text-xl" title={title}>
+              {title}
+            </h1>
+            {notes ? <PageHint>{notes}</PageHint> : null}
+          </div>
+          {badge ? <div className="flex min-w-0 flex-wrap items-center gap-2">{badge}</div> : null}
         </div>
       </div>
       {action ? <div className="flex flex-wrap items-center gap-2">{action}</div> : null}

@@ -270,7 +270,8 @@ export function OrderCardView({ data }: { data: OrderPageData }) {
           </Card>
         </div>
 
-        <div className="space-y-4">
+        {/* On a tablet, while the page is one column, the side cards stand two in a row. */}
+        <div className="grid content-start gap-4 md:grid-cols-2 lg:grid-cols-1">
           <Card className="p-4">
             <h3 className="mb-3 flex items-center text-sm font-semibold">
               Клиент
@@ -344,7 +345,7 @@ export function OrderCardView({ data }: { data: OrderPageData }) {
             </Card>
           ) : null}
 
-          <Card className="p-4">
+          <Card className={cn("p-4", !order.isSale && "md:col-span-2 lg:col-span-1")}>
             <h3 className="mb-3 text-sm font-semibold">Кто и откуда</h3>
             <dl className="space-y-2 text-sm">
               <Row label={order.isSale ? "Продавец" : "Менеджер"}>
@@ -375,7 +376,11 @@ export function OrderCardView({ data }: { data: OrderPageData }) {
           </Card>
 
           {!order.isSale && !left && !cancelled && rights.manage ? (
-            <Button variant="outline" className="w-full border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700" onClick={() => setDialog("cancel")}>
+            <Button
+              variant="outline"
+              className="w-full border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 md:col-span-2 lg:col-span-1"
+              onClick={() => setDialog("cancel")}
+            >
               <X />
               Отменить заказ — резерв снимется
             </Button>
@@ -434,46 +439,65 @@ function Steps({ order, flow }: { order: OrderView; flow: OrderStatus[] }) {
   const cancelled = order.status === "cancelled";
   // Goods leave the point at the first of these steps.
   const writeOff = flow.find((status) => status === "shipped" || status === "handed");
+  const steps = flow.map((status, index) => {
+    const done = !cancelled && index < current;
+    const now = !cancelled && index === current;
+    const time = status === "new" ? order.times.created : order.times[status];
+    const note =
+      status === "confirmed" && now
+        ? "товар в резерве"
+        : status === "new" && now && order.reserveUntil
+          ? reserveText(order.reserveUntil)
+          : status === writeOff && index > current
+            ? "списание со склада"
+            : null;
+    const hint = [
+      time && (done || now) ? new Date(time).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bishkek" }) : null,
+      note,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return { status, done, now, hint };
+  });
+  const nowStep = steps.find((step) => step.now);
+  const nextStep = nowStep ? steps[steps.indexOf(nowStep) + 1] : undefined;
   return (
-    <Card className="overflow-x-auto px-4 py-3">
-      <ol className="flex min-w-[640px] items-center">
-        {flow.map((status, index) => {
-          const done = !cancelled && index < current;
-          const now = !cancelled && index === current;
-          const time = status === "new" ? order.times.created : order.times[status];
-          const note =
-            status === "confirmed" && now
-              ? "товар в резерве"
-              : status === "new" && now && order.reserveUntil
-                ? reserveText(order.reserveUntil)
-                : status === writeOff && index > current
-                  ? "списание со склада"
-                  : null;
-          return (
-            <li key={status} className={cn("flex items-center", index < flow.length - 1 && "flex-1")}>
-              <div className="flex items-center gap-2">
-                <span
-                  className={cn(
-                    "flex size-6 shrink-0 items-center justify-center rounded-full border-2",
-                    done ? "border-emerald-500 bg-emerald-500 text-white" : now ? "border-primary bg-primary/10" : "border-slate-200 bg-white",
-                  )}
-                >
-                  {done ? <Check className="size-3.5" /> : now ? <span className="size-2 rounded-full bg-primary" /> : null}
-                </span>
-                <div className="whitespace-nowrap text-sm leading-tight">
-                  <div className={cn(now ? "font-semibold text-primary" : done ? "font-medium" : "text-muted-foreground")}>{STATUS_LABELS[status]}</div>
-                  <div className="text-[11px] text-muted-foreground">
-                    {time && (done || now) ? new Date(time).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bishkek" }) : ""}
-                    {time && (done || now) && note ? " · " : ""}
-                    {note}
-                  </div>
-                </div>
+    <Card className="px-4 py-3">
+      <ol className="flex items-center">
+        {steps.map(({ status, done, now, hint }, index) => (
+          <li key={status} className={cn("flex items-center", index < flow.length - 1 && "flex-1")}>
+            <div className="flex items-center gap-2">
+              <span
+                className={cn(
+                  "flex size-6 shrink-0 items-center justify-center rounded-full border-2",
+                  done ? "border-emerald-500 bg-emerald-500 text-white" : now ? "border-primary bg-primary/10" : "border-slate-200 bg-white",
+                )}
+              >
+                {done ? <Check className="size-3.5" /> : now ? <span className="size-2 rounded-full bg-primary" /> : null}
+              </span>
+              <div className="hidden whitespace-nowrap text-sm leading-tight lg:block">
+                <div className={cn(now ? "font-semibold text-primary" : done ? "font-medium" : "text-muted-foreground")}>{STATUS_LABELS[status]}</div>
+                <div className="text-[11px] text-muted-foreground">{hint}</div>
               </div>
-              {index < flow.length - 1 ? <div className={cn("mx-3 h-0.5 flex-1 rounded", done ? "bg-emerald-400" : "bg-slate-200")} /> : null}
-            </li>
-          );
-        })}
+            </div>
+            {index < flow.length - 1 ? <div className={cn("mx-1.5 h-0.5 min-w-2 flex-1 rounded lg:mx-3", done ? "bg-emerald-400" : "bg-slate-200")} /> : null}
+          </li>
+        ))}
       </ol>
+      {/* Six names in a row fit only from lg. Narrower, the circles show the way and the lines under them name this step and the next. */}
+      {!nowStep ? <p className="mt-2 text-xs text-muted-foreground lg:hidden">{flow.map((status) => STATUS_LABELS[status]).join(" → ")}</p> : null}
+      {nowStep ? (
+        <div className="mt-2 text-sm leading-tight lg:hidden">
+          <b className="text-primary">{STATUS_LABELS[nowStep.status]}</b>
+          {nowStep.hint ? <span className="text-xs text-muted-foreground"> · {nowStep.hint}</span> : null}
+          {nextStep ? (
+            <div className="mt-0.5 text-xs text-muted-foreground">
+              Дальше — {STATUS_LABELS[nextStep.status]}
+              {nextStep.hint ? ` · ${nextStep.hint}` : ""}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </Card>
   );
 }
@@ -493,13 +517,17 @@ function ItemsCard({ order, unit, canReturn, onReturn }: { order: OrderView; uni
         ) : null}
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[620px] text-sm">
+        {/*
+          On a phone: the name with «количество × цена» under it and the sum; the middle columns come back from sm.
+          Beside the side column on a small laptop (lg) the discount is a red line under the price, not a column.
+        */}
+        <table className="w-full text-sm sm:min-w-[500px]">
           <thead>
-            <tr className="border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <tr className="whitespace-nowrap border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               <th className="px-4 py-2">Товар</th>
-              <th className="px-3 py-2 text-right">Кол-во</th>
-              <th className="px-3 py-2 text-right">Цена</th>
-              <th className="px-3 py-2 text-right">Скидка</th>
+              <th className="hidden px-3 py-2 text-right sm:table-cell">Кол-во</th>
+              <th className="hidden px-3 py-2 text-right sm:table-cell">Цена</th>
+              <th className="hidden px-3 py-2 text-right sm:table-cell lg:hidden xl:table-cell">Скидка</th>
               <th className="px-4 py-2 text-right">Сумма</th>
             </tr>
           </thead>
@@ -517,9 +545,13 @@ function ItemsCard({ order, unit, canReturn, onReturn }: { order: OrderView; uni
                         <span className="size-10 shrink-0 rounded-md border bg-slate-50" />
                       )}
                       <div className="min-w-0">
-                        <Link href={`/dashboard/products/${item.productId}`} className="font-medium hover:text-primary">
+                        <Link href={`/dashboard/products/${item.productId}`} className="font-medium [overflow-wrap:anywhere] hover:text-primary">
                           {item.name}
                         </Link>
+                        <div className="whitespace-nowrap text-xs tabular-nums sm:hidden">
+                          {quantityText(item.quantity)} × {money(item.price)}
+                          {item.discount > 0 ? <span className="text-red-600"> − {money(item.discount)}</span> : null}
+                        </div>
                         <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                           {item.variantLabel ? <span>{item.variantLabel}</span> : null}
                           {item.sku ? <span>{item.sku}</span> : null}
@@ -539,10 +571,15 @@ function ItemsCard({ order, unit, canReturn, onReturn }: { order: OrderView; uni
                       </div>
                     </div>
                   </td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{quantityText(item.quantity)}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{money(item.price)}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{item.discount > 0 ? <span className="text-red-600">−{money(item.discount)}</span> : "—"}</td>
-                  <td className="px-4 py-2.5 text-right font-semibold tabular-nums">{money(item.amount)}</td>
+                  <td className="hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums sm:table-cell">{quantityText(item.quantity)}</td>
+                  <td className="hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums sm:table-cell">
+                    {money(item.price)}
+                    {item.discount > 0 ? <span className="hidden text-xs text-red-600 lg:block xl:hidden">−{money(item.discount)}</span> : null}
+                  </td>
+                  <td className="hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums sm:table-cell lg:hidden xl:table-cell">
+                    {item.discount > 0 ? <span className="text-red-600">−{money(item.discount)}</span> : "—"}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold tabular-nums">{money(item.amount)}</td>
                 </tr>
               );
             })}
@@ -635,18 +672,25 @@ function PaymentsCard({
       </div>
       {order.payments.length === 0 ? <p className="px-4 py-4 text-sm text-muted-foreground">Оплат ещё не было.</p> : null}
       {order.payments.map((payment) => (
-        <div key={payment.id} className={cn("grid grid-cols-[110px_minmax(0,1fr)_auto] items-center gap-3 border-b px-4 py-2.5 text-sm last:border-b-0", payment.cancelled && "opacity-50")}>
-          <span className="text-muted-foreground">{dateTime(payment.createdAt)}</span>
+        <div
+          key={payment.id}
+          className={cn(
+            "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b px-4 py-2.5 text-sm last:border-b-0 sm:grid-cols-[110px_minmax(0,1fr)_auto]",
+            payment.cancelled && "opacity-50",
+          )}
+        >
+          <span className="hidden text-muted-foreground sm:block">{dateTime(payment.createdAt)}</span>
           <div className="min-w-0">
             <b className={cn(payment.cancelled && "line-through")}>
               {payment.refund ? "Возврат денег" : "Оплата"} · {payment.method ?? "—"}
             </b>
             <small className="block text-xs text-muted-foreground">
+              <span className="sm:hidden">{dateTime(payment.createdAt)} · </span>
               операция № {String(payment.number).padStart(4, "0")} · {payment.byName}
               {payment.cancelled ? " · отменена" : ""}
             </small>
           </div>
-          <b className={cn("tabular-nums", payment.refund ? "text-red-600" : "text-emerald-600")}>
+          <b className={cn("whitespace-nowrap tabular-nums", payment.refund ? "text-red-600" : "text-emerald-600")}>
             {payment.refund ? "−" : "+"}
             {money(payment.amount)}
           </b>
@@ -946,7 +990,7 @@ function ReturnDialog({ open, data, onClose, onDone }: { open: boolean; data: Or
           return (
             <div key={item.id} className="flex items-center gap-3 px-3 py-2 text-sm">
               <div className="min-w-0 flex-1">
-                <b className="block truncate">{item.name}</b>
+                <b className="line-clamp-2">{item.name}</b>
                 <small className="text-xs text-muted-foreground">
                   {item.variantLabel ? `${item.variantLabel} · ` : ""}можно вернуть {quantityText(max)} · {money(lineNet(order, item.id) / item.quantity)} {unit}/шт
                 </small>
@@ -985,7 +1029,7 @@ function ReturnDialog({ open, data, onClose, onDone }: { open: boolean; data: Or
         </Field>
       ) : null}
       <Field label="Причина">
-        <Input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={300} placeholder="Например: не подошёл размер" />
+        <Input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={300} placeholder="Например: брак или не подошёл" />
       </Field>
       {error ? <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
     </DialogShell>

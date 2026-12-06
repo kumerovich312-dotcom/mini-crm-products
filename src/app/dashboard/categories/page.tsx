@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -131,7 +131,7 @@ export default function CategoriesPage() {
       <PageHeader
         title="Категории"
         back={{ href: "/dashboard/products", label: "Товары" }}
-        description="До трёх уровней: например, Обувь › Женская › Кроссовки. Перенос товара в другую категорию артикул не меняет."
+        description="До трёх уровней: например, Техника › Для кухни › Чайники. Перенос товара в другую категорию артикул не меняет."
         action={
           <Button onClick={() => setDialog({ open: true, editing: null, parentId: null })} disabled={isLoading}>
             <Plus />
@@ -147,12 +147,18 @@ export default function CategoriesPage() {
       <Card>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px] border-collapse text-sm">
+            {/* On a phone the three columns fit the screen: name, how many products, «изменить» and «⋯». */}
+            <table className="w-full border-collapse text-sm sm:min-w-[560px]">
               <thead className="border-b bg-slate-50 text-left text-xs uppercase text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-3 font-medium">Категория</th>
-                  <th className="w-24 px-3 py-3 text-right font-medium">Товаров</th>
-                  <th className="w-40 px-4 py-3">
+                  <th className="px-3 py-3 font-medium sm:px-4">Категория</th>
+                  <th className="px-2 py-3 text-right font-medium sm:w-24 sm:px-3">
+                    <span className="sm:hidden" aria-hidden>
+                      Тов.
+                    </span>
+                    <span className="sr-only sm:not-sr-only">Товаров</span>
+                  </th>
+                  <th className="py-3 sm:w-40 sm:px-4">
                     <span className="sr-only">Действия</span>
                   </th>
                 </tr>
@@ -171,7 +177,7 @@ export default function CategoriesPage() {
                 {!isLoading && rows.length === 0 ? (
                   <tr>
                     <td className="px-4 py-10 text-center text-muted-foreground" colSpan={4}>
-                      Категорий пока нет. Начните с верхнего уровня, например «Обувь» или «Одежда».
+                      Категорий пока нет. Начните с верхнего уровня, например «Посуда» или «Электроника».
                     </td>
                   </tr>
                 ) : null}
@@ -184,12 +190,16 @@ export default function CategoriesPage() {
 
                       return (
                         <tr key={row.id} className="border-t first:border-t-0 hover:bg-slate-50/70">
-                          <td className="px-4 py-2.5">
-                            <div className="flex items-center gap-2" style={{ paddingLeft: row.depth * 28 }}>
+                          <td className="py-2.5 pl-3 pr-1 sm:px-4">
+                            {/* A level is indented half as much on a phone, so a third-level name still has room. */}
+                            <div
+                              className="flex items-center gap-2 pl-[calc(var(--depth)*14px)] sm:pl-[calc(var(--depth)*28px)]"
+                              style={{ "--depth": row.depth } as CSSProperties}
+                            >
                               {row.childCount > 0 ? (
                                 <button
                                   type="button"
-                                  className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-slate-100 hover:text-foreground"
+                                  className="-my-1.5 -ml-1.5 flex size-9 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-slate-100 hover:text-foreground sm:m-0 sm:size-6"
                                   aria-expanded={!isFolded}
                                   aria-label={isFolded ? `Показать подкатегории «${row.name}»` : `Скрыть подкатегории «${row.name}»`}
                                   onClick={() => toggleFold(row.id)}
@@ -197,7 +207,7 @@ export default function CategoriesPage() {
                                   <ChevronRight className={cn("size-4 transition-transform", !isFolded && "rotate-90")} />
                                 </button>
                               ) : (
-                                <span className="size-6 shrink-0" />
+                                <span className="h-6 w-[30px] shrink-0 sm:w-6" />
                               )}
                               {row.imageUrl ? (
                                 // eslint-disable-next-line @next/next/no-img-element
@@ -208,8 +218,13 @@ export default function CategoriesPage() {
                                 </div>
                               )}
                               <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span className={cn("truncate font-medium", row.is_active ? "text-foreground" : "text-muted-foreground")}>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <span
+                                    className={cn(
+                                      "line-clamp-2 font-medium [overflow-wrap:anywhere]",
+                                      row.is_active ? "text-foreground" : "text-muted-foreground",
+                                    )}
+                                  >
                                     {row.name}
                                   </span>
                                   {row.is_active ? null : <Badge className="shrink-0 bg-slate-100 text-slate-600">выключена</Badge>}
@@ -220,17 +235,19 @@ export default function CategoriesPage() {
                           </td>
                           {/* Like a folder: everything inside, subcategories included. */}
                           <td
-                            className="px-3 py-2.5 text-right tabular-nums"
+                            className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums sm:px-3"
                             title={row.childCount > 0 ? `В самой категории: ${row.productsCount}, с подкатегориями: ${total}` : undefined}
                           >
                             {total}
                           </td>
-                          <td className="px-4 py-2.5">
-                            <div className="flex justify-end [&_button]:size-8 [&_a]:size-8">
+                          <td className="py-2.5 pr-1.5 sm:px-4">
+                            {/* A phone keeps «изменить» and «⋯»; the two «добавить» buttons move into the menu. */}
+                            <div className="flex justify-end [&_a]:size-9 [&_button]:size-9 lg:[&_a]:size-8 lg:[&_button]:size-8">
                               {canAddChild ? (
                                 <Button
                                   variant="ghost"
                                   size="icon"
+                                  className="hidden sm:inline-flex"
                                   title="Добавить подкатегорию"
                                   aria-label={`Добавить подкатегорию в «${row.name}»`}
                                   onClick={() => setDialog({ open: true, editing: null, parentId: row.id })}
@@ -238,7 +255,7 @@ export default function CategoriesPage() {
                                   <FolderPlus />
                                 </Button>
                               ) : null}
-                              <Button variant="ghost" size="icon" asChild>
+                              <Button variant="ghost" size="icon" className="hidden sm:inline-flex" asChild>
                                 <Link
                                   href={`/dashboard/products/new?category=${row.id}`}
                                   title="Добавить товар в эту категорию"
@@ -263,6 +280,22 @@ export default function CategoriesPage() {
                                   </Button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent>
+                                  {canAddChild ? (
+                                    <DropdownMenuItem
+                                      className="sm:hidden"
+                                      onSelect={() => setDialog({ open: true, editing: null, parentId: row.id })}
+                                    >
+                                      <FolderPlus />
+                                      Добавить подкатегорию
+                                    </DropdownMenuItem>
+                                  ) : null}
+                                  <DropdownMenuItem className="sm:hidden" asChild>
+                                    <Link href={`/dashboard/products/new?category=${row.id}`}>
+                                      <PackagePlus />
+                                      Добавить товар
+                                    </Link>
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator className="sm:hidden" />
                                   <DropdownMenuItem disabled={place.first} onSelect={() => void run(() => moveCategory(row.id, "up"))}>
                                     <ArrowUp />
                                     Выше

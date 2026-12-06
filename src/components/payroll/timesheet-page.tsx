@@ -24,6 +24,17 @@ function totalNote(row: TimesheetRow) {
   return notes.length ? notes.join(" · ") : plural(row.days.work, "выход", "выхода", "выходов");
 }
 
+/** «25 выходов · Н: 1»: the month's total under the name on a phone, where the total column is a long scroll away. */
+function shortTotal(row: TimesheetRow) {
+  const notes = [
+    `${row.days.work} ${plural(row.days.work, "выход", "выхода", "выходов")}`,
+    row.days.unpaid ? `Н: ${row.days.unpaid}` : null,
+    row.days.sick ? `Б: ${row.days.sick}` : null,
+    row.days.vacation ? `О: ${row.days.vacation}` : null,
+  ].filter(Boolean);
+  return notes.join(" · ");
+}
+
 export function TimesheetPage({ data }: { data: TimesheetData }) {
   const router = useRouter();
   const [rows, setRows] = useState(data.rows);
@@ -121,7 +132,7 @@ export function TimesheetPage({ data }: { data: TimesheetData }) {
       <div className="flex flex-wrap items-center gap-3">
         <MonthTabs tabs={data.tabs.map((tab) => ({ ...tab }))} month={data.month} today={data.today} onOpen={(month) => router.push(query(month, data.point))} />
         <select
-          className={cn(selectClassName, "h-9 w-56")}
+          className={cn(selectClassName, "h-9 sm:w-56")}
           value={data.point ?? ""}
           onChange={(event) => router.push(query(data.month, event.target.value || null))}
           aria-label="Точка"
@@ -154,28 +165,37 @@ export function TimesheetPage({ data }: { data: TimesheetData }) {
             <table className="border-separate border-spacing-0 text-xs">
               <thead>
                 <tr>
-                  <th className="sticky left-0 z-10 w-[190px] min-w-[190px] max-w-[190px] border-t bg-slate-50 px-3 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground shadow-[1px_0_0_hsl(var(--border))]">
+                  {/* On a phone the names take a third of the screen and the days are finger-sized: a week is in sight. */}
+                  <th className="sticky left-0 z-20 w-[124px] min-w-[124px] max-w-[124px] border-t bg-slate-50 px-2 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground shadow-[1px_0_0_hsl(var(--border))] sm:w-[190px] sm:min-w-[190px] sm:max-w-[190px] sm:px-3">
                     Сотрудник
                   </th>
                   {data.days.map((day) => (
                     <th
                       key={day.date}
-                      className={cn("h-10 w-[26px] min-w-[26px] border-t text-center text-[11px] font-semibold leading-tight text-slate-600", day.weekend && "bg-slate-50")}
+                      className={cn(
+                        "h-10 w-8 min-w-8 border-t text-center text-[11px] font-semibold leading-tight text-slate-600 sm:w-[26px] sm:min-w-[26px]",
+                        day.weekend && "bg-slate-50",
+                      )}
                     >
                       {day.day}
                       <i className={cn("block text-[10px] font-medium not-italic", day.weekend ? "text-red-400" : "text-slate-400")}>{day.weekday}</i>
                     </th>
                   ))}
-                  <th className="w-[76px] min-w-[76px] border-t bg-slate-50 px-2 text-center text-[11px] font-semibold text-slate-600 shadow-[-1px_0_0_hsl(var(--border))]">Выходов</th>
+                  <th className="right-0 z-10 w-[76px] min-w-[76px] border-t bg-slate-50 px-2 text-center text-[11px] font-semibold text-slate-600 shadow-[-1px_0_0_hsl(var(--border))] sm:sticky">
+                    Выходов
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((row) => (
                   <tr key={row.employeeId}>
-                    <td className="sticky left-0 z-10 h-[38px] max-w-[190px] border-t bg-white px-3 shadow-[1px_0_0_hsl(var(--border))]">
-                      <b className="block truncate text-[13px] font-semibold">{row.fullName}</b>
-                      <small className="block truncate text-[11.5px] text-muted-foreground">
+                    <td className="sticky left-0 z-20 h-11 max-w-[124px] border-t bg-white px-2 py-1 shadow-[1px_0_0_hsl(var(--border))] sm:h-[38px] sm:max-w-[190px] sm:px-3 sm:py-0">
+                      <b className="line-clamp-2 text-[13px] font-semibold leading-tight [overflow-wrap:anywhere] sm:block sm:truncate sm:leading-normal">{row.fullName}</b>
+                      <small className="hidden truncate text-[11.5px] text-muted-foreground sm:block">
                         {[row.position, row.pointName].filter(Boolean).join(" · ") || (row.hasScheme ? "" : "нет схемы оплаты")}
+                      </small>
+                      <small className="block text-[11px] leading-tight text-muted-foreground sm:hidden">
+                        {!row.position && !row.pointName && !row.hasScheme ? "нет схемы оплаты" : shortTotal(row)}
                       </small>
                     </td>
                     {row.cells.map((cell, index) => {
@@ -193,7 +213,7 @@ export function TimesheetPage({ data }: { data: TimesheetData }) {
                               onClick={() => void click(row.employeeId, cell.date)}
                               title={title}
                               aria-label={`${row.fullName}, ${title}`}
-                              className="rounded-md p-0.5 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                              className="rounded-md p-[5px] hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:p-0.5"
                             >
                               <DayMark code={cell.code} fromShift={cell.fromShift} className={busy ? "opacity-50" : undefined} />
                             </button>
@@ -205,7 +225,7 @@ export function TimesheetPage({ data }: { data: TimesheetData }) {
                         </td>
                       );
                     })}
-                    <td className="border-t bg-slate-50 px-2 text-center text-[12.5px] font-semibold tabular-nums shadow-[-1px_0_0_hsl(var(--border))]">
+                    <td className="right-0 z-10 border-t bg-slate-50 px-2 text-center text-[12.5px] font-semibold tabular-nums shadow-[-1px_0_0_hsl(var(--border))] sm:sticky">
                       {row.days.work}
                       <small className="block text-[10.5px] font-medium text-muted-foreground">{totalNote(row)}</small>
                     </td>

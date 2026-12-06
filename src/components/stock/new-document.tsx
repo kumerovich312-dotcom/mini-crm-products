@@ -111,29 +111,32 @@ export function NewDocumentMenu({
   busy,
   label = "Новый документ",
   variant = "default",
+  className,
 }: {
   onCreate: (kind: DocumentKind) => void;
   busy: boolean;
   label?: string;
   variant?: "default" | "outline";
+  /** For the button: its place in a toolbar. */
+  className?: string;
 }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant={variant} disabled={busy}>
+        <Button variant={variant} disabled={busy} className={className}>
           {busy ? <Loader2 className="animate-spin" /> : <Plus />}
           {label}
           <ChevronDown className="opacity-70" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-80">
+      <DropdownMenuContent align="end" className="w-80 max-w-[calc(100vw-2rem)]">
         {MENU_KINDS.map((group, index) => (
           <div key={index}>
             {index > 0 ? <DropdownMenuSeparator /> : null}
             {group.map((kind) => (
-              <DropdownMenuItem key={kind} onSelect={() => onCreate(kind)} className="flex items-center justify-between gap-3">
-                <DocumentKindLabel kind={kind} className="text-sm" />
-                <span className="text-xs text-muted-foreground">{DOCUMENT_KINDS[kind].hint}</span>
+              <DropdownMenuItem key={kind} onSelect={() => onCreate(kind)} className="flex items-center justify-between gap-3 max-sm:min-h-9">
+                <DocumentKindLabel kind={kind} className="shrink-0 text-sm" />
+                <span className="text-right text-xs text-muted-foreground">{DOCUMENT_KINDS[kind].hint}</span>
               </DropdownMenuItem>
             ))}
           </div>
@@ -188,7 +191,7 @@ function CountStartDialog({
 
   const options: Array<{ id: typeof mode; title: string; text: string }> = [
     { id: "all", title: "Вся точка", text: "все товары, которые числятся на точке" },
-    { id: "category", title: "Одна категория", text: "например, только обувь — вместе с подкатегориями" },
+    { id: "category", title: "Одна категория", text: "товары одной категории — вместе с подкатегориями" },
     { id: "empty", title: "Пустой список", text: "добавлять сканером или поиском по ходу подсчёта" },
   ];
 

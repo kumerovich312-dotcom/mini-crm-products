@@ -173,14 +173,15 @@ export function OperationDialog({
           <DialogDescription>Деньги изменятся сразу после «Провести».</DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
-          <div className="inline-flex rounded-lg border bg-slate-50 p-1">
+          {/* A phone: the kinds take the whole width, like the fields under them. */}
+          <div className="flex rounded-lg border bg-slate-50 p-1 sm:inline-flex">
             {KIND_TABS.filter((item) => item.kind !== "transfer" || form.canTransfer).map((item) => (
               <button
                 key={item.kind}
                 type="button"
                 onClick={() => changeKind(item.kind)}
                 className={cn(
-                  "rounded-md px-4 py-1.5 text-sm font-medium transition-colors",
+                  "flex-1 rounded-md px-4 py-1.5 text-sm font-medium transition-colors sm:flex-none",
                   kind === item.kind ? cn("bg-white shadow-sm", item.tone) : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -248,11 +249,11 @@ export function OperationDialog({
               <Input type="date" value={opDate} max={form.today} onChange={(event) => setOpDate(event.target.value)} aria-label="Дата" />
             </Field>
             {kind === "out" ? (
-              <Field label="Кому">
+              <Field label="Кому (необязательно)">
                 <Input
                   value={counterparty}
                   onChange={(event) => setCounterparty(event.target.value)}
-                  placeholder="Необязательно: сотрудник, арендодатель"
+                  placeholder="Сотрудник, арендодатель"
                   list="money-people"
                   aria-label="Кому"
                 />

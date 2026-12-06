@@ -134,7 +134,7 @@ export function variantsPayload(state: VariantsState): ProductVariantsInput | nu
 /** A message when the variants block can't be saved as it is, otherwise null. */
 export function variantsProblem(state: VariantsState, fields: CustomField[]): string | null {
   if (!state.enabled) return null;
-  if (state.axes.length === 0) return "Выберите, чем различаются варианты (например, «Размер»), или выключите варианты.";
+  if (state.axes.length === 0) return "Выберите, чем различаются варианты (например, «Размер», «Цвет», «Объём», «Память»), или выключите варианты.";
   const empty = state.axes.find((axis) => (state.values[axis] ?? []).length === 0);
   if (empty) return `Выберите значения «${fields.find((field) => field.id === empty)?.name ?? "характеристики"}».`;
   const rows = variantRows(state);
@@ -356,10 +356,10 @@ export function ProductVariantsCard({
     <Card className={className}>
       <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
         <div className="space-y-1.5">
-          <CardTitle>Размеры и варианты</CardTitle>
+          <CardTitle>Варианты товара</CardTitle>
           <CardDescription>
-            Если товар бывает разных размеров или цветов — у каждого варианта свой артикул, штрих-код, цена и
-            остаток.
+            Если товар бывает разным — по размеру, цвету, объёму, памяти, весу — у каждого варианта свой артикул,
+            штрих-код, цена и остаток.
           </CardDescription>
         </div>
         <Switch
@@ -374,7 +374,7 @@ export function ProductVariantsCard({
         <CardContent className="space-y-4">
           {selectFields.length === 0 ? (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-              Нужна характеристика со списком значений, например «Размер» или «Цвет».{" "}
+              Нужна характеристика со списком значений, например «Размер», «Цвет», «Объём» или «Память».{" "}
               <Link className="font-medium underline underline-offset-2" href="/dashboard/custom-fields">
                 Создать характеристику
               </Link>
@@ -457,7 +457,7 @@ export function ProductVariantsCard({
 
           {freeFields.length > 0 && state.axes.length < MAX_VARIANT_AXES ? (
             <select
-              className={cn(selectClassName, "w-auto min-w-64")}
+              className={cn(selectClassName, "w-full sm:w-auto sm:min-w-64")}
               value=""
               disabled={disabled}
               aria-label="Добавить характеристику для вариантов"
@@ -493,8 +493,10 @@ export function ProductVariantsCard({
 
           {rows.length > 0 ? (
             <div className="overflow-x-auto rounded-lg border">
-              <table className="w-full min-w-[560px] border-collapse text-sm">
-                <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">
+              {/* Six columns of inputs cannot fit a phone: there each variant is a block —
+                  the name with the switch, then the codes, then price and stock side by side. */}
+              <table className="w-full border-collapse text-sm max-sm:block sm:min-w-[560px]">
+                <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground max-sm:hidden">
                   <tr>
                     <th className="px-3 py-2 font-medium">Вариант</th>
                     <th className="px-3 py-2 font-medium">Артикул и штрих-код</th>
@@ -506,18 +508,24 @@ export function ProductVariantsCard({
                     </th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="max-sm:block">
                   {rows.map((row) => {
                     const label = variantLabel(row.options, state.axes);
                     const autoSku = autoSkus.get(row.key) ?? "";
                     const stockInvalid = !row.data.id && parseQuantity(row.data.stock) === null;
                     const barcodeInvalid = barcodeProblem(cleanBarcode(row.data.barcode)) !== null;
                     return (
-                      <tr key={row.key} className={cn("border-t", !row.data.isActive && "bg-slate-50 text-muted-foreground")}>
-                        <td className="px-3 py-1.5 font-medium">{label}</td>
-                        <td className="space-y-1 px-3 py-1.5">
+                      <tr
+                        key={row.key}
+                        className={cn(
+                          "border-t max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-2 max-sm:p-3 max-sm:first:border-t-0",
+                          !row.data.isActive && "bg-slate-50 text-muted-foreground",
+                        )}
+                      >
+                        <td className="px-3 py-1.5 font-medium max-sm:min-w-0 max-sm:flex-1 max-sm:p-0">{label}</td>
+                        <td className="space-y-1 px-3 py-1.5 max-sm:order-1 max-sm:w-full max-sm:p-0">
                           <Input
-                            className="h-8 font-mono text-xs"
+                            className="h-8 font-mono text-xs max-sm:h-9"
                             value={row.data.sku}
                             placeholder={autoSku}
                             aria-label={`Артикул варианта ${label}`}
@@ -525,7 +533,7 @@ export function ProductVariantsCard({
                           />
                           <Input
                             className={cn(
-                              "h-7 font-mono text-xs text-muted-foreground",
+                              "h-7 font-mono text-xs text-muted-foreground max-sm:h-9",
                               barcodeInvalid && "border-red-300 text-red-700 focus-visible:ring-red-300",
                             )}
                             inputMode="numeric"
@@ -535,9 +543,10 @@ export function ProductVariantsCard({
                             onChange={(event) => updateRow(row, { barcode: event.target.value })}
                           />
                         </td>
-                        <td className="px-2 py-1.5">
+                        <td className="px-2 py-1.5 max-sm:order-2 max-sm:min-w-0 max-sm:flex-1 max-sm:p-0">
+                          <span className="mb-1 block text-xs text-muted-foreground sm:hidden">Цена</span>
                           <Input
-                            className="h-8"
+                            className="h-8 max-sm:h-9"
                             inputMode="decimal"
                             value={row.data.price}
                             placeholder={basePrice || "0"}
@@ -545,14 +554,20 @@ export function ProductVariantsCard({
                             onChange={(event) => updateRow(row, { price: event.target.value })}
                           />
                         </td>
-                        <td className="px-2 py-1.5">
+                        <td className="px-2 py-1.5 max-sm:order-2 max-sm:min-w-0 max-sm:flex-1 max-sm:p-0">
+                          <span className="mb-1 block text-xs text-muted-foreground sm:hidden">
+                            {row.data.id ? "Остаток" : "Начальный остаток"}
+                          </span>
                           {row.data.id ? (
-                            <span className="block px-1 text-right tabular-nums" title="Меняется документами склада">
+                            <span
+                              className="block px-1 text-right tabular-nums max-sm:flex max-sm:h-9 max-sm:items-center max-sm:font-medium"
+                              title="Меняется документами склада"
+                            >
                               {formatQuantity(variantRowStock(row.data, liveStock))}
                             </span>
                           ) : canSetInitialStock && !stockMovesToFirst ? (
                             <Input
-                              className={cn("h-8", stockInvalid && "border-red-300 focus-visible:ring-red-300")}
+                              className={cn("h-8 max-sm:h-9", stockInvalid && "border-red-300 focus-visible:ring-red-300")}
                               inputMode="decimal"
                               value={row.data.stock}
                               placeholder="0"
@@ -561,22 +576,25 @@ export function ProductVariantsCard({
                               onChange={(event) => updateRow(row, { stock: event.target.value })}
                             />
                           ) : (
-                            <span className="block px-1 text-right text-muted-foreground">—</span>
+                            <span className="block px-1 text-right text-muted-foreground max-sm:flex max-sm:h-9 max-sm:items-center">
+                              —
+                            </span>
                           )}
                         </td>
-                        <td className="px-2 py-1.5 text-center">
+                        <td className="px-2 py-1.5 text-center max-sm:flex max-sm:items-center max-sm:gap-2 max-sm:p-0">
+                          <span className="text-xs text-muted-foreground sm:hidden">В продаже</span>
                           <Switch
                             checked={row.data.isActive}
                             aria-label={`Вариант ${label} продаётся`}
                             onCheckedChange={(checked) => updateRow(row, { isActive: checked })}
                           />
                         </td>
-                        <td className="px-2 py-1.5">
+                        <td className="px-2 py-1.5 max-sm:p-0">
                           <Button
                             type="button"
                             variant="ghost"
                             size="icon"
-                            className="size-8 text-muted-foreground hover:text-red-600"
+                            className="size-8 text-muted-foreground hover:text-red-600 max-sm:size-9"
                             aria-label={`Удалить вариант ${label}`}
                             onClick={() => removeRow(row)}
                           >
@@ -587,14 +605,17 @@ export function ProductVariantsCard({
                     );
                   })}
                 </tbody>
-                <tfoot className="border-t bg-slate-50/60 text-sm">
-                  <tr>
-                    <td className="px-3 py-2 text-muted-foreground" colSpan={3}>
+                <tfoot className="border-t bg-slate-50/60 text-sm max-sm:block">
+                  <tr className="max-sm:flex max-sm:items-start max-sm:gap-3 max-sm:px-3 max-sm:py-2">
+                    <td className="px-3 py-2 text-muted-foreground max-sm:min-w-0 max-sm:flex-1 max-sm:p-0" colSpan={3}>
                       Вариантов: {rows.length}. Пустые артикул и штрих-код заполнятся сами, пустая цена — цена
                       товара.
                     </td>
-                    <td className="px-2 py-2 font-medium tabular-nums">{formatQuantity(total)}</td>
-                    <td colSpan={2} />
+                    <td className="px-2 py-2 font-medium tabular-nums max-sm:whitespace-nowrap max-sm:p-0">
+                      <span className="font-normal text-muted-foreground sm:hidden">Всего: </span>
+                      {formatQuantity(total)}
+                    </td>
+                    <td className="max-sm:hidden" colSpan={2} />
                   </tr>
                 </tfoot>
               </table>

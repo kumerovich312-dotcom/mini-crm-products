@@ -116,7 +116,7 @@ export function CategoryStrip({
         ))}
         {category.search_words.length === 0 ? (
           <span className="text-muted-foreground">
-            {canManage ? "не задано — например, «кроссы, беговушки»" : "не задано"}
+            {canManage ? "не задано — например, «мобильник, смартфон»" : "не задано"}
           </span>
         ) : null}
         {canManage ? <SearchWordsEditor category={category} path={path} onSaved={onCategoryUpdated} /> : null}
@@ -236,7 +236,7 @@ function SearchWordsEditor({
             autoFocus
             aria-label="Новое слово"
             className="min-w-32 flex-1 bg-transparent px-1 py-0.5 text-sm outline-none placeholder:text-muted-foreground"
-            placeholder={words.length === 0 ? "кроссы, беговушки, sneakers" : "ещё слово"}
+            placeholder={words.length === 0 ? "мобильник, смартфон, phone" : "ещё слово"}
             value={text}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={onKeyDown}
@@ -248,8 +248,8 @@ function SearchWordsEditor({
         <p className="mt-3 flex gap-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-950">
           <Info className="mt-0.5 size-3.5 shrink-0 text-primary" />
           <span>
-            Слово для одного товара — в его карточке, «Ключевые слова». Бренды и написание для всего магазина («найк =
-            nike») — в «⋯ → Синонимы поиска».
+            Слово для одного товара — в его карточке, «Ключевые слова». Бренды и написание для всего магазина («самсунг =
+            samsung») — в «⋯ → Синонимы поиска».
           </span>
         </p>
         {error ? <p className="mt-2 text-sm text-red-600">{error}</p> : null}
@@ -419,7 +419,7 @@ function CategoryFieldDialog({
               <label className="block space-y-1 text-sm">
                 <span className="text-muted-foreground">Значения через запятую</span>
                 <Input
-                  placeholder="кожа, замша, текстиль"
+                  placeholder="пластик, металл, стекло"
                   value={optionsText}
                   onChange={(event) => setOptionsText(event.target.value)}
                 />

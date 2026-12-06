@@ -15,15 +15,15 @@ const endpoints = [
   { method: "GET", path: "/api/public/products", description: "активные товары в наличии" },
   {
     method: "GET",
-    path: "/api/public/products?query=кросовки найк",
+    path: "/api/public/products?query=балгарка макита",
     description: "поиск: формы слов, опечатки, синонимы магазина, артикул и штрих-код; лучшие совпадения первыми",
   },
-  { method: "GET", path: "/api/public/products?category=обувь", description: "категория по названию или коду, с подкатегориями" },
+  { method: "GET", path: "/api/public/products?category=инструменты", description: "категория по названию или коду, с подкатегориями" },
   { method: "GET", path: "/api/public/products?price_min=1000&price_max=5000", description: "цена от и до" },
   {
     method: "GET",
-    path: "/api/public/products?field.size=42&field.color=черный",
-    description: "характеристики по ключу; размер и цвет — только в наличии",
+    path: "/api/public/products?field.memory=256&field.color=черный",
+    description: "характеристики по ключу; значения вариантов — только в наличии",
   },
   { method: "GET", path: "/api/public/products?sku=JWL-00124", description: "точный артикул товара или варианта" },
   { method: "GET", path: "/api/public/products?barcode=2000000000015", description: "точный штрих-код" },
@@ -86,7 +86,8 @@ const responseJson = `{
 
 function CodeBlock({ children }: { children: string }) {
   return (
-    <pre className="overflow-x-auto rounded-lg border bg-slate-950 p-4 text-sm leading-6 text-slate-100">
+    // Long lines wrap inside the block (a URL may break anywhere): on a phone nothing is hidden behind a sideways scroll.
+    <pre className="overflow-x-auto whitespace-pre-wrap rounded-lg border bg-slate-950 p-3 text-[13px] leading-6 text-slate-100 [overflow-wrap:anywhere] sm:p-4 sm:text-sm">
       <code>{children}</code>
     </pre>
   );
@@ -133,15 +134,15 @@ export default function ApiPage() {
         }
       />
 
-      <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
         <Card>
           <CardHeader>
             <div className="flex items-start justify-between gap-4">
-              <div>
+              <div className="min-w-0">
                 <CardTitle>Базовый endpoint</CardTitle>
                 <CardDescription>Используйте этот адрес для подключения внешнего AI-бота.</CardDescription>
               </div>
-              <Badge className="gap-1 bg-emerald-50 text-emerald-700">
+              <Badge className="shrink-0 gap-1 bg-emerald-50 text-emerald-700">
                 <CheckCircle2 className="size-3" />
                 GET
               </Badge>
@@ -149,8 +150,9 @@ export default function ApiPage() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex flex-col gap-3 rounded-lg border bg-white p-4 md:flex-row md:items-center md:justify-between">
-              <code className="min-w-0 truncate text-sm">{baseEndpoint}</code>
-              <Button variant="outline" size="sm" onClick={() => void copyText(baseEndpoint, "Endpoint скопирован.")}>
+              {/* The whole address is readable: it wraps instead of being cut with «…». */}
+              <code className="min-w-0 break-all text-sm">{baseEndpoint}</code>
+              <Button variant="outline" size="sm" className="shrink-0" onClick={() => void copyText(baseEndpoint, "Endpoint скопирован.")}>
                 <Copy />
                 Скопировать
               </Button>
@@ -175,16 +177,16 @@ export default function ApiPage() {
               </div>
               <p className="mt-1 text-sm">API не создает, не изменяет и не удаляет товары.</p>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-2 gap-3">
               {[
                 ["Статус", "active"],
                 ["Видимость API", "is_visible_in_api = true"],
                 ["Auth", "не используется"],
-                ["API key", "позже"],
+                ["API key", "пока не нужен"],
               ].map(([label, value]) => (
-                <div key={label} className="rounded-lg border bg-white p-4">
+                <div key={label} className="rounded-lg border bg-white p-3 sm:p-4">
                   <p className="text-sm text-muted-foreground">{label}</p>
-                  <p className="mt-1 text-sm font-semibold">{value}</p>
+                  <p className="mt-1 text-sm font-semibold [overflow-wrap:anywhere]">{value}</p>
                 </div>
               ))}
             </div>
@@ -192,7 +194,7 @@ export default function ApiPage() {
         </Card>
       </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
+      <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
         <Card>
           <CardHeader>
             <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
@@ -208,12 +210,16 @@ export default function ApiPage() {
           </CardHeader>
           <CardContent className="space-y-3">
             {endpoints.map((endpoint) => (
-              <div key={endpoint.path} className="flex flex-col gap-2 rounded-lg border bg-white p-4 md:flex-row md:items-center md:justify-between">
-                <div className="flex min-w-0 items-center gap-3">
-                  <Badge className="bg-emerald-50 text-emerald-700">{endpoint.method}</Badge>
-                  <code className="truncate text-sm">{endpoint.path}</code>
+              // The address wraps instead of being cut; it stands beside its note only where the card is wide enough for both.
+              <div
+                key={endpoint.path}
+                className="flex flex-col gap-2 rounded-lg border bg-white p-3 sm:p-4 md:flex-row md:items-start md:justify-between md:gap-4 xl:flex-col xl:gap-2 2xl:flex-row 2xl:gap-4"
+              >
+                <div className="flex min-w-0 items-start gap-3 md:basis-1/2 xl:basis-auto 2xl:basis-1/2">
+                  <Badge className="shrink-0 bg-emerald-50 text-emerald-700">{endpoint.method}</Badge>
+                  <code className="min-w-0 break-all text-sm">{endpoint.path}</code>
                 </div>
-                <p className="text-sm text-muted-foreground">{endpoint.description}</p>
+                <p className="text-sm text-muted-foreground md:basis-1/2 xl:basis-auto 2xl:basis-1/2">{endpoint.description}</p>
               </div>
             ))}
           </CardContent>
@@ -258,7 +264,7 @@ export default function ApiPage() {
             <div>
               <CardTitle>Пример ответа JSON</CardTitle>
               <CardDescription>
-                Товар с keywords, custom_fields, media и variants. У товара без размеров и цветов variants пустой,
+                Товар с keywords, custom_fields, media и variants. У товара без вариантов variants пустой,
                 а штрих-код — в поле barcode; у товара с вариантами штрих-код у каждого варианта. Поиск по sku и
                 barcode находит товар и по коду варианта.
               </CardDescription>

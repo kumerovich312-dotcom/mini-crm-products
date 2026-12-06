@@ -92,7 +92,7 @@ export function CustomerDialog({
             <UserRound className="size-5 text-primary" />
             {customer ? "Клиент" : "Новый клиент"}
           </DialogTitle>
-          <DialogDescription>Один телефон — один клиент. Покупки, заказы и долг собираются в карточке сами.</DialogDescription>
+          <DialogDescription className="text-sm text-muted-foreground">Один телефон — один клиент. Покупки, заказы и долг собираются в карточке сами.</DialogDescription>
         </DialogHeader>
         <DialogBody>
           <form
@@ -167,7 +167,8 @@ export function CustomerDialog({
               <span className="block text-xs font-medium text-muted-foreground">Адреса доставки</span>
               {addresses.length === 0 ? <p className="text-xs text-muted-foreground">Адресов нет — добавьте, если клиент заказывает доставку.</p> : null}
               {addresses.map((item, index) => (
-                <div key={item.key} className="flex items-start gap-2">
+                // A phone: the address takes the whole row, its label and the bin go under it.
+                <div key={item.key} className="grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-2 sm:flex">
                   <MapPin className="mt-3 size-4 shrink-0 text-muted-foreground" />
                   <Input
                     value={item.address}
@@ -175,7 +176,7 @@ export function CustomerDialog({
                     placeholder="мкр. Восток-5, д. 14, кв. 22"
                     aria-label={`Адрес ${index + 1}`}
                     maxLength={300}
-                    className="min-w-0 flex-1"
+                    className="col-span-2 min-w-0 sm:flex-1"
                   />
                   <Input
                     value={item.label}
@@ -183,7 +184,7 @@ export function CustomerDialog({
                     placeholder="дом, работа"
                     aria-label={`Подпись адреса ${index + 1}`}
                     maxLength={40}
-                    className="w-28 sm:w-32"
+                    className="col-start-2 sm:w-32"
                   />
                   <Button
                     type="button"

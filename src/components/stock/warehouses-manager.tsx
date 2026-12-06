@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { Fragment, useEffect, useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { AlertTriangle, GripVertical, Info, Loader2, MoreHorizontal, Store } from "lucide-react";
+import { AlertTriangle, GripVertical, Info, Loader2, MoreHorizontal, Plus, Store } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -331,166 +331,236 @@ export function WarehousesManager({
 
       <Card className="overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] text-sm">
+          {/*
+            Below 1024 px «Что это» goes under the name, below 1280 px the mark. Below 768 px the two switches get a row of
+            their own under the point and the cost goes under the quantity — nothing scrolls sideways.
+          */}
+          <table className="w-full text-sm">
             <thead>
               <tr className="border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 <th className="w-9 px-2 py-2.5" />
-                <th className="px-3 py-2.5">Точка</th>
-                <th className="px-3 py-2.5">Что это</th>
-                <th className="px-3 py-2.5">Продают здесь</th>
-                <th className="px-3 py-2.5">Бот называет</th>
+                {/* The name keeps a line of its own on a tablet: the other columns only need their headers. */}
+                <th className="px-3 py-2.5 md:min-w-52">Точка</th>
+                <th className="hidden px-3 py-2.5 lg:table-cell">Что это</th>
+                <th className="hidden px-3 py-2.5 md:table-cell">Продают здесь</th>
+                <th className="hidden px-3 py-2.5 md:table-cell">Бот называет</th>
                 <th className="px-3 py-2.5 text-right">Штук</th>
-                {canSeeCost ? <th className="px-3 py-2.5 text-right">По себестоимости, {currencyLabel(currency)}</th> : null}
-                <th className="px-3 py-2.5" />
+                {canSeeCost ? (
+                  <th className="hidden px-3 py-2.5 text-right md:table-cell">
+                    <span className="xl:hidden">Себестоимость</span>
+                    <span className="hidden xl:inline">По себестоимости</span>, {currencyLabel(currency)}
+                  </th>
+                ) : null}
+                <th className="hidden px-3 py-2.5 xl:table-cell" />
                 <th className="w-10 px-2 py-2.5" />
               </tr>
             </thead>
             <tbody>
-              {shown.map((row) => {
+              {shown.map((row, index) => {
                 const isArchived = !!row.archivedAt;
+                const last = index === shown.length - 1;
+                const locked = !canManage || busy || isArchived;
+                const mark = row.isMain ? (
+                  <span className="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">Основная</span>
+                ) : isArchived ? (
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">В архиве</span>
+                ) : !row.hasDocuments ? (
+                  <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">Новая</span>
+                ) : null;
+                const value = row.value === null ? (row.quantity > 0 ? "—" : "0") : formatAmount(Math.round(row.value));
                 return (
-                  <tr
-                    key={row.id}
-                    className={cn(
-                      "border-b last:border-b-0",
-                      isArchived && "bg-slate-50/60 text-muted-foreground",
-                      dragging === row.id && "opacity-50",
-                    )}
-                    draggable={canDrag && !isArchived && !busy}
-                    onDragStart={() => setDragging(row.id)}
-                    onDragEnd={() => setDragging(null)}
-                    onDragOver={(event) => {
-                      if (dragging && !isArchived) event.preventDefault();
-                    }}
-                    onDrop={(event) => {
-                      event.preventDefault();
-                      drop(row.id);
-                      setDragging(null);
-                    }}
-                  >
-                    <td className="px-2 py-3 text-slate-400">
-                      {canDrag && !isArchived ? (
-                        <GripVertical className="size-4 cursor-grab" aria-label="Перетащите, чтобы поменять порядок" />
-                      ) : null}
-                    </td>
-                    <td className="px-3 py-3">
-                      <button
-                        type="button"
-                        className={cn("text-left font-semibold", canManage ? "hover:text-primary" : "cursor-default", isArchived && "font-medium")}
-                        onClick={() => {
-                          if (!canManage) return;
-                          setFormError(null);
-                          setForm(formFromRow(row));
-                        }}
-                      >
-                        {row.name}
-                      </button>
-                      <span className="block text-xs text-muted-foreground">
-                        {isArchived
-                          ? `в архиве с ${new Date(row.archivedAt!).toLocaleDateString("ru-RU")}`
-                          : row.address || "адрес не указан"}
-                        {!isArchived && row.phone ? ` · ${row.phone}` : ""}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3">
-                      <KindBadge kind={row.kind} />
-                    </td>
-                    <td className="px-3 py-3">
-                      <Switch
-                        checked={row.sellsHere}
-                        disabled={!canManage || busy || isArchived}
-                        onCheckedChange={(value) => toggle(row, "sellsHere", value)}
-                        aria-label={`Продают здесь: ${row.name}`}
-                      />
-                    </td>
-                    <td className="px-3 py-3">
-                      <Switch
-                        checked={row.botMentions}
-                        disabled={!canManage || busy || isArchived}
-                        onCheckedChange={(value) => toggle(row, "botMentions", value)}
-                        aria-label={`Бот называет: ${row.name}`}
-                      />
-                    </td>
-                    <td className="px-3 py-3 text-right tabular-nums">{quantityFormat.format(row.quantity)}</td>
-                    {canSeeCost ? (
-                      <td className="px-3 py-3 text-right tabular-nums">
-                        {row.value === null ? (row.quantity > 0 ? "—" : "0") : formatAmount(Math.round(row.value))}
-                        {row.unknownCost > 0 ? (
-                          <span className="block text-[11px] text-amber-700" title="Остаток введён без закупочной цены">
-                            без цены: {quantityFormat.format(row.unknownCost)} шт.
+                  <Fragment key={row.id}>
+                    <tr
+                      className={cn(
+                        !last && "md:border-b",
+                        isArchived && "bg-slate-50/60 text-muted-foreground",
+                        dragging === row.id && "opacity-50",
+                      )}
+                      draggable={canDrag && !isArchived && !busy}
+                      onDragStart={() => setDragging(row.id)}
+                      onDragEnd={() => setDragging(null)}
+                      onDragOver={(event) => {
+                        if (dragging && !isArchived) event.preventDefault();
+                      }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        drop(row.id);
+                        setDragging(null);
+                      }}
+                    >
+                      <td className="px-2 py-3 text-slate-400 max-md:pt-3.5 max-md:align-top">
+                        {canDrag && !isArchived ? (
+                          <GripVertical className="size-4 cursor-grab" aria-label="Перетащите, чтобы поменять порядок" />
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-3">
+                        <button
+                          type="button"
+                          className={cn("text-left font-semibold", canManage ? "hover:text-primary" : "cursor-default", isArchived && "font-medium")}
+                          onClick={() => {
+                            if (!canManage) return;
+                            setFormError(null);
+                            setForm(formFromRow(row));
+                          }}
+                        >
+                          {row.name}
+                        </button>
+                        <span className="block text-xs text-muted-foreground">
+                          {isArchived
+                            ? `в архиве с ${new Date(row.archivedAt!).toLocaleDateString("ru-RU")}`
+                            : row.address || "адрес не указан"}
+                          {!isArchived && row.phone ? ` · ${row.phone}` : ""}
+                        </span>
+                        {/* The kind is a column from 1024 px, the mark from 1280 px: at 1024 the table has no room for both. */}
+                        <span className={cn("mt-1.5 flex flex-wrap items-center gap-1.5", mark ? "xl:hidden" : "lg:hidden")}>
+                          <span className="inline-flex lg:hidden">
+                            <KindBadge kind={row.kind} />
+                          </span>
+                          {mark}
+                        </span>
+                      </td>
+                      <td className="hidden px-3 py-3 lg:table-cell">
+                        <KindBadge kind={row.kind} />
+                      </td>
+                      <td className="hidden px-3 py-3 md:table-cell">
+                        <Switch
+                          checked={row.sellsHere}
+                          disabled={locked}
+                          onCheckedChange={(next) => toggle(row, "sellsHere", next)}
+                          aria-label={`Продают здесь: ${row.name}`}
+                        />
+                      </td>
+                      <td className="hidden px-3 py-3 md:table-cell">
+                        <Switch
+                          checked={row.botMentions}
+                          disabled={locked}
+                          onCheckedChange={(next) => toggle(row, "botMentions", next)}
+                          aria-label={`Бот называет: ${row.name}`}
+                        />
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums max-md:align-top">
+                        {quantityFormat.format(row.quantity)}
+                        {canSeeCost ? (
+                          <span className="block text-xs text-muted-foreground md:hidden">
+                            {value} {currencyLabel(currency)}
+                            {row.unknownCost > 0 ? (
+                              <span className="block text-[11px] text-amber-700">без цены: {quantityFormat.format(row.unknownCost)} шт.</span>
+                            ) : null}
                           </span>
                         ) : null}
                       </td>
-                    ) : null}
-                    <td className="px-3 py-3">
-                      {row.isMain ? (
-                        <span className="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">Основная</span>
-                      ) : isArchived ? (
-                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">В архиве</span>
-                      ) : !row.hasDocuments ? (
-                        <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">Новая</span>
+                      {canSeeCost ? (
+                        <td className="hidden px-3 py-3 text-right tabular-nums md:table-cell">
+                          {value}
+                          {row.unknownCost > 0 ? (
+                            <span className="block text-[11px] text-amber-700" title="Остаток введён без закупочной цены">
+                              без цены: {quantityFormat.format(row.unknownCost)} шт.
+                            </span>
+                          ) : null}
+                        </td>
                       ) : null}
-                    </td>
-                    <td className="px-2 py-3">
-                      {canManage ? (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="size-8" aria-label={`Действия: ${row.name}`} disabled={busy}>
-                              <MoreHorizontal />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            {isArchived ? (
-                              <DropdownMenuItem onSelect={() => run(() => restoreWarehouse(row.id), `Точка «${row.name}» снова в работе.`)}>
-                                Вернуть из архива
-                              </DropdownMenuItem>
-                            ) : (
-                              <>
-                                <DropdownMenuItem
-                                  onSelect={() => {
-                                    setFormError(null);
-                                    setForm(formFromRow(row));
-                                  }}
-                                >
-                                  Изменить
+                      <td className="hidden px-3 py-3 xl:table-cell">{mark}</td>
+                      <td className="px-2 py-3 max-md:py-2.5 max-md:align-top">
+                        {canManage ? (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button variant="ghost" size="icon" className="size-8 max-md:size-9" aria-label={`Действия: ${row.name}`} disabled={busy}>
+                                <MoreHorizontal />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              {isArchived ? (
+                                <DropdownMenuItem onSelect={() => run(() => restoreWarehouse(row.id), `Точка «${row.name}» снова в работе.`)}>
+                                  Вернуть из архива
                                 </DropdownMenuItem>
-                                {row.isMain ? null : (
+                              ) : (
+                                <>
                                   <DropdownMenuItem
-                                    onSelect={() => run(() => setMainWarehouse(row.id), `Основная точка теперь «${row.name}».`)}
+                                    onSelect={() => {
+                                      setFormError(null);
+                                      setForm(formFromRow(row));
+                                    }}
                                   >
-                                    Сделать основной
+                                    Изменить
                                   </DropdownMenuItem>
-                                )}
-                                {row.isMain ? null : (
-                                  <>
-                                    <DropdownMenuSeparator />
+                                  {row.isMain ? null : (
                                     <DropdownMenuItem
-                                      onSelect={() => run(() => archiveWarehouse(row.id), `Точка «${row.name}» в архиве.`)}
+                                      onSelect={() => run(() => setMainWarehouse(row.id), `Основная точка теперь «${row.name}».`)}
                                     >
-                                      В архив
+                                      Сделать основной
                                     </DropdownMenuItem>
-                                  </>
-                                )}
-                              </>
-                            )}
-                            {!row.isMain && !row.hasDocuments ? (
-                              <DropdownMenuItem
-                                className="text-red-600"
-                                onSelect={() => run(() => deleteWarehouse(row.id), `Точка «${row.name}» удалена.`)}
-                              >
-                                Удалить
-                              </DropdownMenuItem>
-                            ) : null}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      ) : null}
-                    </td>
-                  </tr>
+                                  )}
+                                  {row.isMain ? null : (
+                                    <>
+                                      <DropdownMenuSeparator />
+                                      <DropdownMenuItem
+                                        onSelect={() => run(() => archiveWarehouse(row.id), `Точка «${row.name}» в архиве.`)}
+                                      >
+                                        В архив
+                                      </DropdownMenuItem>
+                                    </>
+                                  )}
+                                </>
+                              )}
+                              {!row.isMain && !row.hasDocuments ? (
+                                <DropdownMenuItem
+                                  className="text-red-600"
+                                  onSelect={() => run(() => deleteWarehouse(row.id), `Точка «${row.name}» удалена.`)}
+                                >
+                                  Удалить
+                                </DropdownMenuItem>
+                              ) : null}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        ) : null}
+                      </td>
+                    </tr>
+                    <tr className={cn("md:hidden", !last && "border-b", isArchived && "bg-slate-50/60 text-muted-foreground")}>
+                      <td />
+                      <td colSpan={3} className="px-3 pb-2">
+                        <div className="flex flex-wrap gap-x-5">
+                          <label className="inline-flex min-h-9 items-center gap-2 text-xs">
+                            <Switch
+                              checked={row.sellsHere}
+                              disabled={locked}
+                              onCheckedChange={(next) => toggle(row, "sellsHere", next)}
+                              aria-label={`Продают здесь: ${row.name}`}
+                            />
+                            Продают здесь
+                          </label>
+                          <label className="inline-flex min-h-9 items-center gap-2 text-xs">
+                            <Switch
+                              checked={row.botMentions}
+                              disabled={locked}
+                              onCheckedChange={(next) => toggle(row, "botMentions", next)}
+                              aria-label={`Бот называет: ${row.name}`}
+                            />
+                            Бот называет
+                          </label>
+                        </div>
+                      </td>
+                    </tr>
+                  </Fragment>
                 );
               })}
             </tbody>
           </table>
         </div>
+        {/* Phone: the header button is hidden there (it would sit alone on a second row) — the same action under the list. */}
+        {canManage ? (
+          <div className="border-t p-3 sm:hidden">
+            <Button
+              className="w-full"
+              onClick={() => {
+                setFormError(null);
+                setForm(EMPTY_FORM);
+              }}
+            >
+              <Plus />
+              Добавить точку
+            </Button>
+          </div>
+        ) : null}
       </Card>
 
       <div className="grid gap-3 md:grid-cols-2">

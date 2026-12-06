@@ -19,7 +19,8 @@ import {
   type SynonymGroup,
 } from "@/modules/catalog/synonyms.actions";
 
-const EXAMPLES = ["найк, nike, найки", "мобильник, смартфон, телефон", "худи, толстовка"];
+// A brand in two alphabets and folk names for the proper word, from different trades.
+const EXAMPLES = ["самсунг, samsung", "болгарка, УШМ", "памперсы, подгузники"];
 
 export default function SynonymsPage() {
   const [groups, setGroups] = useState<SynonymGroup[]>([]);
@@ -126,20 +127,21 @@ export default function SynonymsPage() {
         </Card>
       ) : null}
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
         <Card>
           <CardHeader>
             <CardTitle>Группы синонимов</CardTitle>
             <CardDescription>
-              Формы слов («кроссовок», «кроссовки») и опечатки («кросовки») поиск понимает сам — их добавлять не нужно.
+              Формы слов («чайник», «чайники») и опечатки («чяйник») поиск понимает сам — их добавлять не нужно.
               Сюда — разные слова об одном: бренд по-русски и по-английски, народные названия.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <form className="flex flex-wrap gap-2" onSubmit={addGroup}>
+            {/* On a phone the button takes its own full row: beside the input it would cut the hint in the field. */}
+            <form className="flex flex-col gap-2 sm:flex-row" onSubmit={addGroup}>
               <Input
-                className="min-w-56 flex-1"
-                placeholder="Слова через запятую: найк, nike, найки"
+                className="sm:min-w-0 sm:flex-1"
+                placeholder="Через запятую: самсунг, samsung"
                 aria-label="Новая группа синонимов"
                 value={newWords}
                 onChange={(event) => setNewWords(event.target.value)}
@@ -158,12 +160,12 @@ export default function SynonymsPage() {
             ) : groups.length === 0 ? (
               <div className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground">
                 <p>Синонимов пока нет. Например:</p>
-                <ul className="mt-2 space-y-1">
+                <ul className="mt-2 sm:space-y-1">
                   {EXAMPLES.map((example) => (
                     <li key={example}>
                       <button
                         type="button"
-                        className="text-primary underline-offset-2 hover:underline"
+                        className="py-1.5 text-left text-primary underline-offset-2 hover:underline sm:py-0"
                         onClick={() => setNewWords(example)}
                       >
                         {example}
@@ -179,32 +181,39 @@ export default function SynonymsPage() {
                     {editingId === group.id ? (
                       <form className="flex flex-wrap items-center gap-2" onSubmit={saveEdit}>
                         <Input
-                          className="min-w-56 flex-1"
+                          className="w-full sm:w-auto sm:min-w-56 sm:flex-1"
                           aria-label="Слова группы через запятую"
                           autoFocus
                           value={editWords}
                           onChange={(event) => setEditWords(event.target.value)}
                         />
-                        <Button type="submit" size="sm" disabled={isSavingEdit}>
+                        <Button type="submit" size="sm" className="flex-1 sm:flex-none" disabled={isSavingEdit}>
                           {isSavingEdit ? <Loader2 className="animate-spin" /> : <Check />}
                           Сохранить
                         </Button>
-                        <Button type="button" size="sm" variant="outline" onClick={() => setEditingId(null)}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="flex-1 sm:flex-none"
+                          onClick={() => setEditingId(null)}
+                        >
                           <X />
                           Отмена
                         </Button>
                       </form>
                     ) : (
                       <div className="flex flex-wrap items-center gap-2">
-                        <div className="flex flex-1 flex-wrap gap-1.5">
+                        <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
                           {group.words.map((word) => (
-                            <Badge key={word} className="bg-blue-50 text-blue-700">
+                            <Badge key={word} className="max-w-full break-words bg-blue-50 text-blue-700">
                               {word}
                             </Badge>
                           ))}
                         </div>
                         {deletingId === group.id ? (
-                          <div className="flex items-center gap-2 text-sm">
+                          // Its own row on a phone: beside the words it would leave them no room.
+                          <div className="flex w-full items-center justify-end gap-2 text-sm sm:w-auto">
                             <span className="text-muted-foreground">Удалить группу?</span>
                             <Button
                               size="sm"
@@ -218,7 +227,7 @@ export default function SynonymsPage() {
                             </Button>
                           </div>
                         ) : (
-                          <div className="flex gap-1 [&>*]:size-8">
+                          <div className="flex gap-1 [&>*]:size-9 sm:[&>*]:size-8">
                             <Button
                               variant="ghost"
                               size="icon"
@@ -259,7 +268,7 @@ export default function SynonymsPage() {
           <CardContent className="space-y-3">
             <form className="flex gap-2" onSubmit={runCheck}>
               <Input
-                placeholder="кросовки найк 42"
+                placeholder="балгарка макита 125"
                 aria-label="Запрос для проверки"
                 value={checkQuery}
                 onChange={(event) => setCheckQuery(event.target.value)}
@@ -281,10 +290,10 @@ export default function SynonymsPage() {
                   <ol className="divide-y rounded-lg border">
                     {checkResult.products.map((product) => (
                       <li key={product.id} className="flex items-center justify-between gap-3 px-3 py-2">
-                        <Link className="min-w-0 truncate hover:underline" href={`/dashboard/products/${product.id}/edit`}>
+                        <Link className="line-clamp-2 min-w-0 break-words hover:underline" href={`/dashboard/products/${product.id}/edit`}>
                           {product.name}
                         </Link>
-                        <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                        <span className="shrink-0 whitespace-nowrap font-mono text-xs text-muted-foreground">
                           {product.sku} · {formatQuantity(product.stock)} шт.
                         </span>
                       </li>

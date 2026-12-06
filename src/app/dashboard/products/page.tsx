@@ -102,6 +102,10 @@ const statusMap: Record<ProductStatus, { label: string; className: string }> = {
 };
 
 const filterSelectClass = selectClassName;
+// Two selects per row on a phone (a lone last one fills the row), rows filled edge to edge on a tablet,
+// fixed widths from a laptop up. The narrow ones give up side padding so «Любое описание» is not cut.
+const filterSelectLayout =
+  "w-auto min-w-0 flex-[1_1_calc(50%-0.25rem)] pl-2 pr-1 sm:min-w-40 sm:max-w-64 sm:flex-[1_1_10rem] lg:max-w-none lg:flex-[0_1_12rem] lg:pl-3 lg:pr-8";
 
 type ExportFormat = "csv" | "xlsx";
 
@@ -633,7 +637,6 @@ export default function ProductsPage() {
   const showCategoryColumn =
     categoryId === "" ||
     (selectedCategory !== null && categories.some((category) => category.parent_id === selectedCategory.id));
-  const columnCount = showCategoryColumn ? 9 : 8;
   const selectedPath = selectedCategory ? categoryMap.get(selectedCategory.id) : undefined;
   const categoryText = (id: string | null) => {
     const path = id ? categoryMap.get(id) : undefined;
@@ -660,7 +663,7 @@ export default function ProductsPage() {
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" disabled={isExporting}>
+                <Button variant="outline" className="hidden sm:inline-flex" disabled={isExporting}>
                   {isExporting ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />}
                   {isExporting ? (exportProgress ? `Выгружаем… ${exportProgress}%` : "Выгружаем…") : "Импорт и экспорт"}
                   <ChevronDown />
@@ -699,6 +702,7 @@ export default function ProductsPage() {
             </DropdownMenu>
             <Button
               variant="outline"
+              className="hidden sm:inline-flex"
               disabled={isLoading || total === 0}
               title="Этикетки со штрих-кодом для товаров в списке (с учётом фильтров)"
               onClick={() => void printFilteredLabels()}
@@ -709,10 +713,46 @@ export default function ProductsPage() {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="icon" aria-label="Настройка каталога" title="Настройка каталога">
-                  <MoreHorizontal />
+                  {/* On a phone the export runs from this menu, so its progress shows here. */}
+                  {isExporting ? <Loader2 className="animate-spin sm:hidden" /> : null}
+                  <MoreHorizontal className={cn(isExporting && "hidden sm:block")} />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-60">
+                {/* Phone only: the header buttons that do not fit next to «Добавить товар». */}
+                <DropdownMenuItem
+                  className="sm:hidden"
+                  disabled={isLoading || total === 0}
+                  onSelect={() => void printFilteredLabels()}
+                >
+                  <Printer />
+                  Этикетки товаров в списке
+                </DropdownMenuItem>
+                {permissions.import ? (
+                  <>
+                    <DropdownMenuItem asChild className="sm:hidden">
+                      <Link href="/dashboard/import">
+                        <FileSpreadsheet />
+                        Импорт из Excel или CSV
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem asChild className="sm:hidden">
+                      <Link href="/dashboard/import?photos=1">
+                        <Images />
+                        Фото архивом ZIP
+                      </Link>
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+                <DropdownMenuItem className="sm:hidden" disabled={isExporting} onSelect={() => void exportProducts("xlsx")}>
+                  <Download />
+                  {isExporting ? (exportProgress ? `Выгружаем… ${exportProgress}%` : "Выгружаем…") : "Экспорт в Excel"}
+                </DropdownMenuItem>
+                <DropdownMenuItem className="sm:hidden" disabled={isExporting} onSelect={() => void exportProducts("csv")}>
+                  <Download />
+                  Экспорт в CSV
+                </DropdownMenuItem>
+                <DropdownMenuSeparator className="sm:hidden" />
                 <p className="px-2 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                   Настройка каталога
                 </p>
@@ -813,11 +853,12 @@ export default function ProductsPage() {
 
       <Card>
         <CardContent className="p-4">
-          {/* Filters wrap instead of shrinking, so the select labels are never cut off. */}
+          {/* Filters wrap instead of shrinking, so the select labels are never cut off.
+              On a phone: category and search take a row each, the selects sit two per row. */}
           <div className="flex flex-wrap gap-2">
             <CategoryPicker
               mode="filter"
-              className="min-w-44 flex-[1_1_12rem] sm:flex-[0_1_15rem]"
+              className="min-w-44 flex-[1_1_100%] sm:flex-[0_1_15rem]"
               categories={categories}
               value={categoryId}
               onChange={setCategoryId}
@@ -831,11 +872,12 @@ export default function ProductsPage() {
                 void loadCatalog(true);
               }}
             />
-            <div className="relative min-w-56 flex-[1_1_16rem]">
+            <div className="relative min-w-56 flex-[1_1_100%] sm:flex-[1_1_20rem]">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 className="pl-9"
-                placeholder="Название, артикул, штрих-код, размер или цвет"
+                placeholder="Название, артикул, штрих-код"
+                title="Ищет по названию, артикулу, штрих-коду и вариантам"
                 aria-label="Поиск товаров"
                 maxLength={MAX_SEARCH_QUERY_LENGTH}
                 value={query}
@@ -843,7 +885,7 @@ export default function ProductsPage() {
               />
             </div>
             <select
-              className={cn(filterSelectClass, "w-auto min-w-40 flex-[1_1_12rem] sm:flex-[0_1_12rem]")}
+              className={cn(filterSelectClass, filterSelectLayout)}
               aria-label="Статус"
               value={status}
               onChange={(event) => setStatus(event.target.value)}
@@ -855,7 +897,7 @@ export default function ProductsPage() {
               <option value="draft">Черновик</option>
             </select>
             <select
-              className={cn(filterSelectClass, "w-auto min-w-40 flex-[1_1_12rem] sm:flex-[0_1_12rem]")}
+              className={cn(filterSelectClass, filterSelectLayout)}
               aria-label="Наличие"
               value={stockFilter}
               onChange={(event) => setStockFilter(event.target.value)}
@@ -868,7 +910,8 @@ export default function ProductsPage() {
             <select
               className={cn(
                 filterSelectClass,
-                "w-auto min-w-40 flex-[1_1_12rem] sm:flex-[0_1_13rem]",
+                filterSelectLayout,
+                "lg:basis-52",
                 textsFilter === "ai_unchecked" && "border-violet-300 text-violet-800",
               )}
               aria-label="Описание"
@@ -879,32 +922,15 @@ export default function ProductsPage() {
               <option value="ai_unchecked">✦ ИИ · проверить</option>
               <option value="empty">Описание не заполнено</option>
             </select>
-            <div className="flex flex-[1_1_12rem] items-center gap-1 sm:flex-[0_1_14rem]">
-              <Input
-                inputMode="decimal"
-                placeholder="Цена от"
-                aria-label="Цена от"
-                value={priceMin}
-                onChange={(event) => setPriceMin(event.target.value)}
-              />
-              <span className="text-muted-foreground">–</span>
-              <Input
-                inputMode="decimal"
-                placeholder="до"
-                aria-label="Цена до"
-                value={priceMax}
-                onChange={(event) => setPriceMax(event.target.value)}
-              />
-            </div>
             {filterFields.map((field) => (
               <select
                 key={field.id}
-                className={cn(filterSelectClass, "w-auto min-w-40 flex-[1_1_12rem] sm:flex-[0_1_12rem]")}
+                className={cn(filterSelectClass, filterSelectLayout)}
                 aria-label={field.name}
                 value={fieldFilters[field.id] ?? ""}
                 onChange={(event) => setFieldFilters((current) => ({ ...current, [field.id]: event.target.value }))}
               >
-                <option value="">{field.name}: любой</option>
+                <option value="">{field.name}: все</option>
                 {fieldOptions(field).map((option) => (
                   <option key={option} value={option}>
                     {field.name}: {option}
@@ -912,10 +938,30 @@ export default function ProductsPage() {
                 ))}
               </select>
             ))}
-            <Button variant="outline" disabled={!isFiltered} onClick={resetFilters}>
-              <RotateCcw />
-              Сбросить
-            </Button>
+            {/* The price range and «Сбросить» stay together, so the button never sits alone on a row. */}
+            <div className="flex min-w-0 flex-[1_1_100%] items-center gap-2 sm:flex-[0_1_auto]">
+              <div className="flex min-w-0 flex-1 items-center gap-1 sm:w-56 sm:flex-none">
+                <Input
+                  inputMode="decimal"
+                  placeholder="Цена от"
+                  aria-label="Цена от"
+                  value={priceMin}
+                  onChange={(event) => setPriceMin(event.target.value)}
+                />
+                <span className="text-muted-foreground">–</span>
+                <Input
+                  inputMode="decimal"
+                  placeholder="до"
+                  aria-label="Цена до"
+                  value={priceMax}
+                  onChange={(event) => setPriceMax(event.target.value)}
+                />
+              </div>
+              <Button variant="outline" disabled={!isFiltered} onClick={resetFilters}>
+                <RotateCcw />
+                Сбросить
+              </Button>
+            </div>
           </div>
 
           {selectedCategory ? (
@@ -946,11 +992,13 @@ export default function ProductsPage() {
 
           <div className="mt-4 overflow-hidden rounded-lg border">
             <div className="overflow-x-auto">
-              {/* Narrower screens move the category under the name and drop the date, so the table rarely scrolls. */}
-              <table className="w-full min-w-[690px] table-fixed border-collapse bg-white text-sm">
+              {/* Narrower windows fold columns into the name cell, so the table never scrolls sideways:
+                  the category and the date first, then the status (below 1024), on a phone the photo,
+                  the stock (under the price) and two of the three row buttons (into the «⋯» menu). */}
+              <table className="w-full table-fixed border-collapse bg-white text-sm">
                 <thead className="bg-slate-50 text-left text-xs uppercase text-muted-foreground">
                   <tr>
-                    <th className="w-10 py-2.5 pl-3 pr-0">
+                    <th className="w-8 py-2.5 pl-2.5 pr-0 sm:w-10 sm:pl-3">
                       <input
                         type="checkbox"
                         className="size-4 cursor-pointer align-middle accent-blue-600"
@@ -963,40 +1011,21 @@ export default function ProductsPage() {
                         onChange={togglePage}
                       />
                     </th>
-                    <th className="w-[68px] px-3 py-2.5 font-medium">Фото</th>
-                    <th className="px-3 py-2.5 font-medium">Товар</th>
+                    <th className="hidden w-[68px] px-3 py-2.5 font-medium sm:table-cell">Фото</th>
+                    <th className="px-2 py-2.5 font-medium sm:px-3">Товар</th>
                     {showCategoryColumn ? (
                       <th className="hidden w-36 px-3 py-2.5 font-medium xl:table-cell">Категория</th>
                     ) : null}
-                    <th className="w-[92px] px-3 py-2.5 font-medium">Цена</th>
-                    <th className="w-20 px-3 py-2.5 font-medium">Остаток</th>
-                    <th className="w-36 px-3 py-2.5 font-medium">Статус</th>
+                    <th className="w-[84px] px-2 py-2.5 text-right font-medium sm:w-[92px] sm:px-3 sm:text-left">Цена</th>
+                    <th className="hidden w-20 px-3 py-2.5 font-medium sm:table-cell">Остаток</th>
+                    <th className="hidden w-36 px-3 py-2.5 font-medium lg:table-cell">Статус</th>
                     <th className="hidden w-36 px-3 py-2.5 font-medium min-[1440px]:table-cell">Обновлено</th>
-                    <th className="w-[120px] px-3 py-2.5 text-right font-medium">Действия</th>
+                    <th className="w-11 px-0 py-2.5 text-right font-medium sm:w-[120px] sm:px-3">
+                      <span className="sr-only sm:not-sr-only">Действия</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {isLoading && products.length === 0 ? (
-                    <tr>
-                      <td className="px-4 py-10 text-center text-muted-foreground" colSpan={columnCount}>
-                        <span className="inline-flex items-center gap-2">
-                          <Loader2 className="size-4 animate-spin" />
-                          Загрузка товаров
-                        </span>
-                      </td>
-                    </tr>
-                  ) : null}
-                  {!isLoading && products.length === 0 ? (
-                    <tr>
-                      <td className="px-4 py-10" colSpan={columnCount}>
-                        <EmptyState
-                          icon={PackageOpen}
-                          title={productCount === 0 && !isFiltered ? "Товары пока не добавлены" : "Товары не найдены"}
-                          description="Измените поиск или фильтры, либо добавьте первый товар."
-                        />
-                      </td>
-                    </tr>
-                  ) : null}
                   {products.length > 0
                     ? products.map((product) => {
                         const statusView = statusMap[product.status];
@@ -1010,6 +1039,15 @@ export default function ProductsPage() {
                         const variantSummary = variantsByProductId.get(product.id);
                         const apiToggleDisabled = product.status === "hidden" || product.status === "draft";
                         const botVisible = product.is_visible_in_api && !apiToggleDisabled;
+                        const stockClassName =
+                          product.stock === 0 ? "text-red-700" : product.stock > 0 && product.stock <= 3 ? "text-amber-700" : undefined;
+                        const aiState = aiWriting.has(product.id)
+                          ? ("writing" as const)
+                          : aiQueued.has(product.id)
+                            ? ("queued" as const)
+                            : product.ai_unchecked_at
+                              ? ("unchecked" as const)
+                              : null;
 
                         return (
                           <tr
@@ -1021,7 +1059,7 @@ export default function ProductsPage() {
                             )}
                             onClick={() => router.push(`/dashboard/products/${product.id}/edit`)}
                           >
-                            <td className="cursor-default py-2.5 pl-3 pr-0" onClick={(event) => event.stopPropagation()}>
+                            <td className="cursor-default py-2.5 pl-2.5 pr-0 sm:pl-3" onClick={(event) => event.stopPropagation()}>
                               <input
                                 type="checkbox"
                                 className="size-4 cursor-pointer align-middle accent-blue-600"
@@ -1030,7 +1068,7 @@ export default function ProductsPage() {
                                 onChange={() => toggleRow(product.id)}
                               />
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td className="hidden px-3 py-2.5 sm:table-cell">
                               <div className="relative flex size-11 items-center justify-center overflow-hidden rounded-md bg-blue-50 text-blue-700">
                                 {firstPhotoUrl ? (
                                   // eslint-disable-next-line @next/next/no-img-element
@@ -1048,10 +1086,10 @@ export default function ProductsPage() {
                                 ) : null}
                               </div>
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td className="px-2 py-2.5 sm:px-3">
                               <Link
                                 href={`/dashboard/products/${product.id}/edit`}
-                                className="block truncate font-medium hover:text-primary"
+                                className="line-clamp-2 font-medium [overflow-wrap:anywhere] hover:text-primary"
                                 title={product.name}
                                 onClick={(event) => event.stopPropagation()}
                               >
@@ -1085,6 +1123,11 @@ export default function ProductsPage() {
                                   ` · ${product.keywords.join(", ")}`
                                 ) : null}
                               </p>
+                              {/* Below 1024 the status column is hidden: its badges sit under the name. */}
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1 lg:hidden">
+                                <Badge className={statusView.className}>{statusView.label}</Badge>
+                                {aiState ? <AiTextMark state={aiState} /> : null}
+                              </div>
                             </td>
                             {showCategoryColumn ? (
                               <td className="hidden px-3 py-2.5 xl:table-cell">
@@ -1096,39 +1139,34 @@ export default function ProductsPage() {
                                 </span>
                               </td>
                             ) : null}
-                            <td className="px-3 py-2.5 font-medium">{formatPrice(product.price)}</td>
-                            <td className="px-3 py-2.5">
-                              <span
-                                className={cn(
-                                  "font-medium",
-                                  product.stock === 0 && "text-red-700",
-                                  product.stock > 0 && product.stock <= 3 && "text-amber-700",
-                                )}
-                              >
-                                {formatQuantity(product.stock)}
+                            <td className="whitespace-nowrap px-2 py-2.5 text-right font-medium tabular-nums sm:px-3 sm:text-left">
+                              {formatPrice(product.price)}
+                              {/* On a phone the stock column is hidden: the stock sits under the price. */}
+                              <span className={cn("mt-0.5 block text-xs sm:hidden", stockClassName)}>
+                                {formatQuantity(product.stock)} шт
                               </span>
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td className="hidden px-3 py-2.5 sm:table-cell">
+                              <span className={cn("font-medium", stockClassName)}>{formatQuantity(product.stock)}</span>
+                            </td>
+                            <td className="hidden px-3 py-2.5 lg:table-cell">
                               <Badge className={statusView.className}>{statusView.label}</Badge>
-                              {aiWriting.has(product.id) || aiQueued.has(product.id) || product.ai_unchecked_at ? (
+                              {aiState ? (
                                 <div className="mt-1">
-                                  <AiTextMark
-                                    state={
-                                      aiWriting.has(product.id) ? "writing" : aiQueued.has(product.id) ? "queued" : "unchecked"
-                                    }
-                                  />
+                                  <AiTextMark state={aiState} />
                                 </div>
                               ) : null}
                             </td>
                             <td className="hidden px-3 py-2.5 text-muted-foreground min-[1440px]:table-cell">
                               {formatDate(product.updated_at)}
                             </td>
-                            <td className="px-2 py-2.5">
-                              <div className="flex justify-end gap-1 [&>*]:size-8">
+                            <td className="px-1 py-2.5 sm:px-2">
+                              <div className="flex justify-end gap-1 [&>*]:size-9 sm:[&>*]:size-8">
                                 <Button
                                   asChild
                                   variant="ghost"
                                   size="icon"
+                                  className="hidden sm:inline-flex"
                                   aria-label="Печать этикеток"
                                   title="Печать этикеток"
                                 >
@@ -1154,11 +1192,12 @@ export default function ProductsPage() {
                                         : "Бот не видит товар. Нажмите, чтобы показать боту"
                                   }
                                   disabled={apiToggleDisabled}
-                                  className={
+                                  className={cn(
+                                    "hidden sm:inline-flex",
                                     botVisible
                                       ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800"
-                                      : "text-muted-foreground"
-                                  }
+                                      : "text-muted-foreground",
+                                  )}
                                   onClick={(event) => {
                                     event.stopPropagation();
                                     void toggleProductApiVisibility(product);
@@ -1180,6 +1219,24 @@ export default function ProductsPage() {
                                   </DropdownMenuTrigger>
                                   {/* The menu is portaled, but React still passes its clicks up to the row. */}
                                   <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
+                                    {/* Phone only: the two buttons that are hidden in the row. */}
+                                    <DropdownMenuItem asChild className="sm:hidden">
+                                      <Link href={`/print/labels?products=${product.id}`} target="_blank" rel="noopener">
+                                        <Printer />
+                                        Печать этикеток
+                                      </Link>
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      className="sm:hidden"
+                                      disabled={apiToggleDisabled}
+                                      onSelect={() => void toggleProductApiVisibility(product)}
+                                    >
+                                      <Bot />
+                                      <span>
+                                        {botVisible ? "Скрыть от бота" : "Показать боту"}
+                                        {apiToggleDisabled ? <small className="block text-xs">сначала активируйте товар</small> : null}
+                                      </span>
+                                    </DropdownMenuItem>
                                     <DropdownMenuItem
                                       disabled={product.status !== "active" && product.status !== "hidden"}
                                       onSelect={() => void toggleProductVisibility(product)}
@@ -1203,6 +1260,22 @@ export default function ProductsPage() {
                 </tbody>
               </table>
             </div>
+            {/* Outside the table: a cell spanning hidden columns would add empty ones to the fixed layout. */}
+            {isLoading && products.length === 0 ? (
+              <p className="flex items-center justify-center gap-2 border-t bg-white px-4 py-10 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" />
+                Загрузка товаров
+              </p>
+            ) : null}
+            {!isLoading && products.length === 0 ? (
+              <div className="border-t bg-white px-4 py-10">
+                <EmptyState
+                  icon={PackageOpen}
+                  title={productCount === 0 && !isFiltered ? "Товары пока не добавлены" : "Товары не найдены"}
+                  description="Измените поиск или фильтры, либо добавьте первый товар."
+                />
+              </div>
+            ) : null}
           </div>
 
           <div className="mt-4 flex flex-col gap-3 border-t pt-4 md:flex-row md:items-center md:justify-between">

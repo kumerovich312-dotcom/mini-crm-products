@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import type { PosShift } from "@/modules/pos/types";
 
 import { tillApi } from "./api";
-import { dayKey, fmt, methodName, money2, parseSum, qty, timeText } from "./logic";
+import { dayKey, fmt, methodName, money2, parseSum, plural, qty, timeText } from "./logic";
 import { Receipt } from "./receipt";
 import type { TillReturn, TillSale } from "./store";
 import type { Till } from "./till-app";
@@ -97,34 +97,35 @@ export function ShiftScreen({
 
   const open = data.shift.open;
   return (
-    <div className="grid flex-1 gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+    <div className="grid flex-1 gap-3 p-3 sm:gap-4 sm:p-4 lg:grid-cols-[minmax(0,1fr)_340px]">
       <div className="min-w-0 overflow-hidden rounded-2xl border bg-white shadow-sm">
-        <div className="flex flex-wrap items-center gap-3 border-b px-4 py-3">
-          <Button variant="ghost" size="sm" onClick={onClose}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-3 sm:px-4">
+          <Button variant="ghost" size="sm" className="max-sm:-ml-2" onClick={onClose}>
             <ArrowLeft />
             К продаже
           </Button>
           <b>{open ? "Чеки смены" : "Чеки за сегодня"}</b>
           <span className="text-sm text-muted-foreground">
-            {list.length} чек(ов) этой кассы{returns.length > 0 ? `, возвратов: ${returns.length}` : ""}
+            {list.length} {plural(list.length, "чек", "чека", "чеков")} этой кассы{returns.length > 0 ? `, возвратов: ${returns.length}` : ""}
           </span>
           <span className="flex-1" />
-          <div className="flex h-9 w-64 items-center gap-2 rounded-lg border px-3">
-            <Search className="size-4 text-muted-foreground" />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Номер чека или клиент" className="flex-1 bg-transparent text-sm outline-none" />
+          <div className="flex h-10 w-full items-center gap-2 rounded-lg border px-3 sm:h-9 sm:w-64">
+            <Search className="size-4 shrink-0 text-muted-foreground" />
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Номер чека или клиент" className="min-w-0 flex-1 bg-transparent text-sm outline-none" />
           </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-sm">
+          <table className="w-full text-sm">
             <thead>
               <tr className="border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                <th className="px-4 py-2.5">Время</th>
+                {/* A phone shows the time, the number (the buyer under it), the sum and the state; the rest joins as the pane widens. */}
+                <th className="px-3 py-2.5 sm:px-4">Время</th>
                 <th className="px-2 py-2.5">Чек</th>
-                <th className="px-2 py-2.5">Покупатель</th>
-                <th className="px-2 py-2.5 text-right">Товаров</th>
+                <th className="hidden px-2 py-2.5 md:table-cell">Покупатель</th>
+                <th className="hidden px-2 py-2.5 text-right xl:table-cell">Товаров</th>
                 <th className="px-2 py-2.5 text-right">Сумма</th>
-                <th className="px-2 py-2.5">Оплата</th>
-                <th className="px-4 py-2.5">В системе</th>
+                <th className="hidden px-2 py-2.5 sm:table-cell">Оплата</th>
+                <th className="px-3 py-2.5 sm:px-4">В системе</th>
               </tr>
             </thead>
             <tbody>
@@ -142,31 +143,40 @@ export function ShiftScreen({
                       onClick={() => setOpened(row.entry)}
                       className={cn("cursor-pointer border-b last:border-b-0 hover:bg-slate-50", row.entry.state !== "sent" && "bg-amber-50/40")}
                     >
-                      <td className="px-4 py-2.5 tabular-nums">{timeText(row.entry.sale.soldAt)}</td>
-                      <td className="px-2 py-2.5 font-mono text-xs font-semibold text-primary">{row.entry.serverNumber ?? row.entry.numberText}</td>
-                      <td className="px-2 py-2.5">{row.entry.customerName}</td>
-                      <td className="px-2 py-2.5 text-right tabular-nums">{qty(row.entry.sale.items.reduce((sum, item) => sum + item.quantity, 0))}</td>
-                      <td className="px-2 py-2.5 text-right font-semibold tabular-nums">{fmt(row.entry.total)}</td>
-                      <td className="px-2 py-2.5 text-muted-foreground">{paymentText(row.entry, till)}</td>
-                      <td className="px-4 py-2.5">
+                      <td className="whitespace-nowrap px-3 py-2.5 tabular-nums sm:px-4">{timeText(row.entry.sale.soldAt)}</td>
+                      <td className="px-2 py-2.5">
+                        <span className="font-mono text-xs font-semibold text-primary">{row.entry.serverNumber ?? row.entry.numberText}</span>
+                        <small className="block max-w-[140px] truncate text-xs text-muted-foreground md:hidden">{row.entry.customerName}</small>
+                      </td>
+                      <td className="hidden px-2 py-2.5 md:table-cell">{row.entry.customerName}</td>
+                      <td className="hidden px-2 py-2.5 text-right tabular-nums xl:table-cell">{qty(row.entry.sale.items.reduce((sum, item) => sum + item.quantity, 0))}</td>
+                      <td className="whitespace-nowrap px-2 py-2.5 text-right font-semibold tabular-nums">{fmt(row.entry.total)}</td>
+                      <td className="hidden px-2 py-2.5 text-muted-foreground sm:table-cell">{paymentText(row.entry, till)}</td>
+                      <td className="px-3 py-2.5 sm:px-4">
                         <StateBadge state={row.entry.state} error={row.entry.error} />
                       </td>
                     </tr>
                   ) : (
                     <tr key={row.entry.id} className={cn("border-b last:border-b-0", row.entry.state !== "sent" ? "bg-amber-50/40" : "bg-slate-50/60")}>
-                      <td className="px-4 py-2.5 tabular-nums">{timeText(row.entry.returnedAt)}</td>
+                      <td className="whitespace-nowrap px-3 py-2.5 tabular-nums sm:px-4">{timeText(row.entry.returnedAt)}</td>
                       <td className="px-2 py-2.5">
                         <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">
                           <Undo2 className="size-3" />
                           возврат
                         </span>{" "}
                         <span className="font-mono text-xs font-semibold text-muted-foreground">{row.entry.receiptNumber}</span>
+                        <small className="block max-w-[140px] truncate text-xs text-muted-foreground md:hidden">{row.entry.customerName}</small>
+                        {/* A return row does not open: what its hidden columns say goes here. */}
+                        <small className="block text-xs text-muted-foreground xl:hidden">
+                          {qty(row.entry.lines.reduce((sum, line) => sum + line.quantity, 0))} шт
+                          <span className="sm:hidden"> · {returnMoneyText(row.entry, till)}</span>
+                        </small>
                       </td>
-                      <td className="px-2 py-2.5">{row.entry.customerName}</td>
-                      <td className="px-2 py-2.5 text-right tabular-nums">−{qty(row.entry.lines.reduce((sum, line) => sum + line.quantity, 0))}</td>
-                      <td className="px-2 py-2.5 text-right font-semibold tabular-nums text-amber-800">−{fmt(row.entry.amount)}</td>
-                      <td className="px-2 py-2.5 text-muted-foreground">{returnMoneyText(row.entry, till)}</td>
-                      <td className="px-4 py-2.5">
+                      <td className="hidden px-2 py-2.5 md:table-cell">{row.entry.customerName}</td>
+                      <td className="hidden px-2 py-2.5 text-right tabular-nums xl:table-cell">−{qty(row.entry.lines.reduce((sum, line) => sum + line.quantity, 0))}</td>
+                      <td className="whitespace-nowrap px-2 py-2.5 text-right font-semibold tabular-nums text-amber-800">−{fmt(row.entry.amount)}</td>
+                      <td className="hidden px-2 py-2.5 text-muted-foreground sm:table-cell">{returnMoneyText(row.entry, till)}</td>
+                      <td className="px-3 py-2.5 sm:px-4">
                         <StateBadge state={row.entry.state} error={row.entry.error} />
                         {row.entry.state === "error" ? (
                           <>
@@ -190,7 +200,7 @@ export function ShiftScreen({
             </tbody>
           </table>
         </div>
-        <p className="border-t bg-slate-50 px-4 py-2 text-xs text-muted-foreground">
+        <p className="border-t bg-slate-50 px-3 py-2 text-xs text-muted-foreground sm:px-4">
           Клик по чеку — повторить печать, отправить в WhatsApp или сделать возврат (можно и без интернета).
         </p>
       </div>
@@ -303,7 +313,7 @@ function ReceiptDialog({
   return (
     <Dialog open onOpenChange={(open) => (!open ? onClose() : undefined)}>
       <DialogContent className="max-w-[460px]">
-        <div className="space-y-3 p-5">
+        <div className="space-y-3 p-4 sm:p-5">
           <DialogTitle className="text-lg font-semibold">Чек {record.serverNumber ?? record.numberText}</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
             {record.state === "sent" ? "В системе." : record.state === "pending" ? "Ещё на этом компьютере — уйдёт, когда будет связь." : `Система не приняла чек: ${record.error}`}
@@ -378,7 +388,7 @@ export function ShiftDialog({ till, action, onClose }: { till: Till; action: "op
     <Dialog open onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
       <DialogContent className="max-w-[440px]">
         {result ? (
-          <div className="space-y-4 p-6">
+          <div className="space-y-4 p-4 sm:p-6">
             <DialogTitle className="text-lg font-semibold">{action === "open" ? "Смена открыта" : "Смена закрыта"}</DialogTitle>
             <DialogDescription className="text-sm">
               {result.difference === 0
@@ -392,7 +402,7 @@ export function ShiftDialog({ till, action, onClose }: { till: Till; action: "op
             </Button>
           </div>
         ) : (
-          <form className="space-y-4 p-6" onSubmit={(event) => void submit(event)}>
+          <form className="space-y-4 p-4 sm:p-6" onSubmit={(event) => void submit(event)}>
             <DialogTitle className="text-lg font-semibold">{action === "open" ? "Открыть смену" : "Закрыть смену"}</DialogTitle>
             <DialogDescription className="text-sm text-muted-foreground">
               Пересчитайте деньги в ящике кассы точки «{till.data.register.pointName}». По учёту там {fmt(expected)} {unit}.

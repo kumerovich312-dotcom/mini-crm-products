@@ -23,12 +23,13 @@ function Bars({ lines, tone, byMethod }: { lines: ReportLine[]; tone: string; by
   return (
     <div className="space-y-2.5">
       {lines.map((line) => (
-        <div key={line.key} className="grid grid-cols-[minmax(0,11rem)_1fr_auto] items-center gap-3 text-sm">
+        // A phone: the name and the sum on one line, the bar under them at full width — beside them it was a stub.
+        <div key={line.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-sm sm:grid-cols-[minmax(0,11rem)_1fr_auto]">
           <span className="flex min-w-0 items-center gap-1.5">
             {byMethod && line.place ? <span className={cn("size-2 shrink-0 rounded-full", PLACE_DOT[line.place])} /> : null}
             <span className="truncate">{line.name}</span>
           </span>
-          <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
+          <div className="order-last col-span-2 h-2.5 overflow-hidden rounded-full bg-slate-100 sm:order-none sm:col-span-1">
             <i
               className={cn("block h-full rounded-full", byMethod && line.place ? PLACE_DOT[line.place] : tone)}
               style={{
@@ -37,7 +38,7 @@ function Bars({ lines, tone, byMethod }: { lines: ReportLine[]; tone: string; by
               }}
             />
           </div>
-          <span className="w-24 text-right font-semibold tabular-nums">{money(line.amount)}</span>
+          <span className="whitespace-nowrap text-right font-semibold tabular-nums sm:w-24">{money(line.amount)}</span>
         </div>
       ))}
     </div>
@@ -195,15 +196,17 @@ export function ReportPage({ data, tab: initialTab }: { data: ReportPageData; ta
           />
         }
         action={
-          <>
-            <div className="inline-flex rounded-lg border bg-slate-50 p-1">
+          // A phone: the months stretch beside Excel (and «Раньше…»), so no control is left alone on a row.
+          // From 640 the wrapper dissolves into the header's own row.
+          <div className="flex flex-wrap gap-2 sm:contents">
+            <div className="flex min-w-0 flex-1 rounded-lg border bg-slate-50 p-1 sm:inline-flex sm:flex-none">
               {recent.map((month) => (
                 <button
                   key={month}
                   type="button"
                   onClick={() => open(month)}
                   className={cn(
-                    "rounded-md px-3 py-1 text-sm transition-colors",
+                    "flex-1 whitespace-nowrap rounded-md px-2 py-1 text-sm transition-colors sm:flex-none sm:px-3",
                     report.month === month
                       ? "bg-white font-semibold text-primary shadow-sm"
                       : "text-muted-foreground hover:text-foreground",
@@ -215,7 +218,7 @@ export function ReportPage({ data, tab: initialTab }: { data: ReportPageData; ta
             </div>
             {older.length > 0 ? (
               <select
-                className={cn(selectClassName, "w-40")}
+                className={cn(selectClassName, "w-auto min-w-0 flex-1 sm:w-40 sm:flex-none")}
                 value={older.includes(report.month) ? report.month : ""}
                 onChange={(event) => event.target.value && open(event.target.value)}
                 aria-label="Другой месяц"
@@ -232,7 +235,7 @@ export function ReportPage({ data, tab: initialTab }: { data: ReportPageData; ta
               {exporting ? <Loader2 className="animate-spin" /> : <Download />}
               Excel
             </Button>
-          </>
+          </div>
         }
       />
 
@@ -240,22 +243,24 @@ export function ReportPage({ data, tab: initialTab }: { data: ReportPageData; ta
 
       {tab === "money" ? (
         <>
-          <div className={cn("grid gap-3", data.debt !== null ? "md:grid-cols-4" : "md:grid-cols-3")}>
+          {/* Two cards per row on a phone; the figure is smaller in a narrow card, so that millions fit. */}
+          <div className={cn("grid grid-cols-2 gap-3", data.debt !== null ? "md:grid-cols-4" : "md:grid-cols-3")}>
             <Card className="p-4">
               <small className="text-xs text-muted-foreground">Пришло денег</small>
-              <b className="block text-2xl font-semibold tabular-nums text-emerald-700">+{money(report.income)}</b>
+              <b className="block whitespace-nowrap text-xl font-semibold tabular-nums text-emerald-700 lg:text-2xl">+{money(report.income)}</b>
               <span className="text-xs text-muted-foreground">{period}</span>
             </Card>
             <Card className="p-4">
               <small className="text-xs text-muted-foreground">Ушло денег</small>
-              <b className="block text-2xl font-semibold tabular-nums text-red-600">−{money(report.expense)}</b>
+              <b className="block whitespace-nowrap text-xl font-semibold tabular-nums text-red-600 lg:text-2xl">−{money(report.expense)}</b>
               <span className="text-xs text-muted-foreground">
                 {report.supplierPayments ? `из них поставщикам ${money(report.supplierPayments)}` : "поставщикам не платили"}
               </span>
             </Card>
-            <Card className="border-primary/30 bg-primary/5 p-4">
+            {/* Without the debt card there are three: on a phone the result then takes the whole second row. */}
+            <Card className={cn("border-primary/30 bg-primary/5 p-4", data.debt === null && "max-md:col-span-2")}>
               <small className="text-xs text-muted-foreground">Итог по деньгам</small>
-              <b className="block text-2xl font-semibold tabular-nums">
+              <b className="block whitespace-nowrap text-xl font-semibold tabular-nums lg:text-2xl">
                 {result >= 0 ? "+" : "−"}
                 {money(Math.abs(result))}
               </b>
@@ -264,7 +269,7 @@ export function ReportPage({ data, tab: initialTab }: { data: ReportPageData; ta
             {data.debt !== null ? (
               <Card className="border-red-100 p-4">
                 <small className="text-xs text-muted-foreground">Должны поставщикам</small>
-                <b className="block text-2xl font-semibold tabular-nums text-red-600">{money(data.debt)}</b>
+                <b className="block whitespace-nowrap text-xl font-semibold tabular-nums text-red-600 lg:text-2xl">{money(data.debt)}</b>
                 <span className="text-xs text-muted-foreground">на сегодня</span>
               </Card>
             ) : null}

@@ -31,7 +31,7 @@ export default function RegisterPage() {
     }
 
     if (!/^[A-Za-z0-9]{2,6}$/.test(skuPrefix.trim())) {
-      setError("SKU prefix должен содержать 2-6 латинских букв или цифр.");
+      setError("Буквы для артикулов: от 2 до 6 латинских букв или цифр, например ABC.");
       return;
     }
 
@@ -72,7 +72,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-8">
+    <main className="flex min-h-dvh items-center justify-center bg-slate-50 px-3 py-6 sm:px-4 sm:py-8">
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-4">
           <div className="flex size-11 items-center justify-center rounded-lg bg-primary text-primary-foreground">
@@ -99,12 +99,15 @@ export default function RegisterPage() {
               placeholder="Название компании"
               onChange={(event) => setCompanyName(event.target.value)}
             />
-            <Input
-              value={skuPrefix}
-              placeholder="SKU prefix, например JWL"
-              maxLength={6}
-              onChange={(event) => setSkuPrefix(event.target.value)}
-            />
+            <div className="space-y-1.5">
+              <Input
+                value={skuPrefix}
+                placeholder="Буквы для артикулов, например ABC"
+                maxLength={6}
+                onChange={(event) => setSkuPrefix(event.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">С них начинаются артикулы ваших товаров: ABC-00001. От 2 до 6 латинских букв или цифр.</p>
+            </div>
             <Button className="w-full" disabled={isLoading}>
               {isLoading ? <Loader2 className="animate-spin" /> : null}
               Зарегистрироваться

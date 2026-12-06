@@ -84,14 +84,15 @@ export function SuppliersList({ data, openNew }: { data: SuppliersPageData; open
 
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b p-3">
-          <div className="inline-flex rounded-lg border bg-slate-50 p-1">
+          {/* A phone: the tabs take the whole row, like the search under them. */}
+          <div className="flex w-full rounded-lg border bg-slate-50 p-1 sm:inline-flex sm:w-auto">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setFilter(tab.id)}
                 className={cn(
-                  "rounded-md px-3 py-1 text-sm transition-colors",
+                  "flex-1 whitespace-nowrap rounded-md px-3 py-1.5 text-sm transition-colors sm:flex-none sm:py-1",
                   filter === tab.id ? "bg-white font-semibold text-primary shadow-sm" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -104,16 +105,18 @@ export function SuppliersList({ data, openNew }: { data: SuppliersPageData; open
             <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Название или телефон" className="pl-9" />
           </div>
         </div>
+        {/* A phone shows who and the debt, and the row opens the card with «Оплатить»; the button comes at 640,
+            «Приёмки» at 768, the two totals at 1024. */}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] text-sm">
+          <table className="w-full text-sm">
             <thead>
               <tr className="whitespace-nowrap border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 <th className="px-3 py-2.5">Поставщик</th>
-                <th className="px-3 py-2.5">Приёмки</th>
-                <th className="px-3 py-2.5 text-right">Получено товара</th>
-                <th className="px-3 py-2.5 text-right">Оплачено</th>
+                <th className="hidden px-3 py-2.5 md:table-cell">Приёмки</th>
+                <th className="hidden px-3 py-2.5 text-right lg:table-cell">Получено товара</th>
+                <th className="hidden px-3 py-2.5 text-right lg:table-cell">Оплачено</th>
                 <th className="px-3 py-2.5 text-right">Долг, {unit}</th>
-                <th className="w-32 px-3 py-2.5" />
+                <th className="hidden w-32 px-3 py-2.5 sm:table-cell" />
               </tr>
             </thead>
             <tbody>
@@ -135,17 +138,24 @@ export function SuppliersList({ data, openNew }: { data: SuppliersPageData; open
                 return (
                   <tr key={row.id} className="cursor-pointer border-b last:border-b-0 hover:bg-slate-50" onClick={() => router.push(href)}>
                     <td className="max-w-80 px-3 py-2.5">
-                      <Link href={href} onClick={(event) => event.stopPropagation()} className="block truncate font-semibold hover:text-primary">
+                      <Link href={href} onClick={(event) => event.stopPropagation()} className="line-clamp-2 font-semibold [overflow-wrap:anywhere] hover:text-primary">
                         {row.name}
                       </Link>
                       <span className="block truncate text-xs text-muted-foreground">{row.phone ?? "—"}</span>
+                      <span className="block text-xs text-muted-foreground md:hidden">
+                        приёмок: {row.receipts}
+                        {row.lastReceiptOn ? ` · последняя ${dayMonth(row.lastReceiptOn, data.today)}` : ""}
+                      </span>
+                      <span className="block text-xs text-muted-foreground lg:hidden">
+                        получено {money(row.received)} · оплачено {money(row.paid)}
+                      </span>
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2.5">
+                    <td className="hidden whitespace-nowrap px-3 py-2.5 md:table-cell">
                       {row.receipts}
                       {row.lastReceiptOn ? <span className="text-muted-foreground"> · последняя {dayMonth(row.lastReceiptOn, data.today)}</span> : null}
                     </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{money(row.received)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{money(row.paid)}</td>
+                    <td className="hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums lg:table-cell">{money(row.received)}</td>
+                    <td className="hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums lg:table-cell">{money(row.paid)}</td>
                     <td className="whitespace-nowrap px-3 py-2.5 text-right">
                       {row.debt > 0 ? (
                         <>
@@ -158,7 +168,7 @@ export function SuppliersList({ data, openNew }: { data: SuppliersPageData; open
                         <span className="text-slate-300">0</span>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 text-right" onClick={(event) => event.stopPropagation()}>
+                    <td className="hidden px-3 py-2.5 text-right sm:table-cell" onClick={(event) => event.stopPropagation()}>
                       {row.debt > 0 && data.rights.pay && !row.archived ? (
                         <Button size="sm" variant="outline" onClick={() => setDialog({ type: "pay", row })}>
                           Оплатить

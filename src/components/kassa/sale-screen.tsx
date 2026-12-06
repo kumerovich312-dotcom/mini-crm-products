@@ -74,6 +74,16 @@ export function SaleScreen({ till }: { till: Till }) {
   const [payStage, setPayStage] = useState<DisplayPay | null>(null);
   const [lastLine, setLastLine] = useState<{ key: string | null; fresh: boolean }>({ key: null, fresh: false });
   const searchRef = useRef<HTMLInputElement>(null);
+  // The stacked page (a phone) shows a bar with the total while the receipt itself is out of sight.
+  const receiptRef = useRef<HTMLElement>(null);
+  const [receiptInView, setReceiptInView] = useState(true);
+  useEffect(() => {
+    const node = receiptRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setReceiptInView(entry.isIntersecting), { rootMargin: "0px 0px -96px 0px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [view]);
 
   const totals = useMemo(() => cartTotals(lines, receiptDiscount), [lines, receiptDiscount]);
   const cart = useMemo(() => {
@@ -265,7 +275,7 @@ export function SaleScreen({ till }: { till: Till }) {
 
   return (
     // The sale fits the screen: the goods and the receipt scroll inside, the pay button stays in sight.
-    <div className={cn("flex min-h-screen flex-col bg-slate-50", view === "sale" && "lg:h-screen lg:min-h-0 lg:overflow-hidden")}>
+    <div className={cn("flex min-h-dvh flex-col bg-slate-50", view === "sale" && "till:h-dvh till:min-h-0 till:overflow-hidden")}>
       <TopBar
         till={till}
         pending={pending}
@@ -277,7 +287,7 @@ export function SaleScreen({ till }: { till: Till }) {
         display={display.supported ? { connected: display.connected, onOpen: () => void openDisplay() } : null}
       />
       {!net.online ? (
-        <div className="flex items-center gap-3 border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-sm text-amber-900">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 md:px-5">
           <WifiOff className="size-4 shrink-0" />
           <span>
             <b>Нет интернета{net.offlineSince ? ` с ${timeText(net.offlineSince)}` : ""}.</b> Продавать можно: товары, цены и остатки — на{" "}
@@ -291,7 +301,7 @@ export function SaleScreen({ till }: { till: Till }) {
         </div>
       ) : null}
       {till.unbound ? (
-        <div className="flex items-center gap-3 border-b border-red-200 bg-red-50 px-5 py-2.5 text-sm text-red-800">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800 md:px-5">
           <AlertTriangle className="size-4 shrink-0" />
           <span>
             <b>Этот компьютер отвязан от кассы в системе.</b> Неотправленные чеки ещё уйдут в течение 3 дней. Чтобы продавать дальше — привяжите кассу заново.
@@ -303,7 +313,7 @@ export function SaleScreen({ till }: { till: Till }) {
         </div>
       ) : null}
       {data.shift.required && !data.shift.open ? (
-        <div className="flex items-center gap-3 border-b border-blue-200 bg-blue-50 px-5 py-2.5 text-sm text-blue-900">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-blue-200 bg-blue-50 px-3 py-2.5 text-sm text-blue-900 md:px-5">
           <Clock className="size-4 shrink-0" />
           <span>
             <b>Смена не открыта.</b>{" "}
@@ -327,10 +337,11 @@ export function SaleScreen({ till }: { till: Till }) {
           onWhatsapp={openWhatsapp}
         />
       ) : (
-        <div className="grid flex-1 gap-4 p-4 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_420px]">
-          <div className="flex min-w-0 flex-col gap-3 lg:min-h-0">
-            <div className="flex items-center gap-3">
-              <div className="min-w-0 flex-1">
+        <div className="grid flex-1 gap-3 p-3 [--receipt:320px] sm:gap-4 sm:p-4 lg:[--receipt:400px] xl:[--receipt:420px] till:min-h-0 till:grid-cols-[minmax(0,1fr)_var(--receipt)]">
+          {/* The goods pane is a container: its rows look at its own width (400 px on a tablet, 800 px on a laptop). */}
+          <div className="flex min-w-0 flex-col gap-3 [container-type:inline-size] till:min-h-0">
+            <div className="flex flex-col gap-2 roomy:flex-row roomy:items-center roomy:gap-3">
+              <div className="min-w-0 roomy:flex-1">
                 <SearchBox
                   inputRef={searchRef}
                   products={data.products}
@@ -349,22 +360,40 @@ export function SaleScreen({ till }: { till: Till }) {
               />
             </div>
             {catalogView === "scan" ? (
-              <div className="-mx-1 px-1 pb-1 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-                <CartTable
-                  lines={lines}
-                  point={point}
-                  pointName={data.register.pointName}
-                  products={data.products}
-                  onQuantity={setQuantity}
-                  onDiscount={setLineDiscount}
-                  onRemove={removeLine}
-                />
+              <div className="-mx-1 px-1 pb-1 till:min-h-0 till:flex-1 till:overflow-y-auto">
+                {/* A narrow pane has no room for the table of six columns: the same lines as a list. */}
+                <div className="flex flex-col rounded-2xl border bg-white shadow-sm roomy:hidden">
+                  <ReceiptLines
+                    lines={lines}
+                    point={point}
+                    products={data.products}
+                    cart={cart}
+                    emptyText="Сканируйте товар или найдите его по названию — он появится здесь."
+                    onQuantity={setQuantity}
+                    onDiscount={setLineDiscount}
+                    onRemove={removeLine}
+                  />
+                  {lines.length > 0 ? (
+                    <p className="border-t bg-slate-50 px-4 py-2 text-xs text-muted-foreground">Товар спишется с «{data.register.pointName}», когда покупатель оплатит</p>
+                  ) : null}
+                </div>
+                <div className="hidden roomy:block">
+                  <CartTable
+                    lines={lines}
+                    point={point}
+                    pointName={data.register.pointName}
+                    products={data.products}
+                    onQuantity={setQuantity}
+                    onDiscount={setLineDiscount}
+                    onRemove={removeLine}
+                  />
+                </div>
               </div>
             ) : (
               <CatalogPanel view={catalogView} products={data.products} categories={data.categories ?? []} point={point} cart={cart} onAdd={addVariant} />
             )}
           </div>
-          <aside className={cn("flex flex-col rounded-2xl border bg-white shadow-soft lg:min-h-0", catalogView === "scan" && "lg:self-start")}>
+          <aside ref={receiptRef} className={cn("flex scroll-mt-3 flex-col rounded-2xl border bg-white shadow-soft till:min-h-0", catalogView === "scan" && "till:self-start")}>
             <div className="border-b px-4 pb-3 pt-3.5 [@media(max-height:800px)]:pb-2.5 [@media(max-height:800px)]:pt-2.5">
               <h2 className="mb-2.5 flex items-baseline justify-between text-[15px] font-semibold [@media(max-height:800px)]:mb-2">
                 Чек
@@ -409,12 +438,13 @@ export function SaleScreen({ till }: { till: Till }) {
                 <kbd className="rounded border border-white/40 px-1.5 text-[11px] font-semibold">F2</kbd>
               </Button>
               <div className="grid grid-cols-2 gap-2">
-                <Button variant="outline" disabled={lines.length === 0} onClick={() => void park()}>
+                <Button variant="outline" className="px-2" disabled={lines.length === 0} onClick={() => void park()}>
                   <Pause />
                   Отложить чек
                 </Button>
                 <Button
                   variant="outline"
+                  className="px-2"
                   disabled={lines.length === 0 && customer.kind === "retail" && receiptDiscount === 0}
                   onClick={() => {
                     if (lines.length === 0 || window.confirm("Очистить чек?")) clearSale();
@@ -429,8 +459,33 @@ export function SaleScreen({ till }: { till: Till }) {
         </div>
       )}
 
+      {/* The stacked page (a phone): the receipt is under the goods, so its total follows the cashier and leads to it. */}
+      {view === "sale" && lines.length > 0 && !receiptInView ? (
+        <button
+          type="button"
+          onClick={() => receiptRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          className="fixed inset-x-3 bottom-3 z-30 flex h-14 items-center gap-3 rounded-2xl bg-primary px-4 text-left text-white shadow-lg till:hidden"
+        >
+          <ShoppingBasket className="size-5 shrink-0" />
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">
+            Чек · {lines.length} {plural(lines.length, "позиция", "позиции", "позиций")}
+          </span>
+          <b className="whitespace-nowrap text-[17px] tabular-nums">
+            {fmt(totals.total)} {data.company.unit}
+          </b>
+          <ChevronDown className="size-4 shrink-0" />
+        </button>
+      ) : null}
+
       {notice ? (
-        <div className="fixed bottom-5 left-1/2 z-40 -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm text-white shadow-lg">{notice}</div>
+        <div
+          className={cn(
+            "fixed left-1/2 z-40 w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm text-white shadow-lg",
+            lines.length > 0 && !receiptInView ? "bottom-20 till:bottom-5" : "bottom-5",
+          )}
+        >
+          {notice}
+        </div>
       ) : null}
 
       <PayDialog
@@ -509,11 +564,11 @@ function TopBar({
 }) {
   const { data, net, cashier } = till;
   return (
-    <header className="sticky top-0 z-30 flex flex-wrap items-center gap-3 border-b bg-white px-5 py-2.5">
-      <span className="flex size-9 items-center justify-center rounded-lg bg-primary font-bold text-white">С</span>
-      <div className="min-w-0">
+    <header className="z-30 flex flex-wrap items-center gap-x-2.5 gap-y-2 border-b bg-white px-3 py-2 md:sticky md:top-0 md:gap-x-3 md:px-5 md:py-2.5">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary font-bold text-white">С</span>
+      <div className="min-w-0 max-lg:flex-1">
         <b className="block truncate text-[15px]">Касса · {data.register.pointName}</b>
-        <small className="text-xs text-muted-foreground">
+        <small className="block truncate text-xs text-muted-foreground">
           {data.register.name} · чеки {data.register.code}
         </small>
       </div>
@@ -522,65 +577,82 @@ function TopBar({
         onClick={() => void till.sync()}
         title="Обменяться с системой сейчас"
         className={cn(
-          "inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold",
+          "inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold md:px-3",
           net.online ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800",
         )}
       >
         <span className={cn("size-2 rounded-full", net.online ? "bg-emerald-500" : "bg-amber-500", net.syncing && "animate-pulse")} />
-        {net.online
-          ? `Онлайн${net.lastSyncAt ? ` · обмен ${timeText(net.lastSyncAt)}` : ""}${pending > 0 ? ` · отправляем ${pending}` : ""}`
-          : `Нет связи${pending > 0 ? ` · не отправлено ${pending}` : ""}`}
+        {/* The bar is tight below 1280 px: the state and what waits to be sent, without the time of the exchange. */}
+        <span className="xl:hidden">{net.online ? (pending > 0 ? `Отправляем ${pending}` : "Онлайн") : `Нет связи${pending > 0 ? ` · ${pending}` : ""}`}</span>
+        <span className="max-xl:hidden">
+          {net.online
+            ? `Онлайн${net.lastSyncAt ? ` · обмен ${timeText(net.lastSyncAt)}` : ""}${pending > 0 ? ` · отправляем ${pending}` : ""}`
+            : `Нет связи${pending > 0 ? ` · не отправлено ${pending}` : ""}`}
+        </span>
       </button>
       {failed > 0 ? (
-        <button type="button" onClick={onShift} className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700">
+        <button type="button" onClick={onShift} className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 max-lg:order-1">
           Не приняты системой: {failed} — открыть
         </button>
       ) : null}
-      {net.problem ? <span className="text-xs text-red-600">{net.problem}</span> : null}
-      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+      {net.problem ? <span className="text-xs text-red-600 max-lg:order-1 max-lg:w-full">{net.problem}</span> : null}
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground max-xl:hidden">
         <Clock className="size-3.5" />
         {data.shift.open ? `Смена с ${timeText(data.shift.open.openedAt)}` : data.shift.required ? "Смена закрыта" : "Без смен"}
       </span>
-      <span className="flex-1" />
-      {display ? (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={display.onOpen}
-          aria-label="Экран покупателя"
-          title={display.connected ? "Экран покупателя открыт: покупатель видит чек и сумму" : "Открыть экран покупателя во втором окне"}
-        >
-          <MonitorSmartphone />
-          {/* The bar is tight on a 1366 px laptop: the short name there. */}
-          <span className="max-2xl:hidden">Экран покупателя</span>
-          <span className="max-lg:hidden 2xl:hidden">Экран</span>
-          <span className={cn("size-2 rounded-full", display.connected ? "bg-emerald-500" : "bg-slate-300")} />
-        </Button>
-      ) : null}
-      <Button variant="outline" size="sm" onClick={onParked}>
-        <Pause />
-        Отложенные
-        {till.parked.length > 0 ? (
-          <span className="inline-flex size-5 items-center justify-center rounded-full bg-amber-100 text-[11px] font-bold text-amber-800">{till.parked.length}</span>
+      <span className="flex-1 max-lg:hidden" />
+      {/* Below 1024 px the buttons take a row of their own, at equal width; from 1024 px they sit in the bar. */}
+      <div className="flex gap-2 max-lg:order-2 max-lg:w-full max-lg:[&>button]:flex-1 max-lg:[&>button]:px-2 max-sm:[&>button>svg]:hidden lg:contents">
+        {display ? (
+          <Button
+            variant="outline"
+            size="sm"
+            className="max-md:hidden"
+            onClick={display.onOpen}
+            aria-label="Экран покупателя"
+            title={display.connected ? "Экран покупателя открыт: покупатель видит чек и сумму" : "Открыть экран покупателя во втором окне"}
+          >
+            <MonitorSmartphone />
+            {/* The bar is tight on a 1366 px laptop: the short name there. */}
+            <span className="max-2xl:hidden">Экран покупателя</span>
+            <span className="2xl:hidden">Экран</span>
+            <span className={cn("size-2 rounded-full", display.connected ? "bg-emerald-500" : "bg-slate-300")} />
+          </Button>
         ) : null}
-      </Button>
-      <Button variant="outline" size="sm" onClick={onReturn} disabled={!cashier.rights.return} title={cashier.rights.return ? undefined : "Возвраты вам не разрешены"}>
-        <Undo2 />
-        Возврат
-      </Button>
-      <Button variant={view === "shift" ? "default" : "outline"} size="sm" onClick={onShift}>
-        <List />
-        Смена и чеки
-      </Button>
+        <Button variant="outline" size="sm" onClick={onParked}>
+          <Pause />
+          Отложенные
+          {till.parked.length > 0 ? (
+            <span className="inline-flex size-5 items-center justify-center rounded-full bg-amber-100 text-[11px] font-bold text-amber-800">{till.parked.length}</span>
+          ) : null}
+        </Button>
+        <Button variant="outline" size="sm" onClick={onReturn} disabled={!cashier.rights.return} title={cashier.rights.return ? undefined : "Возвраты вам не разрешены"}>
+          <Undo2 />
+          Возврат
+        </Button>
+        <Button variant={view === "shift" ? "default" : "outline"} size="sm" onClick={onShift}>
+          <List />
+          Смена и чеки
+        </Button>
+      </div>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button type="button" className="inline-flex items-center gap-2 rounded-full border px-2 py-1 pr-3 text-sm font-medium hover:bg-slate-50">
+          <button type="button" aria-label={`Продавец: ${cashier.name}`} className="inline-flex shrink-0 items-center gap-2 rounded-full border px-2 py-1 pr-2.5 text-sm font-medium hover:bg-slate-50 min-[1400px]:pr-3">
             <span className="flex size-7 items-center justify-center rounded-full bg-violet-500 text-[11px] font-bold text-white">{initialsOf(cashier.name)}</span>
-            {cashier.name}
+            <span className="max-w-[160px] truncate max-[1399px]:hidden">{cashier.name}</span>
             <ChevronDown className="size-3.5 text-muted-foreground" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          {/* The name is not in the bar below 1400 px: it heads the menu there. */}
+          <p className="max-w-[240px] truncate px-2 py-1.5 text-xs font-medium text-muted-foreground min-[1400px]:hidden">{cashier.name}</p>
+          {display ? (
+            // The bar has no room for this button on a phone.
+            <DropdownMenuItem className="md:hidden" onSelect={display.onOpen}>
+              <MonitorSmartphone />
+              Экран покупателя
+            </DropdownMenuItem>
+          ) : null}
           <DropdownMenuItem onSelect={() => void till.sync()}>
             <RefreshCw />
             Обновить товары и цены
@@ -596,6 +668,8 @@ function TopBar({
 }
 
 type Option = { product: PosProduct; variant: PosVariant };
+
+const touchScreen = () => typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
 
 function SearchBox({
   inputRef,
@@ -614,6 +688,25 @@ function SearchBox({
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  // A touch screen: the field keeps the focus for the barcode scanner, but the on-screen keyboard must not jump
+  // out after every tap on a product. It opens when the cashier taps the field itself.
+  const [quiet, setQuiet] = useState(touchScreen);
+  const leaving = useRef(false);
+  const wakeKeyboard = (event: React.MouseEvent<HTMLInputElement>) => {
+    if (!quiet) return;
+    setQuiet(false);
+    // The field is in focus already, silently. Leave and come back inside this tap: a browser shows the keyboard
+    // for a focus the user asked for. A touch that became a scroll never gets here, and the focus stays.
+    const field = event.currentTarget;
+    field.removeAttribute("inputmode");
+    leaving.current = true;
+    field.blur();
+    field.focus();
+  };
+  const onBlur = () => {
+    if (leaving.current) leaving.current = false;
+    else setQuiet(touchScreen());
+  };
   const hits = useMemo(() => searchProducts(products, query), [products, query]);
   const options = useMemo<Option[]>(() => hits.flatMap((hit) => hit.variants.map((variant) => ({ product: hit.product, variant }))), [hits]);
 
@@ -654,18 +747,21 @@ function SearchBox({
 
   return (
     <div className="relative">
-      <div className="flex h-14 items-center gap-3 rounded-2xl border-2 border-primary/40 bg-white px-4 shadow-sm focus-within:border-primary">
-        {query ? <Search className="size-5 text-primary" /> : <ScanBarcode className="size-5 text-primary" />}
+      <div className="flex h-14 items-center gap-2.5 rounded-2xl border-2 border-primary/40 bg-white px-3 shadow-sm focus-within:border-primary sm:gap-3 sm:px-4">
+        {query ? <Search className="size-5 shrink-0 text-primary" /> : <ScanBarcode className="size-5 shrink-0 text-primary" />}
         <input
           ref={inputRef}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={onKeyDown}
           autoFocus
-          placeholder="Сканируйте штрих-код или ищите: название, артикул"
-          className="h-full flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground"
+          inputMode={quiet ? "none" : undefined}
+          onClick={wakeKeyboard}
+          onBlur={onBlur}
+          placeholder="Штрих-код, название или артикул"
+          className="h-full min-w-0 flex-1 text-ellipsis bg-transparent text-base outline-none placeholder:text-muted-foreground"
         />
-        <kbd className="rounded border px-1.5 text-[11px] font-semibold text-muted-foreground">{query ? "Esc" : "F1"}</kbd>
+        <kbd className="rounded border px-1.5 text-[11px] font-semibold text-muted-foreground max-md:hidden">{query ? "Esc" : "F1"}</kbd>
       </div>
       {query.trim() ? (
         <div className="absolute inset-x-0 top-16 z-20 max-h-[65vh] overflow-y-auto rounded-2xl border bg-white shadow-xl">
@@ -878,6 +974,7 @@ function ReceiptLines({
   point,
   products,
   cart,
+  emptyText = "Нажмите на товар слева или сканируйте штрих-код.",
   onQuantity,
   onDiscount,
   onRemove,
@@ -886,6 +983,8 @@ function ReceiptLines({
   point: string;
   products: PosProduct[];
   cart: Map<string, number>;
+  /** What to do while the receipt is empty: the catalog is not always next to it. */
+  emptyText?: string;
   onQuantity: (key: string, quantity: number) => void;
   onDiscount: (key: string, discount: number) => void;
   onRemove: (key: string) => void;
@@ -904,13 +1003,13 @@ function ReceiptLines({
       <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-10 text-center">
         <ShoppingBasket className="size-8 text-slate-300" />
         <p className="font-medium">Чек пустой</p>
-        <p className="text-sm text-muted-foreground">Нажмите на товар слева или сканируйте штрих-код.</p>
+        <p className="text-sm text-muted-foreground">{emptyText}</p>
       </div>
     );
   }
 
   return (
-    <div ref={listRef} className="min-h-[120px] flex-1 overflow-y-auto px-4 py-1 max-lg:max-h-[50vh]">
+    <div ref={listRef} className="max-h-[50vh] min-h-[120px] flex-1 overflow-y-auto px-4 py-1 till:max-h-none">
       {lines.map((line) => {
         const variant = variants.get(line.variantId);
         const left = variant ? freeAt(variant, point) - (cart.get(line.variantId) ?? 0) : null;

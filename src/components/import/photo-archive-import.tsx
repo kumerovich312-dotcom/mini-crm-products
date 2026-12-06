@@ -334,10 +334,11 @@ export function PhotoArchiveImport() {
               if (!running) void chooseArchive(event.dataTransfer.files[0]);
             }}
           >
-            <div className="flex size-11 items-center justify-center rounded-xl bg-white text-primary shadow-soft">
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-white text-primary shadow-soft">
               {isReading ? <Loader2 className="size-5 animate-spin" /> : <FileArchive className="size-5" />}
             </div>
-            <div className="min-w-0 flex-1">
+            {/* basis-40: on a phone the button drops to its own row instead of squeezing this text into a few letters. */}
+            <div className="min-w-0 flex-1 basis-40">
               {scan ? (
                 <>
                   <p className="truncate text-sm font-semibold">{scan.archive.name}</p>
@@ -352,7 +353,13 @@ export function PhotoArchiveImport() {
                 </>
               )}
             </div>
-            <Button variant="outline" size="sm" disabled={isReading || running} onClick={() => inputRef.current?.click()}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full sm:w-auto"
+              disabled={isReading || running}
+              onClick={() => inputRef.current?.click()}
+            >
               <UploadCloud />
               {scan ? "Другой архив" : "Выбрать архив"}
             </Button>
@@ -423,7 +430,7 @@ export function PhotoArchiveImport() {
                     {scan.products.slice(0, LIST_LIMIT).map((item) => (
                       <tr key={item.product.id} className="border-t">
                         <td className="px-3 py-2">
-                          <p className="font-medium">{item.product.name}</p>
+                          <p className="font-medium [overflow-wrap:anywhere]">{item.product.name}</p>
                           <p className="text-xs text-muted-foreground">
                             {item.product.sku}
                             {item.product.photoCount > 0 ? ` · сейчас ${item.product.photoCount} фото` : ""}
@@ -451,7 +458,7 @@ export function PhotoArchiveImport() {
                     {scan.unmatched.slice(0, LIST_LIMIT).map((photo) => (
                       <tr key={photo.entry.path} className="border-t">
                         <td className="px-3 py-2">
-                          <p className="font-medium text-amber-700">{photo.fileName}</p>
+                          <p className="font-medium text-amber-700 [overflow-wrap:anywhere]">{photo.fileName}</p>
                           <p className="text-xs text-muted-foreground">
                             нет товара с артикулом «{photo.guess}»
                           </p>

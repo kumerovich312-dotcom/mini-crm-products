@@ -327,7 +327,7 @@ export function SupplierFormDialog({
             }}
           >
             <Field label="Название">
-              <Input value={input.name} onChange={(event) => set({ name: event.target.value })} placeholder="ОсОО «Текстиль Ош» или имя" autoFocus aria-label="Название" />
+              <Input value={input.name} onChange={(event) => set({ name: event.target.value })} placeholder="ОсОО «Азия Опт» или имя" autoFocus aria-label="Название" />
             </Field>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Телефон">

@@ -41,7 +41,7 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+    <main className="flex min-h-dvh items-center justify-center bg-slate-50 px-3 py-6 sm:px-4">
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-4">
           <div className="flex size-11 items-center justify-center rounded-lg bg-primary text-primary-foreground">

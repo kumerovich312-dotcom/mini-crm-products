@@ -171,7 +171,7 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
     <Dialog open onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
       <DialogContent className="max-w-[620px]">
         {done ? (
-          <div className="space-y-4 p-6">
+          <div className="space-y-4 p-4 sm:p-6">
             <span className="flex size-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
               <CheckCircle2 className="size-7" />
             </span>
@@ -206,9 +206,9 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
             </Button>
           </div>
         ) : (
-          <div className="space-y-4 p-6">
+          <div className="space-y-4 p-4 sm:p-6">
             <div className="flex items-center gap-3">
-              <span className="flex size-10 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
                 <Undo2 className="size-5" />
               </span>
               <div>
@@ -309,7 +309,7 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
                   ) : null}
                   <label className="space-y-1.5">
                     <span className="text-sm font-medium">Причина</span>
-                    <Input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={300} placeholder="Например: не подошёл размер" />
+                    <Input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={300} placeholder="Например: брак или не подошёл" />
                   </label>
                 </div>
               </>

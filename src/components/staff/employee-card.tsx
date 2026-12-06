@@ -553,10 +553,11 @@ function History({ items }: { items: EmployeeCardData["history"] }) {
   return (
     <Card className="divide-y">
       {items.map((item) => (
-        <div key={item.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 px-5 py-3 text-sm">
-          <span className="w-36 shrink-0 tabular-nums text-muted-foreground">{momentFormat.format(new Date(item.createdAt))}</span>
-          <span className="min-w-0 flex-1">{item.summary}</span>
-          <span className="text-xs text-muted-foreground">{item.actorName}</span>
+        // On a phone: when and who on the first line, what happened under them at full width.
+        <div key={item.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 px-4 py-3 text-sm sm:px-5">
+          <span className="shrink-0 tabular-nums text-muted-foreground max-sm:text-xs sm:w-36">{momentFormat.format(new Date(item.createdAt))}</span>
+          <span className="order-last basis-full [overflow-wrap:anywhere] sm:order-none sm:min-w-0 sm:flex-1 sm:basis-0">{item.summary}</span>
+          <span className="ml-auto min-w-0 truncate text-xs text-muted-foreground sm:ml-0">{item.actorName}</span>
         </div>
       ))}
     </Card>

@@ -111,7 +111,7 @@ export function CategoryQuickDialog({
                 autoFocus
                 maxLength={120}
                 value={name}
-                placeholder="Например: Кроссовки"
+                placeholder="Например: Чайники"
                 aria-invalid={Boolean(error) || undefined}
                 onChange={(event) => {
                   setName(event.target.value);
@@ -140,7 +140,7 @@ export function CategoryQuickDialog({
                 ))}
               </select>
               <p className="text-xs text-muted-foreground">
-                Не больше трёх уровней, например: Обувь › Женская › Кроссовки.
+                Не больше трёх уровней, например: Бытовая техника › Для кухни › Чайники.
               </p>
             </div>
             {error ? (

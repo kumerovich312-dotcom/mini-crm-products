@@ -100,6 +100,10 @@ export function OperationsPage({ data, openSettings = false }: { data: Operation
   const monthText = data.filters.month === "all" ? "За всё время" : `За ${monthLabel(data.filters.month, data.today).toLowerCase()}`;
   const result = data.totals.income - data.totals.expense;
   const months = data.months.includes(data.filters.month) || data.filters.month === "all" ? data.months : [data.filters.month, ...data.months];
+  // The header buttons on a phone. Under 380 px the icons go, so the words still fit their columns.
+  const phoneButton = "gap-1.5 max-[379px]:[&>svg]:hidden sm:gap-2";
+  // Three in a row; four (Excel and the three operations, without the settings) — two rows of two.
+  const moneySpan = data.rights.settings === data.form.canTransfer ? "col-span-2" : "col-span-3";
 
   return (
     <div className="space-y-4">
@@ -108,46 +112,55 @@ export function OperationsPage({ data, openSettings = false }: { data: Operation
         description="Все приходы, расходы и переводы. У каждой — способ оплаты: наличные, карта, MKassa, перевод."
         hint={<p>Изменить или удалить операцию нельзя — только отменить обратной строкой. Так видно, что было на самом деле.</p>}
         action={
-          <>
+          // A phone: the buttons stand in even rows of a six-column grid — the settings and Excel, then the
+          // operations — and a narrow column takes from a button's padding. From 640 the grid dissolves into
+          // the header's own row, as before.
+          <div className="grid grid-cols-6 gap-2 sm:contents">
             {data.rights.settings ? (
-              <Button variant="ghost" onClick={() => setDialog({ type: "settings" })}>
+              <Button variant="ghost" className={cn(phoneButton, "col-span-4")} onClick={() => setDialog({ type: "settings" })}>
                 <Tags />
                 Статьи и способы оплаты
               </Button>
             ) : null}
-            <Button variant="outline" onClick={download} disabled={exporting || data.total === 0}>
+            <Button
+              variant="outline"
+              className={cn(phoneButton, data.rights.settings ? "col-span-2" : moneySpan)}
+              onClick={download}
+              disabled={exporting || data.total === 0}
+            >
               {exporting ? <Loader2 className="animate-spin" /> : <Download />}
               Excel
             </Button>
-            <Button variant="outline" className="text-emerald-700" onClick={() => setDialog({ type: "operation", kind: "in" })}>
+            <Button variant="outline" className={cn(phoneButton, moneySpan, "text-emerald-700")} onClick={() => setDialog({ type: "operation", kind: "in" })}>
               <ArrowDownLeft />
               Приход
             </Button>
-            <Button variant="outline" className="text-red-600" onClick={() => setDialog({ type: "operation", kind: "out" })}>
+            <Button variant="outline" className={cn(phoneButton, moneySpan, "text-red-600")} onClick={() => setDialog({ type: "operation", kind: "out" })}>
               <ArrowUpRight />
               Расход
             </Button>
             {data.form.canTransfer ? (
-              <Button onClick={() => setDialog({ type: "operation", kind: "transfer" })}>
+              <Button className={cn(phoneButton, moneySpan)} onClick={() => setDialog({ type: "operation", kind: "transfer" })}>
                 <ArrowLeftRight />
                 Перевод
               </Button>
             ) : null}
-          </>
+          </div>
         }
       />
       <Notice notice={notice} onClose={() => setNotice(null)} />
 
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b p-3">
-          <div className="inline-flex rounded-lg border bg-slate-50 p-1">
+        {/* A phone: the tabs and the search take the whole width, the month and the way to pay share a row. */}
+        <div className="grid grid-cols-2 gap-2 border-b p-3 sm:flex sm:flex-wrap sm:items-center">
+          <div className="col-span-2 flex rounded-lg border bg-slate-50 p-1 sm:inline-flex">
             {KIND_TABS.map((tab) => (
               <button
                 key={tab.id || "all"}
                 type="button"
                 onClick={() => setParam({ kind: tab.id || null })}
                 className={cn(
-                  "rounded-md px-3 py-1 text-sm transition-colors",
+                  "flex-1 whitespace-nowrap rounded-md px-2 py-1.5 text-sm transition-colors sm:flex-none sm:px-3 sm:py-1",
                   (data.filters.kind ?? "") === tab.id ? "bg-white font-semibold text-primary shadow-sm" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -155,8 +168,9 @@ export function OperationsPage({ data, openSettings = false }: { data: Operation
               </button>
             ))}
           </div>
+          {/* On a phone the two selects get less right padding: with the usual one «Декабрь 2026» was cut. */}
           <select
-            className={cn(selectClassName, "w-44")}
+            className={cn(selectClassName, "pr-3 sm:w-40 sm:pr-8 lg:w-44")}
             value={data.filters.month}
             onChange={(event) => setParam({ month: event.target.value })}
             aria-label="Месяц"
@@ -169,12 +183,13 @@ export function OperationsPage({ data, openSettings = false }: { data: Operation
             <option value="all">За всё время</option>
           </select>
           <select
-            className={cn(selectClassName, "w-56")}
+            className={cn(selectClassName, "pr-3 sm:w-48 sm:pr-8 lg:w-56")}
             value={data.filters.pay ?? ""}
             onChange={(event) => setParam({ pay: event.target.value || null })}
             aria-label="Способ оплаты"
           >
-            <option value="">Любой способ оплаты</option>
+            {/* Short: in half a phone's width «Любой способ оплаты» was cut mid-word. */}
+            <option value="">Любой способ</option>
             {(["cash", "cashless", "bank"] as const).map((place) => {
               const items = data.payFilterOptions.filter((option) => option.place === place);
               if (items.length === 0) return null;
@@ -190,7 +205,7 @@ export function OperationsPage({ data, openSettings = false }: { data: Operation
             })}
           </select>
           <select
-            className={cn(selectClassName, "w-48")}
+            className={cn(selectClassName, "col-span-2 sm:w-48")}
             value={data.filters.categoryId ?? ""}
             onChange={(event) => setParam({ category: event.target.value || null })}
             aria-label="Статья"
@@ -209,7 +224,7 @@ export function OperationsPage({ data, openSettings = false }: { data: Operation
             ))}
           </select>
           <form
-            className="relative min-w-56 flex-1"
+            className="relative col-span-2 sm:min-w-56 sm:flex-1"
             onSubmit={(event) => {
               event.preventDefault();
               setParam({ q: search.trim() || null });

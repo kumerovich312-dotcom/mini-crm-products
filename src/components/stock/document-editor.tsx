@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { Fragment, useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -420,46 +420,52 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
       </>
     );
 
+  const canFile = kind === "receipt" && canEdit;
+  const canSheet = kind === "count" && lines.length > 0;
+  const payable = Boolean(data.payment && data.payment.unpaid > 0 && data.canPay && doc.supplierId);
+  // A phone keeps the header to the title: the main actions are in the bar at the bottom of the screen
+  // (phoneBar), the rest in «⋯». From 640 px all of them are buttons in the header, as before.
+  const inHeader = "hidden sm:inline-flex";
   const actions = (
     <>
-      {kind === "receipt" && canEdit ? (
-        <Button variant="outline" onClick={() => setDialog("file")} disabled={busy}>
+      {canFile ? (
+        <Button variant="outline" className={inHeader} onClick={() => setDialog("file")} disabled={busy}>
           <FileSpreadsheet />
           Строки из Excel
         </Button>
       ) : null}
       {receiptGaps ? (
-        <Button variant="outline" onClick={() => openForm("act")} disabled={busy} title="Недостача, лишнее и брак — на печать или в Excel">
+        <Button variant="outline" className={inHeader} onClick={() => openForm("act")} disabled={busy} title="Недостача, лишнее и брак — на печать или в Excel">
           <FileText />
           Акт для поставщика
         </Button>
       ) : null}
-      {kind === "count" && lines.length > 0 ? (
-        <Button variant="outline" onClick={() => openForm("sheet")} disabled={busy} title="Список на бумаге: что считать, место для факта">
+      {canSheet ? (
+        <Button variant="outline" className={inHeader} onClick={() => openForm("sheet")} disabled={busy} title="Список на бумаге: что считать, место для факта">
           <Printer />
           Лист для подсчёта
         </Button>
       ) : null}
       {canEdit ? (
-        <Button variant="outline" onClick={save} disabled={busy || !dirty}>
+        <Button variant="outline" className={inHeader} onClick={save} disabled={busy || !dirty}>
           {busy ? <Loader2 className="animate-spin" /> : <Save />}
           Сохранить
         </Button>
       ) : null}
       {canPost ? (
-        <Button onClick={() => setDialog("post")} disabled={busy}>
+        <Button className={inHeader} onClick={() => setDialog("post")} disabled={busy}>
           <Check />
           Провести
         </Button>
       ) : null}
-      {data.payment && data.payment.unpaid > 0 && data.canPay && doc.supplierId ? (
-        <Button onClick={() => setDialog("pay")} disabled={busy}>
+      {payable ? (
+        <Button className={inHeader} onClick={() => setDialog("pay")} disabled={busy}>
           <Wallet />
           Оплатить
         </Button>
       ) : null}
       {canCancel ? (
-        <Button variant="outline" onClick={() => setDialog("cancel")} disabled={busy}>
+        <Button variant="outline" className={inHeader} onClick={() => setDialog("cancel")} disabled={busy}>
           <Undo2 />
           Отменить документ
         </Button>
@@ -468,29 +474,80 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
           Создан {doc.source === "pos" ? "кассой" : "заказом"} — не отменяется. Товар возвращают возвратом в {doc.source === "pos" ? "чеке" : "заказе"}.
         </span>
       ) : null}
-      {canEdit ? (
+      {canEdit || receiptGaps || canSheet || canCancel ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="icon" aria-label="Ещё действия" disabled={busy}>
+            {/* Without the right to edit the menu holds only what a phone moved here. */}
+            <Button variant="outline" size="icon" aria-label="Ещё действия" disabled={busy} className={canEdit ? undefined : "sm:hidden"}>
               <MoreHorizontal />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-64">
-            {kind === "count" ? (
+            {canFile ? (
+              <DropdownMenuItem className="sm:hidden" onSelect={() => setDialog("file")}>
+                <FileSpreadsheet className="size-4" />
+                Строки из Excel
+              </DropdownMenuItem>
+            ) : null}
+            {receiptGaps ? (
+              <DropdownMenuItem className="sm:hidden" onSelect={() => openForm("act")}>
+                <FileText className="size-4" />
+                Акт для поставщика
+              </DropdownMenuItem>
+            ) : null}
+            {canSheet ? (
+              <DropdownMenuItem className="sm:hidden" onSelect={() => openForm("sheet")}>
+                <Printer className="size-4" />
+                Лист для подсчёта
+              </DropdownMenuItem>
+            ) : null}
+            {canCancel ? (
+              <DropdownMenuItem className="sm:hidden" onSelect={() => setDialog("cancel")}>
+                <Undo2 className="size-4" />
+                Отменить документ
+              </DropdownMenuItem>
+            ) : null}
+            {kind === "count" && canEdit ? (
               <DropdownMenuItem onSelect={addPointGoods}>
                 <PackagePlus className="size-4" />
                 Добавить все товары точки
               </DropdownMenuItem>
             ) : null}
-            <DropdownMenuItem onSelect={() => setDialog("delete")} className="text-red-600 focus:text-red-700">
-              <Trash2 className="size-4" />
-              Удалить черновик
-            </DropdownMenuItem>
+            {canEdit ? (
+              <DropdownMenuItem onSelect={() => setDialog("delete")} className="text-red-600 focus:text-red-700">
+                <Trash2 className="size-4" />
+                Удалить черновик
+              </DropdownMenuItem>
+            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
     </>
   );
+  const phoneBar =
+    canEdit || canPost || payable ? (
+      <div className="flex w-full gap-2 rounded-xl border bg-white p-2 shadow-lg sm:hidden">
+        {canEdit ? (
+          <Button variant="outline" className="flex-1" onClick={save} disabled={busy || !dirty}>
+            {busy ? <Loader2 className="animate-spin" /> : <Save />}
+            Сохранить
+          </Button>
+        ) : null}
+        {canPost ? (
+          <Button className="flex-1" onClick={() => setDialog("post")} disabled={busy}>
+            <Check />
+            Провести
+          </Button>
+        ) : null}
+        {payable ? (
+          <Button className="flex-1" onClick={() => setDialog("pay")} disabled={busy}>
+            <Wallet />
+            Оплатить
+          </Button>
+        ) : null}
+      </div>
+    ) : null;
+  const countBar = kind === "count" && draft && lines.length > 0;
 
   const source_ = DOCUMENT_SOURCE_LABELS[doc.source];
   const history = [
@@ -549,6 +606,7 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
                   ? "Сканируйте товар — факт +1, или найдите по названию, артикулу"
                   : "Сканируйте штрих-код или введите название, артикул"
               }
+              shortPlaceholder="Штрих-код, название или артикул"
               hint={`скан = +1 в «${QUANTITY_LABEL[kind]}»`}
             />
           </div>
@@ -586,8 +644,14 @@ export function DocumentEditor({ data }: { data: StockDocumentPageData }) {
 
       <Notes kind={kind} totals={totals} draft={draft} canEdit={canEdit} canSeeCost={canSeeCost} notCounted={notCounted.length} />
 
-      {kind === "count" && draft && lines.length > 0 ? (
-        <CountBar totals={totals} canSeeCost={canSeeCost} currency={currency} lines={lines.length} notCounted={notCounted.length} />
+      {/* Stays at the bottom of the screen while the lines scroll: the count totals and, on a phone, the main actions. */}
+      {countBar || phoneBar ? (
+        <div className={cn("sticky bottom-3 z-20 flex flex-col items-center gap-2 sm:bottom-4", !countBar && "sm:hidden")}>
+          {countBar ? (
+            <CountBar totals={totals} canSeeCost={canSeeCost} currency={currency} lines={lines.length} notCounted={notCounted.length} />
+          ) : null}
+          {phoneBar}
+        </div>
       ) : null}
 
       {dialog === "post" ? (
@@ -741,10 +805,17 @@ function HeaderFields({
   /** The supplier card of a posted document. */
   supplierHref: string | null;
 }) {
+  // Phone: two fields per row; a long one, or the odd one of three, takes the whole row.
+  const wide = "col-span-2 sm:col-span-1";
   const pointSelect = (key: "warehouseId" | "toWarehouseId", label: string) => (
     <Field label={label} key={key}>
       {editable ? (
-        <select className={selectClassName} value={header[key]} onChange={(event) => onChange({ [key]: event.target.value })} aria-label={label}>
+        <select
+          className={cn(selectClassName, "max-sm:pr-2")}
+          value={header[key]}
+          onChange={(event) => onChange({ [key]: event.target.value })}
+          aria-label={label}
+        >
           {key === "toWarehouseId" && !header.toWarehouseId ? <option value="">Выберите точку</option> : null}
           {points.map((point) => (
             <option
@@ -772,7 +843,7 @@ function HeaderFields({
     </Field>
   );
   const supplierField = (placeholder: string) => (
-    <Field label="Поставщик" key="supplier">
+    <Field label="Поставщик" key="supplier" className={wide}>
       {editable ? (
         <Input
           value={header.supplier}
@@ -792,8 +863,8 @@ function HeaderFields({
       )}
     </Field>
   );
-  const date = (
-    <Field label="Дата" key="date">
+  const date = (className?: string) => (
+    <Field label="Дата" key="date" className={className}>
       {editable ? (
         <Input type="date" value={header.docDate} onChange={(event) => onChange({ docDate: event.target.value })} aria-label="Дата" />
       ) : (
@@ -806,45 +877,50 @@ function HeaderFields({
   switch (kind) {
     case "receipt":
       fields = [
-        supplierField("Выберите или впишите нового"),
+        supplierField("Выберите или впишите"),
         pointSelect("warehouseId", "На точку"),
-        date,
-        text("supplierDoc", "Накладная поставщика", "№ и дата"),
+        date(),
+        text("supplierDoc", "Накладная поставщика", "№ и дата", { className: wide }),
       ];
       break;
     case "writeoff":
       fields = [
         pointSelect("warehouseId", "С точки"),
-        date,
-        text("reason", "Причина", "Брак, порча, потеря…", { list: "writeoff-reasons", className: "lg:col-span-2" }),
+        date(),
+        text("reason", "Причина", "Брак, порча, потеря…", { list: "writeoff-reasons", className: "col-span-2" }),
       ];
       break;
     case "transfer":
-      fields = [pointSelect("warehouseId", "Откуда"), pointSelect("toWarehouseId", "Куда"), date];
+      fields = [pointSelect("warehouseId", "Откуда"), pointSelect("toWarehouseId", "Куда"), date(wide)];
       break;
     case "count":
       fields = [
         pointSelect("warehouseId", "Где считаем"),
-        date,
-        <Field label="Учёт зафиксирован" key="started">
+        date(),
+        <Field label="Учёт зафиксирован" key="started" className={wide}>
           <ReadValue>{countStartedAt ? dateTime(countStartedAt) : "—"}</ReadValue>
         </Field>,
       ];
       break;
     case "customer_return":
-      fields = [pointSelect("warehouseId", "На точку"), date, text("reason", "Основание", "Номер заказа, причина возврата", { className: "lg:col-span-2" })];
+      fields = [pointSelect("warehouseId", "На точку"), date(), text("reason", "Основание", "Номер заказа, причина возврата", { className: "col-span-2" })];
       break;
     case "supplier_return":
-      fields = [supplierField("Кому возвращаем"), pointSelect("warehouseId", "С точки"), date, text("reason", "Основание", "Брак, пересорт, по договорённости")];
+      fields = [
+        supplierField("Кому возвращаем"),
+        pointSelect("warehouseId", "С точки"),
+        date(),
+        text("reason", "Основание", "Брак, пересорт…", { className: wide }),
+      ];
       break;
     default:
-      fields = [pointSelect("warehouseId", "Точка"), date];
+      fields = [pointSelect("warehouseId", "Точка"), date()];
   }
 
   return (
-    <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 p-4 lg:grid-cols-4">
       {fields}
-      {text("comment", "Комментарий", "Необязательно", { className: "sm:col-span-2 lg:col-span-4" })}
+      {text("comment", "Комментарий", "Необязательно", { className: "col-span-2 lg:col-span-4" })}
       {editable && (kind === "receipt" || kind === "supplier_return") ? (
         <datalist id="supplier-names">
           {supplierNames.map((name) => (
@@ -884,6 +960,7 @@ function NumberField({
   label,
   placeholder,
   wide,
+  className,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -891,6 +968,8 @@ function NumberField({
   label: string;
   placeholder?: string;
   wide?: boolean;
+  /** Another width, e.g. for the fields a phone shows under the line. */
+  className?: string;
 }) {
   return (
     <input
@@ -905,20 +984,46 @@ function NumberField({
         "h-9 rounded-md border border-input bg-white px-2 text-right text-sm tabular-nums outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20",
         wide ? "w-24" : "w-20",
         invalid && "border-red-400 bg-red-50",
+        className,
       )}
     />
   );
 }
 
-function ProductCell({ line, fresh, linked }: { line: EditorLine; fresh: boolean; linked: boolean }) {
+/** Phone: a field of the line with its name above it — the table itself shows only the item and the main quantity. */
+function PhoneField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block min-w-0">
+      <span className="mb-1 block truncate text-[11px] text-muted-foreground">{label}</span>
+      <span className="block text-sm tabular-nums">{children}</span>
+    </label>
+  );
+}
+
+function ProductCell({
+  line,
+  row,
+  fresh,
+  linked,
+  children,
+}: {
+  line: EditorLine;
+  /** The number of the line. Errors name lines by it («Строка 17: …»), and its own column shows only from 1280 px. */
+  row?: number;
+  fresh: boolean;
+  linked: boolean;
+  /** Under the name: what the hidden columns of a narrow window would show. */
+  children?: React.ReactNode;
+}) {
   const name = (
     <>
+      {row ? <span className="tabular-nums text-muted-foreground xl:hidden">{row}. </span> : null}
       {line.productName}
       {line.variantTitle ? <span className="text-muted-foreground"> · {line.variantTitle}</span> : null}
     </>
   );
   return (
-    <td className="min-w-56 px-3 py-2">
+    <td className="px-3 py-2 md:min-w-40 2xl:min-w-56">
       {linked ? (
         <Link href={`/dashboard/products/${line.productId}/edit?tab=stock`} className="block hover:text-primary">
           {name}
@@ -930,14 +1035,15 @@ function ProductCell({ line, fresh, linked }: { line: EditorLine; fresh: boolean
         {line.sku}
         {fresh ? <span className="font-sans text-emerald-700"> · только что добавлен</span> : null}
       </span>
+      {children}
     </td>
   );
 }
 
 function RemoveCell({ onRemove, label }: { onRemove: () => void; label: string }) {
   return (
-    <td className="w-10 px-2 py-2 text-right">
-      <button type="button" onClick={onRemove} aria-label={label} className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600">
+    <td className="w-10 px-2 py-2 text-right max-md:px-1">
+      <button type="button" onClick={onRemove} aria-label={label} className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 max-md:p-2.5">
         <X className="size-4" />
       </button>
     </td>
@@ -954,7 +1060,11 @@ function EmptyLines({ editable, colSpan }: { editable: boolean; colSpan: number 
   );
 }
 
-const th = "px-3 py-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground";
+// Number columns are tighter below 1280 px: a tablet then shows the whole line without scrolling sideways.
+// «Товар» takes the spare width there (md:max-xl:w-full on its header), so a name is not squeezed into three lines.
+const th = "px-2 py-2.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground xl:px-3";
+const cell = "px-2 py-2 xl:px-3";
+const dash = <span className="text-slate-300">—</span>;
 
 function Tag({ tone, children }: { tone: "amber" | "blue" | "red" | "green"; children: React.ReactNode }) {
   const tones = {
@@ -983,17 +1093,22 @@ function ReceiptLines({ lines, editable, draft, canSeeCost, flash, onChange, onR
   const columns = 6 + (canSeeCost ? 2 : 0) + (editable ? 1 : 0);
   return (
     <div className="overflow-x-auto border-t">
-      <table className="w-full min-w-[900px] text-sm">
+      {/*
+        One table for every width. Below 768 px a line is the item, «Принято» and the cross, with its other fields
+        in a second row under it. From 768 px the fields are columns; the discrepancy tags stay under the name
+        until 1024 px, and the line number comes at 1280 px.
+      */}
+      <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-slate-50 text-left">
-            <th className={cn(th, "w-10")}>#</th>
-            <th className={th}>Товар</th>
-            <th className={cn(th, "text-right")}>По накладной</th>
+            <th className={cn(th, "hidden w-10 xl:table-cell")}>#</th>
+            <th className={cn(th, "px-3 md:max-xl:w-full")}>Товар</th>
+            <th className={cn(th, "hidden text-right md:table-cell")}>По накладной</th>
             <th className={cn(th, "text-right")}>Принято</th>
-            <th className={cn(th, "text-right")}>Из них брак</th>
-            <th className={th}>Расхождение</th>
-            {canSeeCost ? <th className={cn(th, "text-right")}>Цена закупки</th> : null}
-            {canSeeCost ? <th className={cn(th, "text-right")}>Сумма</th> : null}
+            <th className={cn(th, "hidden text-right md:table-cell")}>Из них брак</th>
+            <th className={cn(th, "hidden lg:table-cell")}>Расхождение</th>
+            {canSeeCost ? <th className={cn(th, "hidden text-right md:table-cell")}>Цена закупки</th> : null}
+            {canSeeCost ? <th className={cn(th, "hidden text-right md:table-cell")}>Сумма</th> : null}
             {editable ? <th className="w-10" /> : null}
           </tr>
         </thead>
@@ -1007,64 +1122,103 @@ function ReceiptLines({ lines, editable, draft, canSeeCost, flash, onChange, onR
             const tags = receiptTags(line);
             const fresh = draft && flash === line.variantId;
             const good = num(quantity) - num(defect);
+            const last = index === lines.length - 1;
+            const tagList = tags.map((tag) => (
+              <Tag key={tag.text} tone={tag.tone}>
+                {tag.text}
+              </Tag>
+            ));
+            // The same field is a table cell from 768 px and sits under the line on a phone.
+            const expectedField = (className?: string) =>
+              editable ? (
+                <NumberField
+                  value={line.expected}
+                  onChange={(value) => onChange(line.variantId, { expected: value })}
+                  invalid={bad(expected)}
+                  label="По накладной"
+                  placeholder="—"
+                  className={className}
+                />
+              ) : expected === null ? (
+                dash
+              ) : (
+                fq(num(expected))
+              );
+            const defectField = (className?: string) =>
+              editable ? (
+                <NumberField
+                  value={line.defect}
+                  onChange={(value) => onChange(line.variantId, { defect: value })}
+                  invalid={bad(defect) || num(defect) > num(quantity)}
+                  label="Брак"
+                  placeholder="—"
+                  className={className}
+                />
+              ) : num(defect) > 0 ? (
+                fq(num(defect))
+              ) : (
+                dash
+              );
+            const priceField = (className?: string) =>
+              editable ? (
+                <NumberField
+                  value={line.price}
+                  onChange={(value) => onChange(line.variantId, { price: value })}
+                  invalid={bad(price)}
+                  label="Цена закупки"
+                  placeholder="нет"
+                  wide
+                  className={className}
+                />
+              ) : price === null ? (
+                dash
+              ) : (
+                formatAmount(num(price))
+              );
+            const amount = price === null || Number.isNaN(price) ? dash : money(good * price);
             return (
-              <tr key={line.variantId} id={`line-${line.variantId}`} className={cn("border-b last:border-b-0", fresh && "bg-emerald-50/60")}>
-                <td className="px-3 py-2 text-muted-foreground">{index + 1}</td>
-                <ProductCell line={line} fresh={fresh} linked={!editable} />
-                <td className="px-3 py-2 text-right tabular-nums">
-                  {editable ? (
-                    <NumberField value={line.expected} onChange={(value) => onChange(line.variantId, { expected: value })} invalid={bad(expected)} label="По накладной" placeholder="—" />
-                  ) : expected === null ? (
-                    <span className="text-slate-300">—</span>
-                  ) : (
-                    fq(num(expected))
-                  )}
-                </td>
-                <td className="px-3 py-2 text-right tabular-nums">
-                  {editable ? (
-                    <NumberField value={line.quantity} onChange={(value) => onChange(line.variantId, { quantity: value })} invalid={bad(quantity)} label="Принято" />
-                  ) : (
-                    fq(num(quantity))
-                  )}
-                </td>
-                <td className="px-3 py-2 text-right tabular-nums">
-                  {editable ? (
-                    <NumberField
-                      value={line.defect}
-                      onChange={(value) => onChange(line.variantId, { defect: value })}
-                      invalid={bad(defect) || num(defect) > num(quantity)}
-                      label="Брак"
-                      placeholder="—"
-                    />
-                  ) : num(defect) > 0 ? (
-                    fq(num(defect))
-                  ) : (
-                    <span className="text-slate-300">—</span>
-                  )}
-                </td>
-                <td className="px-3 py-2">
-                  <div className="flex flex-wrap gap-1">
-                    {tags.length === 0 ? <span className="text-slate-300">—</span> : tags.map((tag) => <Tag key={tag.text} tone={tag.tone}>{tag.text}</Tag>)}
-                  </div>
-                </td>
-                {canSeeCost ? (
-                  <td className="px-3 py-2 text-right tabular-nums">
+              <Fragment key={line.variantId}>
+                <tr id={`line-${line.variantId}`} className={cn(!last && "md:border-b", fresh && "bg-emerald-50/60")}>
+                  <td className={cn(cell, "hidden text-muted-foreground xl:table-cell")}>{index + 1}</td>
+                  <ProductCell line={line} row={index + 1} fresh={fresh} linked={!editable}>
+                    {tags.length > 0 ? <span className="mt-1 hidden flex-wrap gap-1 md:flex lg:hidden">{tagList}</span> : null}
+                  </ProductCell>
+                  <td className={cn(cell, "hidden text-right tabular-nums md:table-cell")}>{expectedField()}</td>
+                  <td className={cn(cell, "text-right tabular-nums")}>
                     {editable ? (
-                      <NumberField value={line.price} onChange={(value) => onChange(line.variantId, { price: value })} invalid={bad(price)} label="Цена закупки" placeholder="нет" wide />
-                    ) : price === null ? (
-                      <span className="text-slate-300">—</span>
+                      <NumberField value={line.quantity} onChange={(value) => onChange(line.variantId, { quantity: value })} invalid={bad(quantity)} label="Принято" />
                     ) : (
-                      formatAmount(num(price))
+                      fq(num(quantity))
                     )}
                   </td>
-                ) : null}
-                {canSeeCost ? (
-                  <td className="px-3 py-2 text-right tabular-nums">
-                    {price === null || Number.isNaN(price) ? <span className="text-slate-300">—</span> : money(good * price)}
+                  <td className={cn(cell, "hidden text-right tabular-nums md:table-cell")}>{defectField()}</td>
+                  <td className={cn(cell, "hidden lg:table-cell")}>
+                    <div className="flex flex-wrap gap-1">{tags.length === 0 ? dash : tagList}</div>
                   </td>
-                ) : null}
-                {editable ? <RemoveCell onRemove={() => onRemove(line.variantId)} label="Убрать строку" /> : null}
-              </tr>
+                  {canSeeCost ? <td className={cn(cell, "hidden text-right tabular-nums md:table-cell")}>{priceField()}</td> : null}
+                  {canSeeCost ? <td className={cn(cell, "hidden whitespace-nowrap text-right tabular-nums md:table-cell")}>{amount}</td> : null}
+                  {editable ? <RemoveCell onRemove={() => onRemove(line.variantId)} label="Убрать строку" /> : null}
+                </tr>
+                <tr className={cn("md:hidden", !last && "border-b", fresh && "bg-emerald-50/60")}>
+                  <td colSpan={3} className="px-3 pb-3">
+                    <div className="grid grid-cols-3 gap-2">
+                      <PhoneField label="По накладной">{expectedField("w-full")}</PhoneField>
+                      <PhoneField label="Из них брак">{defectField("w-full")}</PhoneField>
+                      {canSeeCost ? <PhoneField label="Цена закупки">{priceField("w-full")}</PhoneField> : null}
+                    </div>
+                    {tags.length > 0 || canSeeCost ? (
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                        <span className="flex flex-wrap gap-1">{tagList}</span>
+                        {canSeeCost ? (
+                          <span className="whitespace-nowrap text-xs text-muted-foreground">
+                            Сумма <b className="text-sm font-semibold tabular-nums text-foreground">{amount}</b>
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </td>
+                </tr>
+              </Fragment>
             );
           })}
         </tbody>
@@ -1088,18 +1242,21 @@ function SimpleLines({
   const showOnHand = draft;
   const withPrice = documentHasPrice(kind);
   const showCost = canSeeCost;
+  // Phone: a price that can be typed needs a row of its own; the other numbers fit under the name.
+  const priceRow = showCost && withPrice;
   const columns = 3 + (showOnHand ? 1 : 0) + (showCost ? (withPrice ? 2 : 1) : 0) + (editable ? 1 : 0);
   return (
     <div className="overflow-x-auto border-t">
-      <table className="w-full min-w-[720px] text-sm">
+      {/* Below 768 px: the item, the quantity and the cross; the stock at the point and the cost go under the name. */}
+      <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-slate-50 text-left">
-            <th className={cn(th, "w-10")}>#</th>
-            <th className={th}>Товар</th>
-            {showOnHand ? <th className={cn(th, "text-right")}>На «{pointName}»</th> : null}
+            <th className={cn(th, "hidden w-10 xl:table-cell")}>#</th>
+            <th className={cn(th, "px-3 md:max-xl:w-full")}>Товар</th>
+            {showOnHand ? <th className={cn(th, "hidden text-right md:table-cell")}>На «{pointName}»</th> : null}
             <th className={cn(th, "text-right")}>{QUANTITY_LABEL[kind]}</th>
-            {showCost && withPrice ? <th className={cn(th, "text-right")}>Себестоимость, шт</th> : null}
-            {showCost ? <th className={cn(th, "text-right")}>{withPrice ? "Сумма" : "По себестоимости"}</th> : null}
+            {showCost && withPrice ? <th className={cn(th, "hidden text-right md:table-cell")}>Себестоимость, шт</th> : null}
+            {showCost ? <th className={cn(th, "hidden text-right md:table-cell")}>{withPrice ? "Сумма" : "По себестоимости"}</th> : null}
             {editable ? <th className="w-10" /> : null}
           </tr>
         </thead>
@@ -1110,43 +1267,80 @@ function SimpleLines({
             const price = readPrice(line.price);
             const fresh = draft && flash === line.variantId;
             const short = draft && outgoing && num(quantity) > (line.onHand ?? 0);
+            const last = index === lines.length - 1;
             let amount: number | null;
             if (withPrice) amount = price === null || Number.isNaN(price) ? null : num(quantity) * price;
             else if (!draft) amount = line.postedCost === null || line.movedQuantity === null ? null : Math.abs(line.movedQuantity) * line.postedCost;
             else amount = line.avgCost === null ? null : num(quantity) * line.avgCost;
+            const amountText = amount === null ? dash : money(amount);
+            const lack = short ? fq(round3(num(quantity) - (line.onHand ?? 0))) : null;
+            const priceField = (className?: string) =>
+              editable ? (
+                <NumberField
+                  value={line.price}
+                  onChange={(value) => onChange(line.variantId, { price: value })}
+                  invalid={bad(price)}
+                  label="Себестоимость"
+                  placeholder="нет"
+                  wide
+                  className={className}
+                />
+              ) : price === null ? (
+                dash
+              ) : (
+                formatAmount(num(price))
+              );
             return (
-              <tr key={line.variantId} id={`line-${line.variantId}`} className={cn("border-b last:border-b-0", fresh && "bg-emerald-50/60")}>
-                <td className="px-3 py-2 text-muted-foreground">{index + 1}</td>
-                <ProductCell line={line} fresh={fresh} linked={!editable} />
-                {showOnHand ? (
-                  <td className={cn("px-3 py-2 text-right tabular-nums", short && "font-semibold text-red-600")}>
-                    {fq(line.onHand ?? 0)}
-                    {short ? <span className="block text-xs font-normal">не хватает {fq(round3(num(quantity) - (line.onHand ?? 0)))}</span> : null}
-                  </td>
-                ) : null}
-                <td className="px-3 py-2 text-right tabular-nums">
-                  {editable ? (
-                    <NumberField value={line.quantity} onChange={(value) => onChange(line.variantId, { quantity: value })} invalid={bad(quantity) || short} label={QUANTITY_LABEL[kind]} />
-                  ) : (
-                    fq(num(quantity))
-                  )}
-                </td>
-                {showCost && withPrice ? (
-                  <td className="px-3 py-2 text-right tabular-nums">
+              <Fragment key={line.variantId}>
+                <tr
+                  id={`line-${line.variantId}`}
+                  className={cn(!last && (priceRow ? "md:border-b" : "border-b"), fresh && "bg-emerald-50/60")}
+                >
+                  <td className={cn(cell, "hidden text-muted-foreground xl:table-cell")}>{index + 1}</td>
+                  <ProductCell line={line} row={index + 1} fresh={fresh} linked={!editable}>
+                    {showOnHand || (showCost && !withPrice) ? (
+                      <span className="mt-0.5 block text-xs text-muted-foreground md:hidden">
+                        {showOnHand ? (
+                          <span className={cn(short && "font-semibold text-red-600")}>
+                            на точке {fq(line.onHand ?? 0)}
+                            {lack ? `, не хватает ${lack}` : ""}
+                          </span>
+                        ) : null}
+                        {showOnHand && showCost && !withPrice ? " · " : null}
+                        {showCost && !withPrice ? <>по себестоимости {amountText}</> : null}
+                      </span>
+                    ) : null}
+                  </ProductCell>
+                  {showOnHand ? (
+                    <td className={cn(cell, "hidden text-right tabular-nums md:table-cell", short && "font-semibold text-red-600")}>
+                      {fq(line.onHand ?? 0)}
+                      {lack ? <span className="block text-xs font-normal">не хватает {lack}</span> : null}
+                    </td>
+                  ) : null}
+                  <td className={cn(cell, "text-right tabular-nums")}>
                     {editable ? (
-                      <NumberField value={line.price} onChange={(value) => onChange(line.variantId, { price: value })} invalid={bad(price)} label="Себестоимость" placeholder="нет" wide />
-                    ) : price === null ? (
-                      <span className="text-slate-300">—</span>
+                      <NumberField value={line.quantity} onChange={(value) => onChange(line.variantId, { quantity: value })} invalid={bad(quantity) || short} label={QUANTITY_LABEL[kind]} />
                     ) : (
-                      formatAmount(num(price))
+                      fq(num(quantity))
                     )}
                   </td>
+                  {showCost && withPrice ? <td className={cn(cell, "hidden text-right tabular-nums md:table-cell")}>{priceField()}</td> : null}
+                  {showCost ? <td className={cn(cell, "hidden whitespace-nowrap text-right tabular-nums md:table-cell")}>{amountText}</td> : null}
+                  {editable ? <RemoveCell onRemove={() => onRemove(line.variantId)} label="Убрать строку" /> : null}
+                </tr>
+                {priceRow ? (
+                  <tr className={cn("md:hidden", !last && "border-b", fresh && "bg-emerald-50/60")}>
+                    <td colSpan={3} className="px-3 pb-3">
+                      <div className="flex items-end justify-between gap-3">
+                        <PhoneField label="Себестоимость, шт">{priceField("w-28")}</PhoneField>
+                        <span className="whitespace-nowrap pb-2 text-xs text-muted-foreground">
+                          Сумма <b className="text-sm font-semibold tabular-nums text-foreground">{amountText}</b>
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
                 ) : null}
-                {showCost ? (
-                  <td className="px-3 py-2 text-right tabular-nums">{amount === null ? <span className="text-slate-300">—</span> : money(amount)}</td>
-                ) : null}
-                {editable ? <RemoveCell onRemove={() => onRemove(line.variantId)} label="Убрать строку" /> : null}
-              </tr>
+              </Fragment>
             );
           })}
         </tbody>
@@ -1158,8 +1352,8 @@ function SimpleLines({
 type CountFilter = "all" | "diff" | "todo" | "swap";
 
 /**
- * Пересорт: within one product one size is short and another is over (−1 по 38, +1 по 39) —
- * likely the wrong size was sold or put back. For each such line — the sizes it pairs with.
+ * Пересорт: within one product one variant is short and another is over (−1 of one, +1 of another) —
+ * likely the wrong variant was sold or put back. For each such line — the variants it pairs with.
  */
 function regradePartners(rows: Array<{ line: EditorLine; row: { diff: number | null } }>): Map<string, string[]> {
   const byProduct = new Map<string, Array<{ line: EditorLine; diff: number }>>();
@@ -1244,7 +1438,7 @@ function CountLines({ lines, editable, draft, canSeeCost, flash, onChange, onRem
           ))}
         </div>
         {lines.length > 0 ? (
-          <div className="w-56 text-sm">
+          <div className="w-full text-sm sm:w-56">
             Посчитано <b>{counted}</b> из <b>{lines.length}</b>
             <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100">
               <div className="h-full rounded-full bg-primary" style={{ width: `${(counted / lines.length) * 100}%` }} />
@@ -1253,17 +1447,22 @@ function CountLines({ lines, editable, draft, canSeeCost, flash, onChange, onRem
         ) : null}
       </div>
       <div className="overflow-x-auto border-t">
-        <table className="w-full min-w-[860px] text-sm">
+        {/*
+          Below 768 px: the item, «Факт» and the cross; what we expect and the difference go under the name.
+          «Учёт» and «Изменилось за подсчёт» of a running count are columns from 1024 px, the «пересорт» mark
+          from 1400 px — before that they are lines under the name too.
+        */}
+        <table className="w-full text-sm">
           <thead>
             <tr className="border-b bg-slate-50 text-left">
-              <th className={th}>Товар</th>
-              <th className={cn(th, "text-right")}>{startedAt ? `Учёт на ${startedAt}` : "Учёт"}</th>
-              {draft ? <th className={cn(th, "text-right")}>Изменилось за подсчёт</th> : null}
-              {draft ? <th className={cn(th, "text-right")}>Ожидаем</th> : null}
+              <th className={cn(th, "px-3 md:max-xl:w-full")}>Товар</th>
+              <th className={cn(th, "hidden text-right", draft ? "lg:table-cell" : "md:table-cell")}>{startedAt ? `Учёт на ${startedAt}` : "Учёт"}</th>
+              {draft ? <th className={cn(th, "hidden text-right lg:table-cell")}>Изменилось за подсчёт</th> : null}
+              {draft ? <th className={cn(th, "hidden text-right md:table-cell")}>Ожидаем</th> : null}
               <th className={cn(th, "text-right")}>Факт</th>
-              <th className={cn(th, "text-right")}>Разница</th>
-              {canSeeCost ? <th className={cn(th, "text-right")}>В деньгах</th> : null}
-              {swapped.length > 0 ? <th className={cn(th, "w-44")} /> : null}
+              <th className={cn(th, "hidden text-right md:table-cell")}>Разница</th>
+              {canSeeCost ? <th className={cn(th, "hidden text-right md:table-cell")}>В деньгах</th> : null}
+              {swapped.length > 0 ? <th className={cn(th, "hidden w-44 min-[1400px]:table-cell")} /> : null}
               {editable ? <th className="w-10" /> : null}
             </tr>
           </thead>
@@ -1280,17 +1479,43 @@ function CountLines({ lines, editable, draft, canSeeCost, flash, onChange, onRem
               const fresh = draft && flash === line.variantId;
               const tone = (value: number | null) =>
                 value === null || value === 0 ? "" : value < 0 ? "text-red-600" : "text-emerald-600";
+              const swapTag = partners.has(line.variantId) ? (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-xs font-medium text-violet-700"
+                  title="Пересорт: по одному варианту не хватает, по другому лишнее. Проверьте, не перепутали ли вариант при продаже или раскладке."
+                >
+                  <Link2 className="size-3 shrink-0" />
+                  пересорт с {partners.get(line.variantId)?.join(", ")}
+                </span>
+              ) : null;
               return (
                 <tr key={line.variantId} id={`line-${line.variantId}`} className={cn("border-b last:border-b-0", fresh && "bg-emerald-50/60")}>
-                  <ProductCell line={line} fresh={fresh} linked={!editable} />
-                  <td className="px-3 py-2 text-right tabular-nums">{fq(row.book)}</td>
+                  <ProductCell line={line} fresh={fresh} linked={!editable}>
+                    <span className="mt-0.5 block text-xs text-muted-foreground md:hidden">
+                      {draft ? `ожидаем ${fq(row.expect ?? 0)}` : `учёт ${fq(row.book)}`}
+                      {row.diff !== null && row.diff !== 0 ? (
+                        <>
+                          {" · "}
+                          <span className={cn("font-semibold", tone(row.diff))}>разница {signed(row.diff)}</span>
+                          {canSeeCost && row.cost ? <span className={tone(row.cost)}> · {signed(Math.round(row.cost), formatAmount)}</span> : null}
+                        </>
+                      ) : null}
+                    </span>
+                    {draft && row.changed ? (
+                      <span className="block text-xs text-amber-600 lg:hidden">
+                        учёт {fq(row.book)}, за подсчёт {signed(row.changed)}
+                      </span>
+                    ) : null}
+                    {swapTag ? <span className="mt-1 block min-[1400px]:hidden">{swapTag}</span> : null}
+                  </ProductCell>
+                  <td className={cn(cell, "hidden text-right tabular-nums", draft ? "lg:table-cell" : "md:table-cell")}>{fq(row.book)}</td>
                   {draft ? (
-                    <td className="px-3 py-2 text-right tabular-nums text-amber-600">
-                      {row.changed ? signed(row.changed) : <span className="text-slate-300">—</span>}
+                    <td className={cn(cell, "hidden text-right tabular-nums text-amber-600 lg:table-cell")}>
+                      {row.changed ? signed(row.changed) : dash}
                     </td>
                   ) : null}
-                  {draft ? <td className="px-3 py-2 text-right tabular-nums">{fq(row.expect ?? 0)}</td> : null}
-                  <td className="px-3 py-2 text-right tabular-nums">
+                  {draft ? <td className={cn(cell, "hidden text-right tabular-nums md:table-cell")}>{fq(row.expect ?? 0)}</td> : null}
+                  <td className={cn(cell, "text-right tabular-nums")}>
                     {editable ? (
                       <NumberField value={line.quantity} onChange={(value) => onChange(line.variantId, { quantity: value })} invalid={bad(row.fact)} label="Факт" placeholder="?" />
                     ) : row.fact === null ? (
@@ -1299,27 +1524,15 @@ function CountLines({ lines, editable, draft, canSeeCost, flash, onChange, onRem
                       fq(num(row.fact))
                     )}
                   </td>
-                  <td className={cn("px-3 py-2 text-right font-semibold tabular-nums", tone(row.diff))}>
+                  <td className={cn(cell, "hidden text-right font-semibold tabular-nums md:table-cell", tone(row.diff))}>
                     {row.diff === null ? <span className="font-normal text-slate-300">—</span> : row.diff === 0 ? <span className="font-normal text-muted-foreground">0</span> : signed(row.diff)}
                   </td>
                   {canSeeCost ? (
-                    <td className={cn("px-3 py-2 text-right tabular-nums", tone(row.cost))}>
-                      {row.cost === null || row.cost === 0 ? <span className="text-slate-300">—</span> : signed(Math.round(row.cost), formatAmount)}
+                    <td className={cn(cell, "hidden whitespace-nowrap text-right tabular-nums md:table-cell", tone(row.cost))}>
+                      {row.cost === null || row.cost === 0 ? dash : signed(Math.round(row.cost), formatAmount)}
                     </td>
                   ) : null}
-                  {swapped.length > 0 ? (
-                    <td className="px-3 py-2">
-                      {partners.has(line.variantId) ? (
-                        <span
-                          className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-xs font-medium text-violet-700"
-                          title="Пересорт: по одному размеру не хватает, по другому лишнее. Проверьте, не перепутали ли размер при продаже или раскладке."
-                        >
-                          <Link2 className="size-3" />
-                          пересорт с {partners.get(line.variantId)?.join(", ")}
-                        </span>
-                      ) : null}
-                    </td>
-                  ) : null}
+                  {swapped.length > 0 ? <td className={cn(cell, "hidden min-[1400px]:table-cell")}>{swapTag}</td> : null}
                   {editable ? <RemoveCell onRemove={() => onRemove(line.variantId)} label="Убрать строку" /> : null}
                 </tr>
               );
@@ -1581,7 +1794,7 @@ function CountBar({
   const unit = currencyLabel(currency);
   const net = totals.surplusCost - totals.shortageCost;
   return (
-    <div className="sticky bottom-4 z-20 mx-auto flex w-fit flex-wrap items-center gap-x-6 gap-y-1 rounded-xl border bg-white px-5 py-3 text-sm shadow-lg">
+    <div className="flex w-fit max-w-full flex-wrap items-center gap-x-4 gap-y-0.5 rounded-xl border bg-white px-4 py-2 text-xs shadow-lg sm:gap-x-6 sm:gap-y-1 sm:px-5 sm:py-3 sm:text-sm">
       <span>
         Посчитано <b>{lines - notCounted}</b> из <b>{lines}</b>
       </span>

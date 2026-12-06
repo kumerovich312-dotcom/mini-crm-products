@@ -166,7 +166,7 @@ export function ProductMediaTab({
         <>
           <p className="text-xs text-muted-foreground">
             {photoCount} фото · {videoCount} видео. Порядок меняется перетаскиванием или стрелками.
-            {variantChoices.length > 0 ? " Фото цвета или размера бот пришлёт, когда клиент спросит именно о нём." : ""}
+            {variantChoices.length > 0 ? " Фото варианта бот пришлёт, когда клиент спросит именно о нём." : ""}
           </p>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-4">
             {media.map((item, index) => {
@@ -289,7 +289,7 @@ export function ProductMediaTab({
                       canTieVariants && item.source === "existing" ? (
                         <select
                           aria-label="Для какого варианта фото"
-                          className={cn(selectClassName, "h-8 text-xs")}
+                          className={cn(selectClassName, "h-8 pl-2 pr-1 text-xs sm:pl-3 sm:pr-8")}
                           value={choiceValue}
                           disabled={busy}
                           onChange={(event) => {
@@ -299,7 +299,7 @@ export function ProductMediaTab({
                             onSetVariant(item, choice);
                           }}
                         >
-                          <option value="">Для всех вариантов</option>
+                          <option value="">Все варианты</option>
                           {choiceValue && !known ? (
                             <option value={choiceValue}>{item.optionValue} — такого варианта больше нет</option>
                           ) : null}

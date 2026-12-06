@@ -61,8 +61,8 @@ export type ImportColumnInfo = {
 
 export const IMPORT_COLUMNS: ImportColumnInfo[] = [
   { key: "sku", label: "Артикул", aliases: ["sku", "код товара", "артикул товара", "article", "art"], example: "UIT-0124" },
-  { key: "name", label: "Название", aliases: ["наименование", "товар", "название товара", "name", "title"], example: "Кроссовки беговые Air Run" },
-  { key: "category", label: "Категория", aliases: ["группа", "раздел", "категория товара", "category"], example: "Обувь / Женская / Кроссовки" },
+  { key: "name", label: "Название", aliases: ["наименование", "товар", "название товара", "name", "title"], example: "Чайник электрический 1,7 л" },
+  { key: "category", label: "Категория", aliases: ["группа", "раздел", "категория товара", "category"], example: "Бытовая техника / Для кухни / Чайники" },
   { key: "price", label: "Цена", aliases: ["цена продажи", "розничная цена", "price"], example: "3500" },
   {
     key: "compareAtPrice",
@@ -73,10 +73,10 @@ export const IMPORT_COLUMNS: ImportColumnInfo[] = [
   { key: "stock", label: "Остаток", aliases: ["количество", "кол-во", "наличие", "stock", "qty"], example: "14" },
   { key: "barcode", label: "Штрих-код", aliases: ["штрихкод", "ean", "ean-13", "barcode"], example: "4601234567893" },
   { key: "status", label: "Статус", aliases: ["status"], example: "Активен" },
-  { key: "shortDescription", label: "Краткое описание", aliases: ["кратко", "short description"], example: "Лёгкие, дышащая сетка" },
-  { key: "description", label: "Полное описание", aliases: ["описание", "description"], example: "Подошва из пены, вес 240 г." },
-  { key: "keywords", label: "Ключевые слова", aliases: ["keywords", "теги", "синонимы"], example: "кроссы, беговые" },
-  { key: "slug", label: "Адрес страницы", aliases: ["slug", "url", "адрес"], example: "krossovki-air-run" },
+  { key: "shortDescription", label: "Краткое описание", aliases: ["кратко", "short description"], example: "Сталь, автоотключение" },
+  { key: "description", label: "Полное описание", aliases: ["описание", "description"], example: "Мощность 2200 Вт, шнур 0,75 м." },
+  { key: "keywords", label: "Ключевые слова", aliases: ["keywords", "теги", "синонимы"], example: "электрочайник, чайник" },
+  { key: "slug", label: "Адрес страницы", aliases: ["slug", "url", "адрес"], example: "chaynik-elektricheskiy-1-7" },
   { key: "seoTitle", label: "SEO-заголовок", aliases: ["seo заголовок", "seo title", "title страницы"], example: "" },
   { key: "seoDescription", label: "SEO-описание", aliases: ["seo описание", "seo description", "meta description"], example: "" },
   { key: "showOnSite", label: "На сайте", aliases: ["показывать на сайте", "сайт"], example: "Да" },
@@ -204,7 +204,7 @@ export function parseImportStatus(value: string): ProductStatus | null {
   return STATUS_WORDS[normalizeHeader(value)] ?? null;
 }
 
-/** "Обувь / Женская / Кроссовки", "Обувь > Женская" or "Обувь › Женская" → names from the top. */
+/** "Техника / Для кухни / Чайники", "Техника > Для кухни" or "Техника › Для кухни" → names from the top. */
 export function splitCategoryPath(value: string): string[] {
   return value
     .split(/\s*[/>›\\|]\s*/)
@@ -268,7 +268,7 @@ export function importCellProblem(column: ImportColumn, raw: string): string | n
     case "slug": {
       const slug = value.toLowerCase();
       return slug.length > IMPORT_TEXT_LIMITS.slug || !SLUG_FORMAT.test(slug)
-        ? "Адрес страницы: латинские буквы, цифры и дефисы, например krossovki-air-run."
+        ? "Адрес страницы: латинские буквы, цифры и дефисы, например chaynik-elektricheskiy-1-7."
         : null;
     }
     case "seoTitle":

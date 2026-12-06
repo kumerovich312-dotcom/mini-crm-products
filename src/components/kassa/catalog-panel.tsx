@@ -53,17 +53,23 @@ export function ViewSwitch({ value, onChange }: { value: CatalogView; onChange: 
           title={label}
           onClick={() => onChange(id)}
           className={cn(
-            "inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-slate-600 transition-colors hover:text-foreground",
+            "inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-slate-600 transition-colors hover:text-foreground roomy:h-11 roomy:flex-none",
             value === id && "bg-white text-blue-700 shadow-sm hover:text-blue-700",
           )}
         >
           <Icon className="size-4" />
-          <span className="hidden xl:inline">{label}</span>
+          {/* The names fit next to the search field only in a wide pane. */}
+          <span className="hidden [@container(min-width:900px)]:inline">{label}</span>
         </button>
       ))}
     </div>
   );
 }
+
+// The list of goods: picture, name, price and «+» in a narrow pane; from 700 px of the pane the variants and the stock
+// get columns of their own (in less, the name had no room left next to them).
+const LIST_COLUMNS =
+  "grid-cols-[44px_minmax(0,1fr)_auto_40px] [@container(min-width:700px)]:grid-cols-[44px_minmax(0,1fr)_minmax(0,260px)_76px_92px_40px]";
 
 type Tree = {
   byId: Map<string, PosCategory>;
@@ -178,7 +184,7 @@ export function CatalogPanel({
     const own = selected === null ? [] : visible.filter((product) => (chains.get(product.id) ?? [])[(chains.get(product.id) ?? []).length - 1] === selected);
     const noneCount = selected === null ? (counts.get(NONE) ?? 0) : 0;
     return (
-      <div className="flex flex-col gap-3 lg:min-h-0 lg:flex-1">
+      <div className="flex flex-col gap-3 till:min-h-0 till:flex-1">
         <div className="flex min-h-[34px] items-center gap-3">
           <nav aria-label="Категории" className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-sm">
             <button type="button" onClick={() => setSelected(null)} className={cn("rounded-md px-1.5 py-0.5 hover:bg-slate-200/60", selected === null ? "font-semibold" : "text-primary")}>
@@ -201,7 +207,7 @@ export function CatalogPanel({
         </div>
         <Scroll>
           {subs.length > 0 || noneCount > 0 ? (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-3">
+            <div className="grid grid-cols-2 gap-2.5 roomy:grid-cols-[repeat(auto-fill,minmax(190px,1fr))] roomy:gap-3">
               {subs.map((category) => (
                 <CategoryTile
                   key={category.id}
@@ -236,7 +242,7 @@ export function CatalogPanel({
   const top = pathOf(selected === NONE ? null : selected, tree)[0]?.id ?? selected;
 
   return (
-    <div className="flex flex-col gap-2.5 lg:min-h-0 lg:flex-1">
+    <div className="flex flex-col gap-2.5 till:min-h-0 till:flex-1">
       <div className="flex items-center gap-3">
         <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none]">
           <Chip active={selected === null} count={visible.length} onClick={() => setSelected(null)}>
@@ -272,11 +278,11 @@ export function CatalogPanel({
           <Empty inStock={inStock} />
         ) : view === "list" ? (
           <div className="overflow-hidden rounded-2xl border bg-white shadow-sm">
-            <div className="grid h-9 grid-cols-[44px_minmax(0,1fr)_minmax(0,260px)_76px_92px_40px] items-center gap-3 border-b bg-slate-50 px-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <div className={cn("grid h-9 items-center gap-3 border-b bg-slate-50 px-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground", LIST_COLUMNS)}>
               <span />
               <span>Товар</span>
-              <span>Размеры и варианты</span>
-              <span className="text-right">На точке</span>
+              <span className="hidden [@container(min-width:700px)]:block">Варианты</span>
+              <span className="hidden text-right [@container(min-width:700px)]:block">На точке</span>
               <span className="text-right">Цена</span>
               <span />
             </div>
@@ -300,14 +306,15 @@ function sampleOf(products: PosProduct[], chains: Map<string, string[]>, id: str
 }
 
 function Scroll({ children }: { children: React.ReactNode }) {
-  return <div className="-mx-1 px-1 pb-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">{children}</div>;
+  return <div className="-mx-1 px-1 pb-3 till:min-h-0 till:flex-1 till:overflow-y-auto">{children}</div>;
 }
 
 function StockCheck({ checked, onChange }: { checked: boolean; onChange: (value: boolean) => void }) {
   return (
     <label className="inline-flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-[13px] text-slate-700">
       <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="size-4 accent-primary" />
-      Только в наличии
+      <span className="roomy:hidden">В наличии</span>
+      <span className="hidden roomy:inline">Только в наличии</span>
     </label>
   );
 }
@@ -440,7 +447,8 @@ function ListRow({ product, point, cart, productCount, onAdd }: TileProps & { pr
     <VariantPicker product={product} point={point} cart={cart} open={open} onOpenChange={setOpen} onAdd={onAdd} align="end">
       <div
         className={cn(
-          "grid min-h-[58px] grid-cols-[44px_minmax(0,1fr)_minmax(0,260px)_76px_92px_40px] items-center gap-3 border-b px-3 py-2 last:border-b-0",
+          "grid min-h-[58px] items-center gap-3 border-b px-3 py-2 last:border-b-0",
+          LIST_COLUMNS,
           here <= 0 && elsewhere <= 0 && "opacity-60",
           open && "bg-blue-50/60",
         )}
@@ -453,9 +461,16 @@ function ListRow({ product, point, cart, productCount, onAdd }: TileProps & { pr
         </button>
         <button type="button" onClick={pick} className="min-w-0 text-left">
           <b className="block truncate font-medium">{product.name}</b>
-          <small className="font-mono text-xs text-muted-foreground">{product.sku}</small>
+          <small className="block truncate text-xs text-muted-foreground">
+            <span className="font-mono">{product.sku}</span>
+            {/* A narrow pane has no stock column: the stock goes under the name. */}
+            <span className="[@container(min-width:700px)]:hidden">
+              {" · "}
+              <StockText product={product} point={point} />
+            </span>
+          </small>
         </button>
-        <div className="flex flex-wrap gap-1">
+        <div className="hidden flex-wrap gap-1 [@container(min-width:700px)]:flex">
           {multi
             ? chips.map((variant) => {
                 const free = freeAt(variant, point);
@@ -482,10 +497,10 @@ function ListRow({ product, point, cart, productCount, onAdd }: TileProps & { pr
             </button>
           ) : null}
         </div>
-        <span className="text-right">
+        <span className="hidden text-right [@container(min-width:700px)]:block">
           <StockText product={product} point={point} />
         </span>
-        <b className="text-right tabular-nums">{priceText(product)}</b>
+        <b className="whitespace-nowrap text-right tabular-nums">{priceText(product)}</b>
         <button type="button" onClick={pick} aria-label="В чек" className="flex size-9 items-center justify-center rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100">
           <Plus className="size-4" />
         </button>
@@ -521,9 +536,9 @@ function VariantPicker({
     <PopoverPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <PopoverPrimitive.Anchor asChild>{children}</PopoverPrimitive.Anchor>
       {/* The search keeps the focus for the scanner: the till puts it back after a tap. */}
-      <PopoverContent align={align} className="w-[340px] p-3" onCloseAutoFocus={(event) => event.preventDefault()}>
+      <PopoverContent align={align} className="w-[340px] max-w-[calc(100vw-1.5rem)] p-3" onCloseAutoFocus={(event) => event.preventDefault()}>
         <b className="block truncate text-sm">{product.name}</b>
-        <p className="mb-2.5 mt-0.5 text-xs text-muted-foreground">Выберите размер · пунктиром — здесь нет</p>
+        <p className="mb-2.5 mt-0.5 text-xs text-muted-foreground">Выберите вариант · пунктиром — здесь нет</p>
         <div className={cn("grid gap-1.5", wide ? "grid-cols-2" : "grid-cols-4")}>
           {product.variants.map((variant) => {
             const here = freeAt(variant, point);

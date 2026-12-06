@@ -78,7 +78,7 @@ export function NumberingForm({ company }: { company: CompanySettings }) {
           <div className="space-y-5 p-5">
             <div className="space-y-1.5 rounded-lg border border-blue-100 bg-blue-50 px-4 py-3">
               <Example label="Следующий товар" value={exampleSku} />
-              <Example label="Его вариант, например размер 38" value={draft.mode === "values" ? `${exampleSku}-38` : `${exampleSku}-1`} />
+              <Example label="Его вариант" value={draft.mode === "values" ? `${exampleSku}-128` : `${exampleSku}-1`} />
               <Example label="Штрих-код следующего товара" value={ownBarcode(barcodeNext)} />
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -99,7 +99,7 @@ export function NumberingForm({ company }: { company: CompanySettings }) {
               </Labeled>
               <Labeled label="Артикулы вариантов">
                 <select className={selectClassName} value={draft.mode} onChange={(event) => set("mode", event.target.value as Draft["mode"])} aria-label="Артикулы вариантов">
-                  <option value="values">По размеру и цвету: {exampleSku}-38</option>
+                  <option value="values">По значению варианта: {exampleSku}-128</option>
                   <option value="number">По порядку: {exampleSku}-1, -2…</option>
                 </select>
               </Labeled>

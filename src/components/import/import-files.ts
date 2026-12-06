@@ -130,7 +130,7 @@ function customValueText(field: CustomField, value: ProductCustomValue | undefin
 
 export type ExportContext = {
   fields: CustomField[];
-  /** Category id → "Обувь / Женская / Кроссовки". */
+  /** Category id → "Техника / Для кухни / Чайники". */
   categoryPaths: Map<string, string>;
   /** Characteristics of each category (and of products without one: key ""). */
   appliesTo: (field: CustomField, categoryId: string | null) => boolean;
@@ -180,10 +180,10 @@ export function exportRow(
 const COLUMN_NOTES: Record<string, string> = {
   sku: "По артикулу узнаём товар. Пусто — новый товар, артикул дадим сами.",
   name: "Обязательно для нового товара.",
-  category: "Путь через «/»: Обувь / Женская / Кроссовки. Новые категории можно создать при загрузке.",
+  category: "Путь через «/»: Бытовая техника / Для кухни / Чайники. Новые категории можно создать при загрузке.",
   price: "Число: 3500 или 99,90.",
   compareAtPrice: "Зачёркнутая цена. 0 — убрать скидку.",
-  stock: "Число, 0 или больше. У товаров с размерами и цветами меняется в карточке.",
+  stock: "Число, 0 или больше. У товаров с вариантами меняется в карточке.",
   barcode: "EAN-13, EAN-8 или UPC-A. Пусто у нового товара — дадим штрих-код магазина.",
   status: "Активен, Скрыт, Нет в наличии или Черновик. Пусто у нового — Активен.",
   shortDescription: "До 300 символов: для списка и бота.",

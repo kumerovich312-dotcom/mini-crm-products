@@ -98,7 +98,7 @@ function parseNumber(text: string) {
   return Number.isFinite(value) ? value : null;
 }
 
-/** "кроссы, беговушки; sneakers" → ["кроссы", "беговушки", "sneakers"]. */
+/** "чайник, электрочайник; kettle" → ["чайник", "электрочайник", "kettle"]. */
 function parseWords(text: string) {
   const words: string[] = [];
   for (const part of text.split(/[,;\n]+/)) {
@@ -227,135 +227,146 @@ export function BulkActionsBar({
             <span className="text-xs text-muted-foreground">все по фильтру</span>
           ) : total > count ? (
             <button type="button" className="text-sm text-primary hover:underline" onClick={onSelectAll}>
-              Выбрать все {number(total)} по фильтру
+              Выбрать все {number(total)}
+              <span className="hidden sm:inline"> по фильтру</span>
             </button>
           ) : null}
           <span className="mx-0.5 hidden h-6 w-px bg-slate-200 sm:block" />
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy || tooManyLabels}
-            title={tooManyLabels ? `Этикетки — не больше ${MAX_LABEL_PRODUCTS} товаров за раз` : "Этикетки выбранных товаров"}
-            onClick={onPrintLabels}
-          >
-            <Printer />
-            Этикетки
-          </Button>
-          {permissions.edit ? (
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => open("category")}>
-              <Folder />
-              Категория
-            </Button>
-          ) : null}
-          {permissions.edit ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="sm" variant="outline" disabled={busy}>
-                  <Eye />
-                  Статус
-                  <ChevronDown />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="center" side="top">
-                {(["active", "draft", "hidden"] as BulkStatus[]).map((status) => (
-                  <DropdownMenuItem
-                    key={status}
-                    onSelect={() =>
-                      void run(
-                        () => bulkSetStatus(selection, status),
-                        (changed) => `Статус «${BULK_STATUS_LABELS[status]}»: ${countText(changed)}.`,
-                      )
-                    }
-                  >
-                    {status === "active" ? <Eye /> : status === "draft" ? <PencilLine /> : <EyeOff />}
-                    {status === "active" ? "Сделать активными" : status === "draft" ? "В черновики" : "Скрыть"}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : null}
-          {permissions.edit ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="sm" variant="outline" disabled={busy}>
-                  <Bot />
-                  Для бота
-                  <ChevronDown />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="center" side="top">
-                <DropdownMenuItem
-                  onSelect={() =>
-                    void run(() => bulkSetBotVisibility(selection, true), (changed) => `Бот видит: ${countText(changed)}.`)
-                  }
-                >
-                  <Eye />
-                  Показывать боту
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() =>
-                    void run(
-                      () => bulkSetBotVisibility(selection, false),
-                      (changed) => `Скрыто от бота: ${countText(changed)}.`,
-                    )
-                  }
-                >
-                  <EyeOff />
-                  Не показывать боту
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : null}
-          {permissions.aiBulk ? (
+          {/* On a phone the actions are one row under the count that scrolls sideways; wider, they wrap with the bar. */}
+          <div className="order-last -mx-1 flex w-[calc(100%+0.5rem)] gap-2 overflow-x-auto px-1 py-0.5 [scrollbar-width:none] sm:order-none sm:contents [&::-webkit-scrollbar]:hidden [&>*]:shrink-0">
             <Button
               size="sm"
               variant="outline"
-              className="border-violet-200 text-violet-700 hover:bg-violet-50 hover:text-violet-800"
-              disabled={busy}
-              onClick={() => open("ai")}
+              disabled={busy || tooManyLabels}
+              title={tooManyLabels ? `Этикетки — не больше ${MAX_LABEL_PRODUCTS} товаров за раз` : "Этикетки выбранных товаров"}
+              onClick={onPrintLabels}
             >
-              <Sparkles />
-              Описания с ИИ
+              <Printer />
+              Этикетки
             </Button>
-          ) : null}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="outline" disabled={busy}>
-                {busy ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}
-                Ещё
+            {permissions.edit ? (
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => open("category")}>
+                <Folder />
+                Категория
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" side="top" className="min-w-56">
-              {permissions.bulkPrice ? (
-                <DropdownMenuItem onSelect={() => open("price")}>
-                  <Coins />
-                  Изменить цену…
-                  <span className="ml-auto pl-4 text-xs text-muted-foreground">+10%, −200 сом</span>
-                </DropdownMenuItem>
-              ) : null}
-              <DropdownMenuItem disabled={isExporting} onSelect={onExport}>
-                <Download />
-                Выгрузить в Excel
-              </DropdownMenuItem>
-              {permissions.edit ? (
-                <DropdownMenuItem onSelect={() => open("keywords")}>
-                  <Tags />
-                  Добавить ключевые слова…
-                </DropdownMenuItem>
-              ) : null}
-              {permissions.delete ? (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem destructive onSelect={() => open("delete")}>
-                    <Trash2 />
-                    Удалить…
+            ) : null}
+            {permissions.edit ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" variant="outline" disabled={busy}>
+                    <Eye />
+                    Статус
+                    <ChevronDown />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="center" side="top">
+                  {(["active", "draft", "hidden"] as BulkStatus[]).map((status) => (
+                    <DropdownMenuItem
+                      key={status}
+                      onSelect={() =>
+                        void run(
+                          () => bulkSetStatus(selection, status),
+                          (changed) => `Статус «${BULK_STATUS_LABELS[status]}»: ${countText(changed)}.`,
+                        )
+                      }
+                    >
+                      {status === "active" ? <Eye /> : status === "draft" ? <PencilLine /> : <EyeOff />}
+                      {status === "active" ? "Сделать активными" : status === "draft" ? "В черновики" : "Скрыть"}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+            {permissions.edit ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" variant="outline" disabled={busy}>
+                    <Bot />
+                    Для бота
+                    <ChevronDown />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="center" side="top">
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      void run(() => bulkSetBotVisibility(selection, true), (changed) => `Бот видит: ${countText(changed)}.`)
+                    }
+                  >
+                    <Eye />
+                    Показывать боту
                   </DropdownMenuItem>
-                </>
-              ) : null}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      void run(
+                        () => bulkSetBotVisibility(selection, false),
+                        (changed) => `Скрыто от бота: ${countText(changed)}.`,
+                      )
+                    }
+                  >
+                    <EyeOff />
+                    Не показывать боту
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+            {permissions.aiBulk ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-violet-200 text-violet-700 hover:bg-violet-50 hover:text-violet-800"
+                disabled={busy}
+                onClick={() => open("ai")}
+              >
+                <Sparkles />
+                Описания с ИИ
+              </Button>
+            ) : null}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant="outline" disabled={busy}>
+                  {busy ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}
+                  Ещё
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" side="top" className="min-w-56">
+                {permissions.bulkPrice ? (
+                  <DropdownMenuItem onSelect={() => open("price")}>
+                    <Coins />
+                    Изменить цену…
+                    <span className="ml-auto pl-4 text-xs text-muted-foreground">+10%, −200 сом</span>
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuItem disabled={isExporting} onSelect={onExport}>
+                  <Download />
+                  Выгрузить в Excel
+                </DropdownMenuItem>
+                {permissions.edit ? (
+                  <DropdownMenuItem onSelect={() => open("keywords")}>
+                    <Tags />
+                    Добавить ключевые слова…
+                  </DropdownMenuItem>
+                ) : null}
+                {permissions.delete ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem destructive onSelect={() => open("delete")}>
+                      <Trash2 />
+                      Удалить…
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
           <span className="mx-0.5 hidden h-6 w-px bg-slate-200 sm:block" />
-          <Button size="icon" variant="ghost" className="size-9" aria-label="Снять выбор" title="Снять выбор" onClick={onClear}>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="ml-auto size-9 sm:ml-0"
+            aria-label="Снять выбор"
+            title="Снять выбор"
+            onClick={onClear}
+          >
             <X />
           </Button>
         </div>
@@ -394,14 +405,14 @@ export function BulkActionsBar({
             ) : null}
             <p className="text-xs text-muted-foreground">
               Значения характеристик, которых нет в новой категории, не удаляются: они скрываются и вернутся вместе с
-              категорией. Товары, у которых по такой характеристике сделаны варианты (размеры, цвета), останутся на месте.
+              категорией. Товары, у которых по такой характеристике сделаны варианты, останутся на месте.
             </p>
             {error ? <p className="text-sm text-red-600">{error}</p> : null}
           </DialogBody>
           <DialogFooter className="flex-wrap">
             <Button
               variant="ghost"
-              className="mr-auto"
+              className="mr-auto max-sm:w-full max-sm:justify-start"
               disabled={busy}
               onClick={() =>
                 void run(() => bulkSetCategory(selection, null), (changed) => `Убрано из категорий: ${countText(changed)}.`)
@@ -510,8 +521,8 @@ export function BulkActionsBar({
             ) : null}
             <p className="text-xs text-muted-foreground">
               {priceMode === "set"
-                ? "Свои цены вариантов (например, у больших размеров) сбросятся: все варианты будут стоить как товар."
-                : "Свои цены вариантов (например, у больших размеров) меняются по тому же правилу."}{" "}
+                ? "Свои цены вариантов сбросятся: все варианты будут стоить как товар."
+                : "Свои цены вариантов меняются по тому же правилу."}{" "}
               Старая, зачёркнутая цена не меняется: она видна, только пока выше новой. Каждое изменение попадёт в журнал.
             </p>
             {error ? <p className="text-sm text-red-600">{error}</p> : null}
@@ -564,7 +575,7 @@ export function BulkActionsBar({
               <span className="font-medium">Слова через запятую</span>
               <Input
                 autoFocus
-                placeholder="кроссы, беговушки, обувь для бега"
+                placeholder="как ещё называют товар, через запятую"
                 value={keywordsText}
                 onChange={(event) => setKeywordsText(event.target.value)}
               />
@@ -637,7 +648,7 @@ export function BulkActionsBar({
             {permissions.edit ? (
               <Button
                 variant="outline"
-                className="mr-auto"
+                className="mr-auto max-sm:w-full"
                 disabled={busy}
                 onClick={() =>
                   void run(() => bulkSetStatus(selection, "hidden"), (changed) => `Скрыто: ${countText(changed)}.`)

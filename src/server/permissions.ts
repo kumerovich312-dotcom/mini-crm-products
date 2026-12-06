@@ -153,7 +153,7 @@ export const PERMISSION_INFO: Record<
   "catalog.import": { group: "catalog", section: "Настройка каталога", label: "Импорт из Excel и CSV", hint: "товары, цены и остатки из файла, фото архивом" },
   "catalog.structure": { group: "catalog", section: "Настройка каталога", label: "Категории и характеристики", hint: "дерево категорий, поля, синонимы поиска" },
   "labels.manage": { group: "catalog", section: "Настройка каталога", label: "Шаблоны этикеток", hint: "размер и что печатается; печатать могут все" },
-  "stock.view": { group: "stock", section: "Остатки", label: "Смотреть остатки", hint: "по всем точкам и размерам" },
+  "stock.view": { group: "stock", section: "Остатки", label: "Смотреть остатки", hint: "по всем точкам и вариантам" },
   "stock.cost": { group: "stock", section: "Остатки", label: "Видеть себестоимость и суммы", hint: "закупочные цены, сумма склада, суммы в документах" },
   "stock.min": { group: "stock", section: "Остатки", label: "Задавать минимальный остаток", hint: "колонка «Мин.»: на минимуме и ниже — «мало»" },
   "stock.draft": { group: "stock", section: "Документы", label: "Создавать черновики", hint: "приёмка, перемещение, списание, инвентаризация" },

@@ -41,9 +41,22 @@ function num(value: string): number {
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
-function Segmented<T extends string>({ value, options, onChange }: { value: T; options: Array<{ value: T; label: React.ReactNode }>; onChange: (value: T) => void }) {
+// phoneCols: on a phone the options stand in an even grid of that many columns instead of a ragged wrap.
+const SEGMENTED_GRID = { 2: "grid w-full grid-cols-2 sm:inline-flex sm:w-auto sm:flex-wrap", 3: "grid w-full grid-cols-3 sm:inline-flex sm:w-auto sm:flex-wrap" };
+
+function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  phoneCols,
+}: {
+  value: T;
+  options: Array<{ value: T; label: React.ReactNode }>;
+  onChange: (value: T) => void;
+  phoneCols?: 2 | 3;
+}) {
   return (
-    <div className="inline-flex flex-wrap rounded-lg border bg-slate-50 p-1">
+    <div className={cn("rounded-lg border bg-slate-50 p-1", phoneCols ? SEGMENTED_GRID[phoneCols] : "inline-flex flex-wrap")}>
       {options.map((option) => (
         <button
           key={option.value}
@@ -51,6 +64,7 @@ function Segmented<T extends string>({ value, options, onChange }: { value: T; o
           onClick={() => onChange(option.value)}
           className={cn(
             "inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-sm transition-colors",
+            phoneCols && "justify-center whitespace-nowrap px-2 py-1.5 sm:justify-start sm:px-3 sm:py-1",
             value === option.value ? "bg-white font-semibold text-primary shadow-sm" : "text-muted-foreground hover:text-foreground",
           )}
         >
@@ -172,6 +186,7 @@ export function OrderForm({ data }: { data: OrderFormData }) {
         <Segmented
           value={channel}
           onChange={setChannel}
+          phoneCols={3}
           options={ONLINE_CHANNELS.map((value) => ({
             value,
             label: (
@@ -193,7 +208,7 @@ export function OrderForm({ data }: { data: OrderFormData }) {
         </div>
       ) : null}
 
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
           <CustomerPicker
             customer={customer}
@@ -213,9 +228,9 @@ export function OrderForm({ data }: { data: OrderFormData }) {
           <Card className="overflow-visible">
             <div className="flex flex-wrap items-center gap-3 border-b px-4 py-3">
               <h3 className="text-sm font-semibold">Товары</h3>
-              <label className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
+              <label className="flex w-full items-center gap-2 whitespace-nowrap text-sm text-muted-foreground sm:ml-auto sm:w-auto">
                 Собирать с:
-                <select value={warehouseId} onChange={(event) => setWarehouseId(event.target.value)} className={cn(selectClassName, "h-9 w-56")}>
+                <select value={warehouseId} onChange={(event) => setWarehouseId(event.target.value)} className={cn(selectClassName, "h-9 min-w-0 flex-1 sm:w-56 sm:flex-none")}>
                   {data.points.map((point) => (
                     <option key={point.id} value={point.id}>
                       {point.name}
@@ -228,22 +243,26 @@ export function OrderForm({ data }: { data: OrderFormData }) {
               <GoodsSearch warehouseId={warehouseId} onPick={addLine} />
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-sm">
-                <thead>
-                  <tr className="border-y bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {/*
+                A phone: every line is a block of two rows — the item, then quantity, price, discount and sum — no table.
+                From sm it is a table. «Где есть» is a column of its own only on a wide screen; below that it is a line under the name.
+              */}
+              <table className="block w-full text-sm sm:table sm:min-w-[560px] min-[1440px]:min-w-[760px]">
+                <thead className="hidden sm:table-header-group">
+                  <tr className="whitespace-nowrap border-y bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     <th className="px-4 py-2">Товар</th>
-                    <th className="px-3 py-2">Где есть</th>
-                    <th className="w-24 px-2 py-2 text-right">Кол-во</th>
-                    <th className="w-28 px-2 py-2 text-right">Цена</th>
-                    <th className="w-24 px-2 py-2 text-right">Скидка</th>
-                    <th className="w-28 px-3 py-2 text-right">Сумма</th>
+                    <th className="hidden px-3 py-2 2xl:table-cell">Где есть</th>
+                    <th className="w-20 px-2 py-2 text-right min-[1440px]:w-24">Кол-во</th>
+                    <th className="w-24 px-2 py-2 text-right min-[1440px]:w-28">Цена</th>
+                    <th className="w-20 px-2 py-2 text-right min-[1440px]:w-24">Скидка</th>
+                    <th className="w-24 px-3 py-2 text-right min-[1440px]:w-28">Сумма</th>
                     <th className="w-10" />
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="block border-t sm:table-row-group sm:border-t-0">
                   {lines.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="px-4 py-8 text-center text-muted-foreground">
+                    <tr className="block sm:table-row">
+                      <td colSpan={7} className="block px-4 py-8 text-center text-muted-foreground sm:table-cell">
                         Найдите товар по названию, артикулу или штрих-коду.
                       </td>
                     </tr>
@@ -252,9 +271,19 @@ export function OrderForm({ data }: { data: OrderFormData }) {
                     const here = line.stock.find((entry) => entry.warehouseId === warehouseId)?.free ?? 0;
                     const amount = num(line.quantity) * num(line.price) - num(line.discount || "0");
                     const short = num(line.quantity) > here;
+                    const stockNote = (
+                      <>
+                        <StockHint stock={line.stock} warehouseId={warehouseId} />
+                        {short ? <span className="mt-0.5 block font-medium text-red-600">на «{pointName}» не хватит</span> : null}
+                      </>
+                    );
+                    const caption = "mb-0.5 block text-[11px] font-normal text-muted-foreground sm:hidden";
                     return (
-                      <tr key={line.key} className="border-b last:border-b-0">
-                        <td className="px-4 py-2">
+                      <tr
+                        key={line.key}
+                        className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)_auto] gap-x-2 gap-y-2 border-b px-4 py-3 last:border-b-0 sm:table-row"
+                      >
+                        <td className="col-span-3 row-start-1 block sm:table-cell sm:px-4 sm:py-2">
                           <div className="flex items-center gap-3">
                             {line.image ? (
                               // eslint-disable-next-line @next/next/no-img-element
@@ -263,33 +292,37 @@ export function OrderForm({ data }: { data: OrderFormData }) {
                               <span className="size-9 shrink-0 rounded-md border bg-slate-50" />
                             )}
                             <div className="min-w-0">
-                              <b className="block truncate">{line.name}</b>
+                              <b className="line-clamp-2 [overflow-wrap:anywhere]">{line.name}</b>
                               <span className="text-xs text-muted-foreground">
                                 {line.variantLabel ? `${line.variantLabel} · ` : ""}
                                 {line.sku}
                               </span>
+                              <div className="text-xs 2xl:hidden">{stockNote}</div>
                             </div>
                           </div>
                         </td>
-                        <td className="px-3 py-2 text-xs">
-                          <StockHint stock={line.stock} warehouseId={warehouseId} />
-                          {short ? <span className="mt-0.5 block font-medium text-red-600">на «{pointName}» не хватит</span> : null}
-                        </td>
-                        <td className="px-2 py-2">
+                        <td className="hidden px-3 py-2 text-xs 2xl:table-cell">{stockNote}</td>
+                        <td className="row-start-2 block sm:table-cell sm:px-2 sm:py-2">
+                          <span className={caption}>Кол-во</span>
                           <Input value={line.quantity} onChange={(event) => update(line.key, { quantity: event.target.value.replace(/[^\d.,]/g, "") })} inputMode="decimal" className="h-9 text-right" aria-label="Количество" />
                         </td>
-                        <td className="px-2 py-2">
+                        <td className="row-start-2 block sm:table-cell sm:px-2 sm:py-2">
+                          <span className={caption}>Цена</span>
                           <Input value={line.price} onChange={(event) => update(line.key, { price: event.target.value.replace(/[^\d.,\s]/g, "") })} inputMode="decimal" className="h-9 text-right" aria-label="Цена" />
                         </td>
-                        <td className="px-2 py-2">
+                        <td className="row-start-2 block sm:table-cell sm:px-2 sm:py-2">
+                          <span className={caption}>Скидка</span>
                           <Input value={line.discount} onChange={(event) => update(line.key, { discount: event.target.value.replace(/[^\d.,\s]/g, "") })} inputMode="decimal" placeholder="—" className="h-9 text-right" aria-label="Скидка" />
                         </td>
-                        <td className="px-3 py-2 text-right font-semibold tabular-nums">{Number.isFinite(amount) ? money(amount) : "—"}</td>
-                        <td className="px-1 py-2">
+                        <td className="row-start-2 block whitespace-nowrap text-right font-semibold tabular-nums sm:table-cell sm:px-3 sm:py-2">
+                          <span className={caption}>Сумма</span>
+                          <span className="block min-w-14 leading-9 sm:inline sm:leading-normal">{Number.isFinite(amount) ? money(amount) : "—"}</span>
+                        </td>
+                        <td className="col-start-4 row-start-1 block justify-self-end sm:table-cell sm:px-1 sm:py-2">
                           <button
                             type="button"
                             onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}
-                            className="rounded-md p-1.5 text-muted-foreground hover:bg-red-50 hover:text-red-600"
+                            className="rounded-md p-2.5 text-muted-foreground hover:bg-red-50 hover:text-red-600 sm:p-1.5"
                             aria-label="Убрать строку"
                           >
                             <Trash2 className="size-4" />
@@ -347,12 +380,13 @@ export function OrderForm({ data }: { data: OrderFormData }) {
               <span className="block text-xs font-medium text-muted-foreground">
                 {prepaid > 0 && prepaid < total ? `Остальное — ${money(total - prepaid)} ${data.unit}` : "Как клиент платит"}
               </span>
-              <Segmented value={payTerm} onChange={setPayTerm} options={PAY_TERMS.map((value) => ({ value, label: PAY_TERM_LABELS[value] }))} />
+              <Segmented value={payTerm} onChange={setPayTerm} phoneCols={2} options={PAY_TERMS.map((value) => ({ value, label: PAY_TERM_LABELS[value] }))} />
             </div>
           </Card>
         </div>
 
-        <div className="space-y-4">
+        {/* While the page is one column, the two side cards share a row on a tablet. */}
+        <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-1">
           <Card className="space-y-3 p-4">
             <h3 className="text-sm font-semibold">Доставка</h3>
             <Segmented
@@ -403,7 +437,7 @@ export function OrderForm({ data }: { data: OrderFormData }) {
             </Field>
           </Card>
 
-          <div className="flex gap-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2.5 text-sm text-blue-800">
+          <div className="flex gap-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2.5 text-sm text-blue-800 md:col-span-2 xl:col-span-1">
             <Info className="mt-0.5 size-4 shrink-0" />
             <span>
               {editing
@@ -502,7 +536,7 @@ function GoodsSearch({ warehouseId, onPick }: { warehouseId: string; onPick: (hi
             pick(hits[active]);
           } else if (event.key === "Escape") setOpen(false);
         }}
-        placeholder="Добавить товар: название, артикул, штрих-код"
+        placeholder="Товар: название, артикул, штрих-код"
         className="pl-9"
       />
       {loading ? <Loader2 className="absolute right-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground" /> : null}

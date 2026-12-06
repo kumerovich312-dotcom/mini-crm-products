@@ -138,7 +138,7 @@ export function StaffList({ data, today, openNew }: { data: StaffPageData; today
     <>
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b p-3">
-          <div className="inline-flex rounded-lg bg-slate-100 p-1" role="tablist">
+          <div className="flex w-full rounded-lg bg-slate-100 p-1 sm:inline-flex sm:w-auto" role="tablist">
             {tabs.map((item) => (
               <button
                 key={item.id}
@@ -147,7 +147,7 @@ export function StaffList({ data, today, openNew }: { data: StaffPageData; today
                 aria-selected={tab === item.id}
                 onClick={() => setTab(item.id)}
                 className={cn(
-                  "rounded-md px-3 py-1.5 text-[13px] font-medium text-slate-600 transition-colors",
+                  "flex-1 whitespace-nowrap rounded-md px-3 py-1.5 text-[13px] font-medium text-slate-600 transition-colors sm:flex-none",
                   tab === item.id && "bg-white text-primary shadow-sm",
                 )}
               >
@@ -156,11 +156,13 @@ export function StaffList({ data, today, openNew }: { data: StaffPageData; today
               </button>
             ))}
           </div>
-          <div className="relative min-w-52 flex-1">
+          <div className="relative w-full sm:w-auto sm:min-w-52 sm:flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Имя или телефон" className="pl-9" />
           </div>
-          <select aria-label="Точка" className={cn(selectClassName, "w-52")} value={point} onChange={(event) => setPoint(event.target.value)}>
+          {/* The two filters share a row at equal width until they fit beside the search (from 1024 px). */}
+          <div className="grid w-full grid-cols-2 gap-2 lg:flex lg:w-auto">
+          <select aria-label="Точка" className={cn(selectClassName, "lg:w-48")} value={point} onChange={(event) => setPoint(event.target.value)}>
             <option value="">Все точки</option>
             {data.points.map((item) => (
               <option key={item.id} value={item.id}>
@@ -170,7 +172,7 @@ export function StaffList({ data, today, openNew }: { data: StaffPageData; today
             ))}
             <option value="none">Без своей точки</option>
           </select>
-          <select aria-label="Роль" className={cn(selectClassName, "w-48")} value={role} onChange={(event) => setRole(event.target.value)}>
+          <select aria-label="Роль" className={cn(selectClassName, "lg:w-44")} value={role} onChange={(event) => setRole(event.target.value)}>
             <option value="">Любая роль</option>
             {(Object.keys(ROLE_LABELS) as Role[]).map((item) => (
               <option key={item} value={item}>
@@ -179,6 +181,7 @@ export function StaffList({ data, today, openNew }: { data: StaffPageData; today
             ))}
             <option value="none">Без входа</option>
           </select>
+          </div>
         </div>
 
         {notice ? (
@@ -188,14 +191,18 @@ export function StaffList({ data, today, openNew }: { data: StaffPageData; today
         ) : null}
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px] text-sm">
+          {/* Below 768 px a row is the name with the position, the point and the access under it; the point gets its
+              own column from 1024 px. */}
+          <table className="w-full text-sm">
             <thead>
-              <tr className="border-b bg-slate-50/60 text-left text-[11.5px] font-semibold uppercase tracking-wide text-slate-500">
+              <tr className="whitespace-nowrap border-b bg-slate-50/60 text-left text-[11.5px] font-semibold uppercase tracking-wide text-slate-500">
                 <th className="px-4 py-2.5">Сотрудник</th>
-                <th className="px-3 py-2.5">Должность</th>
-                <th className="px-3 py-2.5">Роль в системе</th>
-                <th className="px-3 py-2.5">Точка</th>
-                <th className="px-3 py-2.5">Доступ</th>
+                <th className="hidden px-3 py-2.5 md:table-cell">Должность</th>
+                <th className="hidden px-3 py-2.5 md:table-cell">
+                  Роль<span className="hidden lg:inline"> в системе</span>
+                </th>
+                <th className="hidden px-3 py-2.5 lg:table-cell">Точка</th>
+                <th className="hidden px-3 py-2.5 md:table-cell">Доступ</th>
                 <th className="w-12 px-2 py-2.5" />
               </tr>
             </thead>
@@ -207,22 +214,34 @@ export function StaffList({ data, today, openNew }: { data: StaffPageData; today
                   </td>
                 </tr>
               ) : null}
-              {shown.map((row) => (
+              {shown.map((row) => {
+                const shownRole = row.access === "none" || row.access === "expired" ? null : row.role;
+                const pointText = row.warehouseName ? `${row.warehouseName}${row.ownPointOnly ? " (своя)" : ""}` : "Все точки";
+                return (
                 <tr key={row.id} className={cn("border-b last:border-b-0 hover:bg-slate-50/70", row.firedOn && "text-slate-500")}>
                   <td className="px-4 py-2.5">
-                    <Link href={`/dashboard/staff/${row.id}`} className="group flex items-center gap-3">
+                    <Link href={`/dashboard/staff/${row.id}`} className="group flex items-start gap-3 md:items-center">
                       <Avatar name={row.fullName} seed={row.id} className={row.firedOn ? "opacity-50" : undefined} />
                       <span className="min-w-0">
-                        <span className="block truncate font-semibold text-foreground group-hover:text-primary">{row.fullName}</span>
-                        <span className="block text-xs text-muted-foreground">{row.phone ? formatPhone(row.phone) : (row.email ?? "нет телефона")}</span>
+                        <span className="line-clamp-2 font-semibold text-foreground [overflow-wrap:anywhere] group-hover:text-primary">{row.fullName}</span>
+                        <span className="hidden text-xs text-muted-foreground md:block">{row.phone ? formatPhone(row.phone) : (row.email ?? "нет телефона")}</span>
+                        <span className="block text-xs text-muted-foreground md:hidden">{[row.position, pointText].filter(Boolean).join(" · ")}</span>
+                        <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 md:hidden">
+                          <AccessBadge access={row.access} />
+                          {shownRole ? <RoleBadge role={shownRole} /> : null}
+                          <span className="text-xs text-muted-foreground">{accessNote(row, today)}</span>
+                        </span>
                       </span>
                     </Link>
                   </td>
-                  <td className="px-3 py-2.5">{row.position ?? <span className="text-muted-foreground">—</span>}</td>
-                  <td className="px-3 py-2.5">
-                    <RoleBadge role={row.access === "none" || row.access === "expired" ? null : row.role} />
+                  <td className="hidden px-3 py-2.5 md:table-cell">
+                    {row.position ?? <span className="text-muted-foreground">—</span>}
+                    <span className="block text-xs text-muted-foreground lg:hidden">{pointText}</span>
                   </td>
-                  <td className="px-3 py-2.5">
+                  <td className="hidden px-3 py-2.5 md:table-cell">
+                    <RoleBadge role={shownRole} />
+                  </td>
+                  <td className="hidden px-3 py-2.5 lg:table-cell">
                     {row.warehouseName ? (
                       <span className="inline-flex items-center gap-1.5">
                         {row.warehouseName}
@@ -236,11 +255,11 @@ export function StaffList({ data, today, openNew }: { data: StaffPageData; today
                       <span className="text-muted-foreground">Все точки</span>
                     )}
                   </td>
-                  <td className="px-3 py-2.5">
+                  <td className="hidden px-3 py-2.5 md:table-cell">
                     <AccessBadge access={row.access} />
                     <span className="mt-0.5 block text-xs text-muted-foreground">{accessNote(row, today)}</span>
                   </td>
-                  <td className="px-2 py-2.5 text-right">
+                  <td className="px-2 py-2.5 text-right align-top md:align-middle">
                     <RowMenu
                       row={row}
                       data={data}
@@ -260,7 +279,8 @@ export function StaffList({ data, today, openNew }: { data: StaffPageData; today
                     />
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -376,7 +396,7 @@ function RowMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="size-8" aria-label={`Действия: ${row.fullName}`}>
+        <Button variant="ghost" size="icon" className="size-9 md:size-8" aria-label={`Действия: ${row.fullName}`}>
           <MoreHorizontal className="size-4" />
         </Button>
       </DropdownMenuTrigger>
