@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   ChevronDown,
   Clock,
-  CreditCard,
   List,
   LogOut,
   Minus,
@@ -14,9 +13,9 @@ import {
   RefreshCw,
   ScanBarcode,
   Search,
+  ShoppingBasket,
   Trash2,
   Undo2,
-  Wallet,
   WifiOff,
   X,
 } from "lucide-react";
@@ -26,6 +25,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { cn } from "@/lib/utils";
 import type { PosProduct, PosVariant } from "@/modules/pos/types";
 
+import { CatalogPanel, useCatalogView, ViewSwitch } from "./catalog-panel";
 import { CustomerBox } from "./customer-box";
 import { DoneDialog } from "./done-dialog";
 import {
@@ -39,14 +39,15 @@ import {
   lineGross,
   money2,
   parseSum,
+  plural,
   qty,
-  quickMethods,
   receiptText,
   searchProducts,
+  tillMethods,
   timeText,
 } from "./logic";
 import { ParkedDialog } from "./parked-dialog";
-import { PayDialog, type PayResult } from "./pay-dialog";
+import { PayDialog, PayKindButtons, type PayKind, type PayResult } from "./pay-dialog";
 import { ReturnDialog } from "./return-dialog";
 import { ShiftDialog, ShiftScreen } from "./shift-screen";
 import { newId, type CartLine, type TillCustomerChoice, type TillSale } from "./store";
@@ -58,7 +59,9 @@ export function SaleScreen({ till }: { till: Till }) {
   const [lines, setLines] = useState<CartLine[]>(() => till.initialCart?.lines ?? []);
   const [customer, setCustomer] = useState<TillCustomerChoice>(() => till.initialCart?.customer ?? { kind: "retail" });
   const [receiptDiscount, setReceiptDiscount] = useState(() => till.initialCart?.receiptDiscount ?? 0);
-  const [methodId, setMethodId] = useState(() => quickMethods(data.methods)[0]?.id ?? "");
+  const methods = useMemo(() => tillMethods(data.methods), [data.methods]);
+  const [payKind, setPayKind] = useState<PayKind>(() => (methods.cash ? "cash" : "card"));
+  const [catalogView, setCatalogView] = useCatalogView();
   const [payOpen, setPayOpen] = useState(false);
   const [doneId, setDoneId] = useState<string | null>(null);
   const [view, setView] = useState<"sale" | "shift">("sale");
@@ -69,6 +72,11 @@ export function SaleScreen({ till }: { till: Till }) {
   const searchRef = useRef<HTMLInputElement>(null);
 
   const totals = useMemo(() => cartTotals(lines, receiptDiscount), [lines, receiptDiscount]);
+  const cart = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const line of lines) map.set(line.variantId, (map.get(line.variantId) ?? 0) + line.quantity);
+    return map;
+  }, [lines]);
   const pending = sales.filter((entry) => entry.state === "pending").length + till.returns.filter((entry) => entry.state === "pending").length;
   const failed = sales.filter((entry) => entry.state === "error").length + till.returns.filter((entry) => entry.state === "error").length;
   const tooMuchDiscount = totals.discountPercent > data.maxDiscountPercent + 1e-9 && !cashier.rights.discount;
@@ -123,12 +131,17 @@ export function SaleScreen({ till }: { till: Till }) {
     );
   };
 
+  const setLineDiscount = (key: string, discount: number) => setLines((current) => current.map((line) => (line.key === key ? { ...line, discount } : line)));
+  const removeLine = (key: string) => setLines((current) => current.filter((line) => line.key !== key));
+
   const clearSale = useCallback(() => {
     setLines([]);
     setCustomer({ kind: "retail" });
     setReceiptDiscount(0);
+    // Each new receipt starts from cash, the usual way to pay.
+    setPayKind(methods.cash ? "cash" : "card");
     focusSearch();
-  }, [focusSearch]);
+  }, [focusSearch, methods.cash]);
 
   const openPay = useCallback(() => {
     if (lines.length === 0 || tooMuchDiscount || shiftBlocked) return;
@@ -173,7 +186,8 @@ export function SaleScreen({ till }: { till: Till }) {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50">
+    // The sale fits the screen: the goods and the receipt scroll inside, the pay button stays in sight.
+    <div className={cn("flex min-h-screen flex-col bg-slate-50", view === "sale" && "lg:h-screen lg:min-h-0 lg:overflow-hidden")}>
       <TopBar
         till={till}
         pending={pending}
@@ -234,94 +248,104 @@ export function SaleScreen({ till }: { till: Till }) {
           onWhatsapp={openWhatsapp}
         />
       ) : (
-        <div className="grid flex-1 gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_380px]">
-          <div className="min-w-0 space-y-3">
-            <SearchBox
-              inputRef={searchRef}
-              products={data.products}
-              point={point}
-              points={data.points}
-              onAdd={addVariant}
-              onMissing={(code) => setNotice(`Товар «${code}» не найден. Если его добавили недавно — нажмите «Проверить связь».`)}
-            />
-            <CartTable
-              lines={lines}
-              point={point}
-              pointName={data.register.pointName}
-              products={data.products}
-              onQuantity={setQuantity}
-              onDiscount={(key, discount) => setLines((current) => current.map((line) => (line.key === key ? { ...line, discount } : line)))}
-              onRemove={(key) => setLines((current) => current.filter((line) => line.key !== key))}
-            />
+        <div className="grid flex-1 gap-4 p-4 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_420px]">
+          <div className="flex min-w-0 flex-col gap-3 lg:min-h-0">
+            <div className="flex items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <SearchBox
+                  inputRef={searchRef}
+                  products={data.products}
+                  point={point}
+                  points={data.points}
+                  onAdd={addVariant}
+                  onMissing={(code) => setNotice(`Товар «${code}» не найден. Если его добавили недавно — нажмите «Проверить связь».`)}
+                />
+              </div>
+              <ViewSwitch
+                value={catalogView}
+                onChange={(next) => {
+                  setCatalogView(next);
+                  focusSearch();
+                }}
+              />
+            </div>
+            {catalogView === "scan" ? (
+              <div className="-mx-1 px-1 pb-1 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+                <CartTable
+                  lines={lines}
+                  point={point}
+                  pointName={data.register.pointName}
+                  products={data.products}
+                  onQuantity={setQuantity}
+                  onDiscount={setLineDiscount}
+                  onRemove={removeLine}
+                />
+              </div>
+            ) : (
+              <CatalogPanel view={catalogView} products={data.products} categories={data.categories ?? []} point={point} cart={cart} onAdd={addVariant} />
+            )}
           </div>
-          <aside className="h-fit space-y-4 rounded-2xl border bg-white p-4 shadow-soft">
-            <div>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Покупатель</p>
+          <aside className={cn("flex flex-col rounded-2xl border bg-white shadow-soft lg:min-h-0", catalogView === "scan" && "lg:self-start")}>
+            <div className="border-b px-4 pb-3 pt-3.5 [@media(max-height:800px)]:pb-2.5 [@media(max-height:800px)]:pt-2.5">
+              <h2 className="mb-2.5 flex items-baseline justify-between text-[15px] font-semibold [@media(max-height:800px)]:mb-2">
+                Чек
+                <small className="text-xs font-medium text-muted-foreground">
+                  {lines.length > 0 ? `${lines.length} ${plural(lines.length, "позиция", "позиции", "позиций")} · ${qty(totals.pieces)} шт` : "пустой"}
+                </small>
+              </h2>
               <CustomerBox customers={data.customers} value={customer} onChange={setCustomer} retailId={data.retailCustomerId} />
             </div>
-            <div className="space-y-2 border-t pt-3 text-sm">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Сумма</span>
-                <span className="tabular-nums">{fmt(totals.gross)}</span>
-              </div>
-              {totals.discount > 0 && totals.discount !== receiptDiscount ? (
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Скидки на товары</span>
-                  <span className="tabular-nums text-emerald-700">−{fmt(totals.discount - receiptDiscount)}</span>
-                </div>
-              ) : null}
-              <ReceiptDiscount value={receiptDiscount} base={totals.items} onChange={setReceiptDiscount} />
-            </div>
-            <div className="flex items-baseline justify-between border-t pt-3">
-              <span className="font-semibold">К оплате</span>
-              <span className="text-3xl font-bold tabular-nums">
-                {fmt(totals.total)} <span className="text-sm font-medium text-muted-foreground">{data.company.unit}</span>
-              </span>
-            </div>
-            {tooMuchDiscount ? (
-              <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
-                Скидка {Math.round(totals.discountPercent)}% — больше {data.maxDiscountPercent}%. Такую скидку даёт только тот, у кого есть право «Большие скидки».
-              </p>
+            {catalogView !== "scan" ? (
+              <ReceiptLines lines={lines} point={point} products={data.products} cart={cart} onQuantity={setQuantity} onDiscount={setLineDiscount} onRemove={removeLine} />
             ) : null}
-            <div className="grid grid-cols-4 gap-2">
-              {quickMethods(data.methods).map((method) => (
-                <button
-                  key={method.id}
-                  type="button"
-                  onClick={() => setMethodId(method.id)}
-                  className={cn(
-                    "flex h-16 flex-col items-center justify-center gap-1 rounded-xl border px-1 text-[11px] font-medium leading-tight transition-colors",
-                    methodId === method.id ? "border-primary bg-primary/5 text-primary ring-1 ring-primary" : "hover:bg-slate-50",
-                  )}
+            {/* On a low screen (a 1366×768 laptop) the lines of the receipt need the room: tighter here. */}
+            <div className={cn("space-y-2.5 px-4 pb-3.5 pt-3 [@media(max-height:800px)]:space-y-2 [@media(max-height:800px)]:pb-3 [@media(max-height:800px)]:pt-2.5", catalogView !== "scan" && "border-t")}>
+              <div className="space-y-1.5 text-sm">
+                <div className={cn("flex justify-between", totals.discount === 0 && "[@media(max-height:800px)]:hidden")}>
+                  <span className="text-muted-foreground">Сумма</span>
+                  <span className="tabular-nums">{fmt(totals.gross)}</span>
+                </div>
+                {totals.discount > 0 && totals.discount !== receiptDiscount ? (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Скидки на товары</span>
+                    <span className="tabular-nums text-emerald-700">−{fmt(totals.discount - receiptDiscount)}</span>
+                  </div>
+                ) : null}
+                <ReceiptDiscount value={receiptDiscount} base={totals.items} onChange={setReceiptDiscount} />
+              </div>
+              <div className="flex items-baseline justify-between">
+                <span className="font-semibold">К оплате</span>
+                <span className="text-[28px] font-bold leading-none tabular-nums">
+                  {fmt(totals.total)} <span className="text-sm font-medium text-muted-foreground">{data.company.unit}</span>
+                </span>
+              </div>
+              {tooMuchDiscount ? (
+                <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
+                  Скидка {Math.round(totals.discountPercent)}% — больше {data.maxDiscountPercent}%. Такую скидку даёт только тот, у кого есть право «Большие скидки».
+                </p>
+              ) : null}
+              <PayKindButtons value={payKind} cash={methods.cash} card={methods.card} onChange={setPayKind} />
+              <Button className="h-[52px] w-full text-[17px] [@media(max-height:800px)]:h-12" disabled={lines.length === 0 || tooMuchDiscount || shiftBlocked} onClick={openPay}>
+                Оплатить {fmt(totals.total)} {data.company.unit}
+                <kbd className="rounded border border-white/40 px-1.5 text-[11px] font-semibold">F2</kbd>
+              </Button>
+              <div className="grid grid-cols-2 gap-2">
+                <Button variant="outline" disabled={lines.length === 0} onClick={() => void park()}>
+                  <Pause />
+                  Отложить чек
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={lines.length === 0 && customer.kind === "retail" && receiptDiscount === 0}
+                  onClick={() => {
+                    if (lines.length === 0 || window.confirm("Очистить чек?")) clearSale();
+                  }}
                 >
-                  {method.place === "cash" ? <Wallet className="size-4" /> : <CreditCard className="size-4" />}
-                  <span className="line-clamp-2 text-center">{method.name}</span>
-                </button>
-              ))}
+                  <Trash2 />
+                  Очистить
+                </Button>
+              </div>
             </div>
-            <Button className="h-14 w-full text-lg" disabled={lines.length === 0 || tooMuchDiscount || shiftBlocked} onClick={openPay}>
-              Оплатить {fmt(totals.total)} {data.company.unit}
-              <kbd className="rounded border border-white/40 px-1.5 text-[11px] font-semibold">F2</kbd>
-            </Button>
-            <div className="grid grid-cols-2 gap-2">
-              <Button variant="outline" disabled={lines.length === 0} onClick={() => void park()}>
-                <Pause />
-                Отложить чек
-              </Button>
-              <Button
-                variant="outline"
-                disabled={lines.length === 0 && customer.kind === "retail" && receiptDiscount === 0}
-                onClick={() => {
-                  if (lines.length === 0 || window.confirm("Очистить чек?")) clearSale();
-                }}
-              >
-                <Trash2 />
-                Очистить
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Деньги идут в кассу точки «{data.register.pointName}». Скидка больше {data.maxDiscountPercent}% — только с правом «Большие скидки».
-            </p>
           </aside>
         </div>
       )}
@@ -336,8 +360,10 @@ export function SaleScreen({ till }: { till: Till }) {
         pieces={totals.pieces}
         positions={lines.length}
         customer={customer}
-        methods={data.methods}
-        methodId={methodId}
+        cash={methods.cash}
+        card={methods.card}
+        kind={payKind}
+        onKind={setPayKind}
         unit={data.company.unit}
         onClose={() => {
           setPayOpen(false);
@@ -745,6 +771,128 @@ function CartTable({
         <span>Товар спишется с «{pointName}», когда покупатель оплатит</span>
       </div>
     </div>
+  );
+}
+
+/** The receipt next to the catalog: short lines, the newest in sight. */
+function ReceiptLines({
+  lines,
+  point,
+  products,
+  cart,
+  onQuantity,
+  onDiscount,
+  onRemove,
+}: {
+  lines: CartLine[];
+  point: string;
+  products: PosProduct[];
+  cart: Map<string, number>;
+  onQuantity: (key: string, quantity: number) => void;
+  onDiscount: (key: string, discount: number) => void;
+  onRemove: (key: string) => void;
+}) {
+  const variants = useMemo(() => new Map(products.flatMap((product) => product.variants.map((variant) => [variant.id, variant] as const))), [products]);
+  const listRef = useRef<HTMLDivElement>(null);
+  const seen = useRef(lines.length);
+
+  useEffect(() => {
+    if (lines.length > seen.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+    seen.current = lines.length;
+  }, [lines.length]);
+
+  if (lines.length === 0) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-10 text-center">
+        <ShoppingBasket className="size-8 text-slate-300" />
+        <p className="font-medium">Чек пустой</p>
+        <p className="text-sm text-muted-foreground">Нажмите на товар слева или сканируйте штрих-код.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div ref={listRef} className="min-h-[120px] flex-1 overflow-y-auto px-4 py-1 max-lg:max-h-[50vh]">
+      {lines.map((line) => {
+        const variant = variants.get(line.variantId);
+        const left = variant ? freeAt(variant, point) - (cart.get(line.variantId) ?? 0) : null;
+        return (
+          <div key={line.key} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 border-b py-2.5 last:border-b-0 [@media(max-height:800px)]:gap-y-1 [@media(max-height:800px)]:py-2">
+            <div className="min-w-0">
+              <b className="block truncate text-sm font-medium">{line.name}</b>
+              <small className="text-xs text-muted-foreground">
+                {line.label ? `${line.label} · ` : ""}
+                {fmt(line.price)} × {qty(line.quantity)}
+              </small>
+            </div>
+            <div className="text-right">
+              <b className="block whitespace-nowrap tabular-nums">{fmt(lineAmount(line))}</b>
+              {line.discount > 0 ? <small className="text-[11px] font-medium tabular-nums text-emerald-700">−{fmt(line.discount)}</small> : null}
+            </div>
+            <div className="col-span-2 flex items-center gap-2.5">
+              <div className="inline-flex h-8 items-center rounded-lg border">
+                <button type="button" aria-label="Меньше" className="flex h-full w-8 items-center justify-center text-slate-600 hover:text-foreground disabled:opacity-30" disabled={line.quantity <= 1} onClick={() => onQuantity(line.key, line.quantity - 1)}>
+                  <Minus className="size-3.5" />
+                </button>
+                <QuantityInput value={line.quantity} onChange={(value) => onQuantity(line.key, value)} />
+                <button type="button" aria-label="Больше" className="flex h-full w-8 items-center justify-center text-slate-600 hover:text-foreground" onClick={() => onQuantity(line.key, line.quantity + 1)}>
+                  <Plus className="size-3.5" />
+                </button>
+              </div>
+              <LineDiscount line={line} onChange={(value) => onDiscount(line.key, value)} />
+              {left !== null && left <= 0 ? (
+                <small className={cn("truncate text-[11px]", left === 0 ? "font-medium text-amber-700" : "font-semibold text-red-600")}>
+                  {left === 0 ? "последняя на точке" : `на точке не хватает ${qty(-left)}`}
+                </small>
+              ) : null}
+              <button type="button" aria-label="Убрать из чека" className="ml-auto rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600" onClick={() => onRemove(line.key)}>
+                <X className="size-4" />
+              </button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** «скидка» under a receipt line: a sum or a percent of the line. */
+function LineDiscount({ line, onChange }: { line: CartLine; onChange: (value: number) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const gross = lineGross(line);
+  if (editing) {
+    return (
+      <input
+        autoFocus
+        value={text}
+        placeholder="0 или 10%"
+        onChange={(event) => setText(event.target.value)}
+        onBlur={() => {
+          const value = readDiscount(text, gross);
+          if (value !== null) onChange(value);
+          setEditing(false);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+          if (event.key === "Escape") setEditing(false);
+        }}
+        className="h-8 w-24 rounded-md border px-2 text-sm outline-none focus:border-primary"
+      />
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        setText(line.discount > 0 ? String(line.discount) : "");
+        setEditing(true);
+      }}
+      className="whitespace-nowrap text-xs font-medium text-primary hover:underline"
+      title="Скидка на товар: сумма или процент"
+    >
+      {line.discount > 0 ? `скидка ${Math.round((line.discount / gross) * 100)}%` : "скидка"}
+    </button>
   );
 }
 

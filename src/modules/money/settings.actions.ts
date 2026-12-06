@@ -82,8 +82,8 @@ export async function saveMethod(input: MethodInput): Promise<ActionResult<{ id:
     return withTransaction(async (client) => {
       if (input.id) {
         const id = requireUuid(input.id, "Способ оплаты не найден.");
-        const found = await client.query<{ name: string; place: MoneyPlace; income_only: boolean; used: boolean }>(
-          `select name, place, income_only,
+        const found = await client.query<{ name: string; place: MoneyPlace; income_only: boolean; for_till: boolean; used: boolean }>(
+          `select name, place, income_only, for_till,
                   exists (select 1 from money_operations o where o.company_id = m.company_id and o.method_id = m.id) as used
            from payment_methods m where company_id = $1 and id = $2 for update`,
           [companyId, id],
@@ -91,6 +91,9 @@ export async function saveMethod(input: MethodInput): Promise<ActionResult<{ id:
         const before = found.rows[0];
         if (!before) throw new ActionError("Способ оплаты не найден.", 404);
         if (before.place === "cash") throw new ActionError("«Наличные» — системный способ: он ведёт в кассы точек и не меняется.");
+        if (before.for_till && (place !== "cashless" || incomeOnly)) {
+          throw new ActionError(`«${before.name}» — им касса принимает безналичную оплату и возвращает её: он остаётся в безналичных и не бывает «только приход». Название поменять можно.`);
+        }
         if (before.place !== place && before.used) {
           throw new ActionError(`Способом «${before.name}» уже платили — куда ложатся деньги, у него не меняется. Добавьте новый способ.`);
         }
@@ -145,13 +148,14 @@ export async function setMethodHidden(id: string, hidden: boolean): Promise<Acti
     const context = await requirePermission("money.settings");
     const methodId = requireUuid(id, "Способ оплаты не найден.");
     return withTransaction(async (client) => {
-      const found = await client.query<{ name: string; place: MoneyPlace }>(
-        "select name, place from payment_methods where company_id = $1 and id = $2 for update",
+      const found = await client.query<{ name: string; place: MoneyPlace; for_till: boolean }>(
+        "select name, place, for_till from payment_methods where company_id = $1 and id = $2 for update",
         [context.companyId, methodId],
       );
       const method = found.rows[0];
       if (!method) throw new ActionError("Способ оплаты не найден.", 404);
       if (method.place === "cash") throw new ActionError("«Наличные» скрыть нельзя: это путь в кассы точек.");
+      if (method.for_till && hidden) throw new ActionError(`«${method.name}» скрыть нельзя: им касса принимает безналичную оплату и возвращает её.`);
       await client.query(
         `update payment_methods set hidden_at = case when $3 then coalesce(hidden_at, now()) else null end where company_id = $1 and id = $2`,
         [context.companyId, methodId, Boolean(hidden)],
@@ -177,14 +181,15 @@ export async function deleteMethod(id: string): Promise<ActionResult<null>> {
     const context = await requirePermission("money.settings");
     const methodId = requireUuid(id, "Способ оплаты не найден.");
     return withTransaction(async (client) => {
-      const found = await client.query<{ name: string; place: MoneyPlace; used: boolean }>(
-        `select name, place, exists (select 1 from money_operations o where o.company_id = m.company_id and o.method_id = m.id) as used
+      const found = await client.query<{ name: string; place: MoneyPlace; for_till: boolean; used: boolean }>(
+        `select name, place, for_till, exists (select 1 from money_operations o where o.company_id = m.company_id and o.method_id = m.id) as used
          from payment_methods m where company_id = $1 and id = $2 for update`,
         [context.companyId, methodId],
       );
       const method = found.rows[0];
       if (!method) throw new ActionError("Способ оплаты не найден.", 404);
       if (method.place === "cash") throw new ActionError("«Наличные» удалить нельзя: это путь в кассы точек.");
+      if (method.for_till) throw new ActionError(`«${method.name}» удалить нельзя: им касса принимает безналичную оплату и возвращает её.`);
       if (method.used) throw new ActionError(`Способом «${method.name}» уже платили — его можно только скрыть.`);
       await client.query("delete from payment_methods where company_id = $1 and id = $2", [context.companyId, methodId]);
       await recordAudit(

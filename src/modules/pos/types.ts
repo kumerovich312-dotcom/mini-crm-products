@@ -16,6 +16,8 @@ export type PosProduct = {
   name: string;
   sku: string;
   image: string | null;
+  /** Its category (the catalog of the till groups goods by it); null — without one. */
+  categoryId: string | null;
   /** Lower-case words to search by: name, article, barcodes, category, options. */
   search: string;
   variants: PosVariant[];
@@ -31,7 +33,17 @@ export type PosCustomer = {
   debt: number;
 };
 
-export type PosMethod = { id: string; name: string; place: "cash" | "cashless"; incomeOnly: boolean };
+export type PosMethod = {
+  id: string;
+  name: string;
+  place: "cash" | "cashless";
+  incomeOnly: boolean;
+  /** «Безналичная оплата» of the till: the one cashless way the cashier picks. */
+  forTill: boolean;
+};
+
+/** A category of the till's catalog; the tree is up to three levels. */
+export type PosCategory = { id: string; name: string; parentId: string | null };
 
 export type PosRegisterInfo = {
   id: string;
@@ -61,6 +73,8 @@ export type PosBootstrap = {
   register: PosRegisterInfo;
   points: Array<{ id: string; name: string }>;
   products: PosProduct[];
+  /** Active categories in the order of the catalog. Absent in data saved by an older till. */
+  categories?: PosCategory[];
   customers: PosCustomer[];
   retailCustomerId: string;
   methods: PosMethod[];

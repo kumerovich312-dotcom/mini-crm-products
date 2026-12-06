@@ -14,10 +14,11 @@ export async function listMethods(companyId: string, runner: Runner = getPool())
     place: PaymentMethod["place"];
     income_only: boolean;
     hidden: boolean;
+    for_till: boolean;
     sort_order: number;
     operations: number;
   }>(
-    `select m.id, m.name, m.place, m.income_only, m.hidden_at is not null as hidden, m.sort_order,
+    `select m.id, m.name, m.place, m.income_only, m.hidden_at is not null as hidden, m.for_till, m.sort_order,
             (select count(*)::int from money_operations o where o.company_id = m.company_id and o.method_id = m.id and o.reverses_id is null) as operations
      from payment_methods m
      where m.company_id = $1
@@ -30,6 +31,7 @@ export async function listMethods(companyId: string, runner: Runner = getPool())
     place: row.place,
     incomeOnly: row.income_only,
     hidden: row.hidden,
+    forTill: row.for_till,
     sortOrder: row.sort_order,
     operations: row.operations,
   }));

@@ -121,11 +121,23 @@ export const initialsOf = (name: string) =>
     .slice(0, 2)
     .toUpperCase() || "?";
 
-/** The order of quick payment buttons: cash first, then as the company sorted them. */
-export function quickMethods(methods: PosMethod[], count = 4) {
-  const cash = methods.filter((method) => method.place === "cash");
-  const rest = methods.filter((method) => method.place !== "cash");
-  return [...cash, ...rest].slice(0, count);
+/**
+ * The till's two ways to pay: «Наличные» and «Безналичная оплата» (card, transfer, QR — one for the till).
+ * Data saved by an older till has no forTill: the first cashless method then.
+ */
+export function tillMethods(methods: PosMethod[]): { cash: PosMethod | null; card: PosMethod | null } {
+  const cash = methods.find((method) => method.place === "cash") ?? null;
+  const card = methods.find((method) => method.forTill) ?? methods.find((method) => method.place === "cashless" && !method.incomeOnly) ?? null;
+  return { cash, card };
+}
+
+/** 1 товар, 2 товара, 5 товаров. */
+export function plural(count: number, one: string, few: string, many: string) {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+  return many;
 }
 
 export function methodName(methods: PosMethod[], id: string) {

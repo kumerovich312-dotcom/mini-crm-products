@@ -51,6 +51,8 @@ export type PaymentMethod = {
   place: MoneyPlace;
   incomeOnly: boolean;
   hidden: boolean;
+  /** «Безналичная оплата» of the till: always shown, cashless, both ways. */
+  forTill: boolean;
   sortOrder: number;
   /** Operations made with it: a used method keeps its place. */
   operations: number;

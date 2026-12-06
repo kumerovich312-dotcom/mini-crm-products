@@ -11,7 +11,7 @@ import { MAX_DISCOUNT_PERCENT, lineNets } from "@/modules/orders/sales";
 import { orderNumberText } from "@/modules/orders/sql";
 import { PHOTO_SQL } from "@/modules/orders/queries";
 import type { DeviceContext } from "@/modules/pos/devices";
-import type { PosBootstrap, PosMethod, PosProduct, PosReceipt, PosShift } from "@/modules/pos/types";
+import type { PosBootstrap, PosCategory, PosMethod, PosProduct, PosReceipt, PosShift } from "@/modules/pos/types";
 import { variantAxisOrder } from "@/modules/stock/documents";
 import { withTransaction } from "@/server/action";
 import type { VariantOptions } from "@/types/database";
@@ -53,11 +53,12 @@ export async function buildBootstrap(device: DeviceContext): Promise<PosBootstra
   const { companyId } = device;
   await withTransaction((client) => releaseExpiredReserves(client, companyId));
   const pool = getPool();
-  const [rows, stock, axes, points, customers, methods, retailId, register, shift] = await Promise.all([
+  const [rows, stock, axes, points, customers, methods, retailId, register, shift, categories] = await Promise.all([
     pool.query<{
       product_id: string;
       name: string;
       product_sku: string;
+      category_id: string | null;
       category: string | null;
       image: string | null;
       variant_id: string;
@@ -66,7 +67,7 @@ export async function buildBootstrap(device: DeviceContext): Promise<PosBootstra
       barcode: string | null;
       price: string;
     }>(
-      `select p.id as product_id, p.name, p.sku as product_sku, cat.name as category, ${PHOTO_SQL("p")} as image,
+      `select p.id as product_id, p.name, p.sku as product_sku, cat.id as category_id, cat.name as category, ${PHOTO_SQL("p")} as image,
               v.id as variant_id, v.options, v.sku, v.barcode, coalesce(v.price, p.price) as price
        from products p
        join product_variants v on v.product_id = p.id and v.company_id = p.company_id
@@ -88,8 +89,8 @@ export async function buildBootstrap(device: DeviceContext): Promise<PosBootstra
       [companyId],
     ),
     tillCustomers(companyId),
-    pool.query<{ id: string; name: string; place: "cash" | "cashless"; income_only: boolean }>(
-      `select id, name, place, income_only from payment_methods
+    pool.query<{ id: string; name: string; place: "cash" | "cashless"; income_only: boolean; for_till: boolean }>(
+      `select id, name, place, income_only, for_till from payment_methods
        where company_id = $1 and hidden_at is null and place in ('cash', 'cashless')
        order by sort_order, name`,
       [companyId],
@@ -97,6 +98,10 @@ export async function buildBootstrap(device: DeviceContext): Promise<PosBootstra
     retailCustomerId(pool, companyId),
     pool.query<{ last_number: number }>("select last_number from pos_registers where id = $1", [device.register.id]),
     tillShift(companyId, device.register.warehouseId),
+    pool.query<{ id: string; name: string; parent_id: string | null }>(
+      "select id, name, parent_id from categories where company_id = $1 and is_active order by sort_order, name",
+      [companyId],
+    ),
   ]);
 
   const stockByVariant = new Map<string, Record<string, number>>();
@@ -109,7 +114,7 @@ export async function buildBootstrap(device: DeviceContext): Promise<PosBootstra
   let current: PosProduct | null = null;
   for (const row of rows.rows) {
     if (!current || current.id !== row.product_id) {
-      current = { id: row.product_id, name: row.name, sku: row.product_sku, image: row.image, search: "", variants: [] };
+      current = { id: row.product_id, name: row.name, sku: row.product_sku, image: row.image, categoryId: row.category_id, search: "", variants: [] };
       products.push(current);
       current.search = [row.name, row.product_sku, row.category ?? ""].join(" ");
     }
@@ -120,7 +125,14 @@ export async function buildBootstrap(device: DeviceContext): Promise<PosBootstra
   for (const product of products) product.search = product.search.toLowerCase().replaceAll("ё", "е").replace(/\s+/g, " ").trim();
 
   const point = points.rows.find((entry) => entry.id === device.register.warehouseId);
-  const methodList: PosMethod[] = methods.rows.map((row) => ({ id: row.id, name: row.name, place: row.place, incomeOnly: row.income_only }));
+  const methodList: PosMethod[] = methods.rows.map((row) => ({ id: row.id, name: row.name, place: row.place, incomeOnly: row.income_only, forTill: row.for_till }));
+  // A hidden parent hides its branch: the till shows only categories it can reach from the top.
+  const active = new Map(categories.rows.map((row) => [row.id, row]));
+  const reachable = (id: string, depth = 0): boolean => {
+    const row = active.get(id);
+    return Boolean(row) && depth < 4 && (row!.parent_id === null || reachable(row!.parent_id, depth + 1));
+  };
+  const categoryList: PosCategory[] = categories.rows.filter((row) => reachable(row.id)).map((row) => ({ id: row.id, name: row.name, parentId: row.parent_id }));
   const data = {
     company: { name: device.companyName, currency: device.currency, unit: device.unit },
     register: {
@@ -135,6 +147,7 @@ export async function buildBootstrap(device: DeviceContext): Promise<PosBootstra
     },
     points: points.rows.map((row) => ({ id: row.id, name: row.name })),
     products,
+    categories: categoryList,
     customers,
     retailCustomerId: retailId,
     methods: methodList,

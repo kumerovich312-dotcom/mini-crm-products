@@ -10,7 +10,7 @@ import { selectClassName } from "@/components/ui/select-style";
 import type { PosReceipt, PosReturnAnswer } from "@/modules/pos/types";
 
 import { TillApiError, tillApi } from "./api";
-import { dateTimeText, findLocalSale, fmt, localReturnSource, money2, qty, returnLineAmount, serverReturnSource, type ReturnSource } from "./logic";
+import { dateTimeText, findLocalSale, fmt, localReturnSource, money2, qty, returnLineAmount, serverReturnSource, tillMethods, type ReturnSource } from "./logic";
 import { KEEP_DAYS, newId, type TillReturn } from "./store";
 import type { Till } from "./till-app";
 
@@ -22,11 +22,13 @@ import type { Till } from "./till-app";
 export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; initialNumber: string; onClose: () => void }) {
   const { data } = till;
   const unit = data.company.unit;
-  const cash = data.methods.find((method) => method.place === "cash");
+  // Money goes back the same two ways the till takes it: cash or «Безналичная оплата».
+  const { cash, card } = tillMethods(data.methods);
+  const ways = [cash ? { id: cash.id, name: "Наличные" } : null, card ? { id: card.id, name: "Безналичная оплата" } : null].filter((way) => way !== null);
   const [number, setNumber] = useState(initialNumber);
   const [source, setSource] = useState<ReturnSource | null>(null);
   const [picked, setPicked] = useState<Record<number, string>>({});
-  const [methodId, setMethodId] = useState(cash?.id ?? data.methods[0]?.id ?? "");
+  const [methodId, setMethodId] = useState(ways[0]?.id ?? "");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -297,9 +299,9 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
                     <label className="space-y-1.5">
                       <span className="text-sm font-medium">Как вернуть деньги</span>
                       <select value={methodId} onChange={(event) => setMethodId(event.target.value)} className={selectClassName}>
-                        {data.methods.map((method) => (
-                          <option key={method.id} value={method.id}>
-                            {method.name}
+                        {ways.map((way) => (
+                          <option key={way.id} value={way.id}>
+                            {way.name}
                           </option>
                         ))}
                       </select>

@@ -37,7 +37,8 @@ function RowActions({
   hidden: boolean;
   canDelete: boolean;
   onEdit?: () => void;
-  onHide: () => void;
+  /** Not given for a method that cannot be hidden (the till's). */
+  onHide?: () => void;
   onDelete: () => void;
   busy: boolean;
 }) {
@@ -49,9 +50,11 @@ function RowActions({
           <Pencil className="size-3.5" />
         </button>
       ) : null}
-      <button type="button" className={button} onClick={onHide} disabled={busy} aria-label={hidden ? "Вернуть" : "Скрыть"} title={hidden ? "Вернуть" : "Скрыть"}>
-        {hidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
-      </button>
+      {onHide ? (
+        <button type="button" className={button} onClick={onHide} disabled={busy} aria-label={hidden ? "Вернуть" : "Скрыть"} title={hidden ? "Вернуть" : "Скрыть"}>
+          {hidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+        </button>
+      ) : null}
       {canDelete ? (
         <button type="button" className={cn(button, "hover:text-red-600")} onClick={onDelete} disabled={busy} aria-label="Удалить" title="Удалить">
           <Trash2 className="size-3.5" />
@@ -243,6 +246,11 @@ function MethodColumn({
             <div key={item.id} className={cn("group flex items-center gap-2 rounded-md bg-white px-2.5 py-1.5 text-sm shadow-sm", item.hidden && "opacity-60")}>
               <span className="min-w-0 flex-1 truncate">{item.name}</span>
               {item.incomeOnly ? <span className="rounded bg-amber-50 px-1.5 text-[11px] font-medium text-amber-700">только приход</span> : null}
+              {item.forTill ? (
+                <span className="rounded bg-blue-50 px-1.5 text-[11px] font-medium text-blue-700" title="Этим способом касса принимает безналичную оплату — его нельзя скрыть или удалить">
+                  касса
+                </span>
+              ) : null}
               {item.place === "cash" ? (
                 <>
                   <small className="text-xs text-muted-foreground">{count(item.operations)}</small>
@@ -253,10 +261,10 @@ function MethodColumn({
                   <small className="text-xs text-muted-foreground">{item.hidden ? "скрыт" : count(item.operations)}</small>
                   <RowActions
                     hidden={item.hidden}
-                    canDelete={item.operations === 0}
+                    canDelete={item.operations === 0 && !item.forTill}
                     busy={busy}
                     onEdit={() => open(item.id, item.incomeOnly)}
-                    onHide={() => run(() => setMethodHidden(item.id, !item.hidden))}
+                    onHide={item.forTill ? undefined : () => run(() => setMethodHidden(item.id, !item.hidden))}
                     onDelete={() => run(() => deleteMethod(item.id))}
                   />
                 </>
