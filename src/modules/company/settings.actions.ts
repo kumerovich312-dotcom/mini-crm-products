@@ -1,11 +1,18 @@
 "use server";
 
+import { getPool } from "@/lib/db/pool";
 import { mediaPublicUrl } from "@/lib/media-client";
+import { currencyLabel } from "@/lib/money";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { diffFields, recordAudit } from "@/server/audit";
 import { getCompany } from "@/modules/catalog/queries";
-import { MAX_SKU_DIGITS, MAX_SKU_NUMBER, MIN_SKU_DIGITS, SKU_PREFIX_PATTERN } from "@/modules/catalog/sku-format";
-import { ActionError, requireCompany, requirePermission } from "@/server/context";
+import { MAX_SKU_DIGITS, MAX_SKU_NUMBER, MIN_SKU_DIGITS, SKU_PREFIX_PATTERN, formatSku } from "@/modules/catalog/sku-format";
+import { posSummary } from "@/modules/pos/display";
+import { workingEmployeeNames } from "@/modules/staff/queries";
+import { listWarehouses } from "@/modules/stock/warehouses";
+import { linkedEmployeesCount } from "@/modules/telegram/links";
+import { ActionError, requireCompany, requirePermission, type CompanyContext } from "@/server/context";
+import { ROLES, has } from "@/server/permissions";
 import { assertStoredImage } from "@/server/stored-image";
 import type { Company } from "@/types/database";
 
@@ -23,22 +30,34 @@ export type CompanySettings = Pick<
   | "currency"
 >;
 
-export type CompanySettingsInput = {
-  name: string;
-  slug: string;
+export type CompanyProfileInput = { name: string; currency: string };
+
+export type SkuSettingsInput = {
   skuPrefix: string;
   skuNumberDigits: number;
   /** null: leave the counter as it is (it moves on while products are created). */
   skuNextNumber: number | null;
   variantSkuMode: Company["variant_sku_mode"];
-  currency: string;
+};
+
+/** What «Настройки» shows next to each section; a section the user may not open is null or false. */
+export type SettingsOverview = {
+  company: { id: string; code: string | null; name: string; unit: string };
+  /** «Компания» and «Артикулы и штрих-коды». */
+  canManage: boolean;
+  points: number | null;
+  tills: { registers: number; qr: boolean } | null;
+  roles: number;
+  telegram: { linked: number; staff: number } | null;
+  nextSku: string;
+  catalog: boolean;
+  money: boolean;
 };
 
 const CURRENCIES = ["KGS", "KZT", "USD", "EUR"];
 const VARIANT_SKU_MODES: ReadonlyArray<Company["variant_sku_mode"]> = ["values", "number"];
 const SETTING_LABELS: Record<string, string> = {
   name: "название",
-  slug: "адрес",
   sku_prefix: "префикс артикула",
   sku_number_digits: "цифр в номере артикула",
   sku_next_number: "следующий номер артикула",
@@ -63,102 +82,118 @@ function pickSettings(company: Company): CompanySettings {
   };
 }
 
-function cleanInput(input: CompanySettingsInput) {
-  const name = String(input.name ?? "").trim();
-  const slug = String(input.slug ?? "").trim().toLowerCase();
-  const skuPrefix = String(input.skuPrefix ?? "").trim().toUpperCase();
-  const skuNumberDigits = Number(input.skuNumberDigits);
-  const skuNextNumber = input.skuNextNumber === null || input.skuNextNumber === undefined ? null : Number(input.skuNextNumber);
-  const variantSkuMode = input.variantSkuMode;
-  const currency = String(input.currency ?? "").trim();
-
-  if (!name) throw new ActionError("Название компании не должно быть пустым.");
-  if (!slug) throw new ActionError("Slug компании не должен быть пустым.");
-  if (!/^[a-z0-9-]+$/.test(slug)) throw new ActionError("Slug может содержать латиницу, цифры и дефис.");
-  if (!SKU_PREFIX_PATTERN.test(skuPrefix)) throw new ActionError("Префикс артикула: латиница и цифры, 2–6 символов.");
-  if (!Number.isInteger(skuNumberDigits) || skuNumberDigits < MIN_SKU_DIGITS || skuNumberDigits > MAX_SKU_DIGITS) {
-    throw new ActionError(`Цифр в номере артикула: от ${MIN_SKU_DIGITS} до ${MAX_SKU_DIGITS}.`);
-  }
-  if (skuNextNumber !== null && (!Number.isSafeInteger(skuNextNumber) || skuNextNumber < 1 || skuNextNumber > MAX_SKU_NUMBER)) {
-    throw new ActionError("Следующий номер артикула — целое число от 1.");
-  }
-  if (!VARIANT_SKU_MODES.includes(variantSkuMode)) throw new ActionError("Выберите, как называть артикулы вариантов.");
-  if (!CURRENCIES.includes(currency)) throw new ActionError("Выберите валюту из списка.");
-
-  return { name, slug, skuPrefix, skuNumberDigits, skuNextNumber, variantSkuMode, currency };
-}
-
-/** Company settings and its logo. Readable by every member of the company. */
-export async function getCompanySettings(): Promise<ActionResult<{ company: CompanySettings; logoUrl: string | null }>> {
+/** Company settings and its logo. Every member may read them; `canManage` — may change. */
+export async function getCompanySettings(): Promise<ActionResult<{ company: CompanySettings; logoUrl: string | null; canManage: boolean }>> {
   return runAction("Settings load error", async () => {
-    const { companyId } = await requireCompany();
-    const fullCompany = await getCompany(companyId);
+    const context = await requireCompany();
+    const fullCompany = await getCompany(context.companyId);
     const company = pickSettings(fullCompany);
     const logoUrl = fullCompany.logo_path ? mediaPublicUrl(fullCompany.logo_path) : null;
-    return { company, logoUrl };
+    return { company, logoUrl, canManage: has(context, "settings.manage") };
+  });
+}
+
+/** The list of settings: what each section holds now. Only what the user's rights let them open. */
+export async function loadSettingsOverview(): Promise<ActionResult<SettingsOverview>> {
+  return runAction("Settings overview load error", async () => {
+    const context = await requireCompany();
+    const pool = getPool();
+    const [company, points, tills, telegram] = await Promise.all([
+      getCompany(context.companyId),
+      has(context, "stock.view") ? listWarehouses(context.companyId).then((list) => list.length) : null,
+      has(context, "pos.registers") ? posSummary(pool, context.companyId) : null,
+      has(context, "staff.view")
+        ? Promise.all([linkedEmployeesCount(context.companyId), workingEmployeeNames(context.companyId)]).then(([linked, staff]) => ({
+            linked,
+            staff: staff.length,
+          }))
+        : null,
+    ]);
+    return {
+      company: { id: company.id, code: company.company_code, name: company.name, unit: currencyLabel(company.currency) },
+      canManage: has(context, "settings.manage"),
+      points,
+      tills,
+      roles: ROLES.length,
+      telegram,
+      nextSku: formatSku(company.sku_prefix, company.sku_number_digits, company.sku_next_number),
+      catalog: has(context, "catalog.structure"),
+      money: has(context, "money.settings"),
+    };
+  });
+}
+
+/** Writes the changed columns of the company and the audit record; returns the saved settings. */
+async function saveCompanyColumns(
+  context: CompanyContext,
+  set: string,
+  values: unknown[],
+): Promise<CompanySettings> {
+  return withTransaction(async (client) => {
+    const before = await client.query<CompanySettings>(`select ${SETTINGS_COLUMNS} from companies where id = $1 for update`, [context.companyId]);
+    if (!before.rows[0]) throw new ActionError("Компания текущего пользователя не найдена.", 404);
+    const result = await client.query<CompanySettings>(`update companies set ${set} where id = $1 returning ${SETTINGS_COLUMNS}`, [
+      context.companyId,
+      ...values,
+    ]);
+    const saved = result.rows[0];
+    const changes = diffFields(before.rows[0], saved);
+    if (Object.keys(changes).length > 0) {
+      await recordAudit(
+        context,
+        {
+          action: "settings.update",
+          entityType: "company",
+          entityId: context.companyId,
+          summary: `Изменены настройки компании: ${Object.keys(changes)
+            .map((key) => SETTING_LABELS[key] ?? key)
+            .join(", ")}`,
+          details: { changes },
+        },
+        client,
+      );
+    }
+    return saved;
+  });
+}
+
+/** «Настройки → Компания»: the name and the currency. */
+export async function updateCompanyProfile(input: CompanyProfileInput): Promise<ActionResult<CompanySettings>> {
+  return runAction("Settings company save error", async () => {
+    const context = await requirePermission("settings.manage");
+    const name = String(input?.name ?? "").trim().replace(/\s+/g, " ");
+    const currency = String(input?.currency ?? "").trim();
+    if (!name) throw new ActionError("Название компании не должно быть пустым.");
+    if (name.length > 120) throw new ActionError("Название компании — не больше 120 символов.");
+    if (!CURRENCIES.includes(currency)) throw new ActionError("Выберите валюту из списка.");
+    return saveCompanyColumns(context, "name = $2, currency = $3", [name, currency]);
   });
 }
 
 /**
- * Updates only the columns the settings page edits: name, slug, currency and the SKU rule
- * (prefix, digits, next number, variant endings). Existing SKUs do not change.
+ * «Настройки → Артикулы и штрих-коды»: the SKU rule (prefix, digits, next number, variant endings).
+ * Existing SKUs do not change.
  */
-export async function updateCompanySettings(input: CompanySettingsInput): Promise<ActionResult<CompanySettings>> {
-  return runAction("Settings company save error", async () => {
+export async function updateSkuSettings(input: SkuSettingsInput): Promise<ActionResult<CompanySettings>> {
+  return runAction("Settings SKU save error", async () => {
     const context = await requirePermission("settings.manage");
-    const value = cleanInput(input);
-    return withTransaction(async (client) => {
-      const before = await client.query<CompanySettings>(
-        `select ${SETTINGS_COLUMNS} from companies where id = $1 for update`,
-        [context.companyId],
-      );
-      if (!before.rows[0]) throw new ActionError("Компания текущего пользователя не найдена.", 404);
-
-      const result = await client
-        .query<CompanySettings>(
-          `update companies
-           set name = $2, slug = $3, sku_prefix = $4, sku_number_digits = $5,
-               sku_next_number = coalesce($6::bigint, sku_next_number), variant_sku_mode = $7, currency = $8
-           where id = $1
-           returning ${SETTINGS_COLUMNS}`,
-          [
-            context.companyId,
-            value.name,
-            value.slug,
-            value.skuPrefix,
-            value.skuNumberDigits,
-            value.skuNextNumber,
-            value.variantSkuMode,
-            value.currency,
-          ],
-        )
-        .catch((error: unknown) => {
-          const { code, constraint } = error as { code?: unknown; constraint?: unknown };
-          if (code === "23505" && typeof constraint === "string" && constraint.includes("slug")) {
-            throw new ActionError("Компания с таким slug уже существует.", 409);
-          }
-          throw error;
-        });
-      const saved = result.rows[0];
-
-      const changes = diffFields(before.rows[0], saved);
-      if (Object.keys(changes).length > 0) {
-        await recordAudit(
-          context,
-          {
-            action: "settings.update",
-            entityType: "company",
-            entityId: context.companyId,
-            summary: `Изменены настройки компании: ${Object.keys(changes)
-              .map((key) => SETTING_LABELS[key] ?? key)
-              .join(", ")}`,
-            details: { changes },
-          },
-          client,
-        );
-      }
-      return saved;
-    });
+    const skuPrefix = String(input?.skuPrefix ?? "").trim().toUpperCase();
+    const skuNumberDigits = Number(input?.skuNumberDigits);
+    const skuNextNumber = input?.skuNextNumber === null || input?.skuNextNumber === undefined ? null : Number(input.skuNextNumber);
+    const variantSkuMode = input?.variantSkuMode;
+    if (!SKU_PREFIX_PATTERN.test(skuPrefix)) throw new ActionError("Префикс артикула: латиница и цифры, 2–6 символов.");
+    if (!Number.isInteger(skuNumberDigits) || skuNumberDigits < MIN_SKU_DIGITS || skuNumberDigits > MAX_SKU_DIGITS) {
+      throw new ActionError(`Цифр в номере артикула: от ${MIN_SKU_DIGITS} до ${MAX_SKU_DIGITS}.`);
+    }
+    if (skuNextNumber !== null && (!Number.isSafeInteger(skuNextNumber) || skuNextNumber < 1 || skuNextNumber > MAX_SKU_NUMBER)) {
+      throw new ActionError("Следующий номер артикула — целое число от 1.");
+    }
+    if (!VARIANT_SKU_MODES.includes(variantSkuMode)) throw new ActionError("Выберите, как называть артикулы вариантов.");
+    return saveCompanyColumns(
+      context,
+      "sku_prefix = $2, sku_number_digits = $3, sku_next_number = coalesce($4::bigint, sku_next_number), variant_sku_mode = $5",
+      [skuPrefix, skuNumberDigits, skuNextNumber, variantSkuMode],
+    );
   });
 }
 

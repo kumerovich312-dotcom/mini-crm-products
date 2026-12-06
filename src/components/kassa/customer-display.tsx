@@ -194,7 +194,6 @@ function Idle({ shop }: { shop: DisplayShop }) {
         <Mark shop={shop} className="size-28 rounded-[1.8rem] text-[3.6rem] shadow-[0_14px_34px_rgba(37,99,235,.3)]" />
         <h1 className="mt-1 text-[3rem] font-bold leading-tight">Добро пожаловать!</h1>
         <p className="text-[1.35rem] text-slate-500">Здесь вы увидите свои покупки и сумму</p>
-        {shop.note ? <div className="mt-3 max-w-[90%] rounded-full border bg-white px-6 py-[0.7rem] text-[1.15rem] font-semibold text-blue-700">{shop.note}</div> : null}
       </div>
       <Foot shop={shop} />
     </>
@@ -385,11 +384,6 @@ function Transfer({ shop, amount, cash }: { shop: DisplayShop; amount: number; c
           <Step number={2}>Отсканируйте этот QR</Step>
           <Step number={3}>Введите сумму {sum}</Step>
           <div className="space-y-1 text-[0.95rem] text-slate-500">
-            {shop.payee ? (
-              <p>
-                Получатель: <b className="font-semibold text-slate-700">{shop.payee}</b>
-              </p>
-            ) : null}
             {cash > 0 ? (
               <p>
                 Остальное наличными:{" "}

@@ -1,502 +1,153 @@
-"use client";
-
-import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { Barcode, Bot, Building2, ChevronRight, Loader2, Monitor, Save, ShieldCheck, Store, UploadCloud } from "lucide-react";
+import { Barcode, Bot, Building2, ChevronRight, FolderTree, ListChecks, Monitor, Settings, ShieldCheck, Store, Wallet, type LucideIcon } from "lucide-react";
 
+import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
-import { CompanyLogoCard } from "@/components/settings/company-logo-card";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { selectClassName } from "@/components/ui/select-style";
-import { getErrorMessage, logAppError } from "@/lib/errors";
-import {
-  MAX_SKU_DIGITS,
-  MAX_SKU_NUMBER,
-  MIN_SKU_DIGITS,
-  SKU_PREFIX_PATTERN,
-  formatSku,
-} from "@/modules/catalog/sku-format";
-import { gtinCheckDigit } from "@/modules/catalog/variant-helpers";
+import { SupportLine } from "@/components/settings/support-line";
+import { cn } from "@/lib/utils";
+import { loadSettingsOverview } from "@/modules/company/settings.actions";
 
-import {
-  getCompanySettings,
-  updateCompanySettings,
-  type CompanySettings,
-} from "@/modules/company/settings.actions";
+export const dynamic = "force-dynamic";
 
-type SettingsState = {
-  companyName: string;
-  companySlug: string;
-  companyCode: string;
-  technicalCompanyId: string;
-  skuPrefix: string;
-  skuNumberDigits: string;
-  skuNextNumber: string;
-  variantSkuMode: CompanySettings["variant_sku_mode"];
-  currency: string;
-};
+type Row = { href: string; icon: LucideIcon; title: string; text: string; value?: string; tone?: "ok" };
 
-const initialSettings: SettingsState = {
-  companyName: "",
-  companySlug: "",
-  companyCode: "",
-  technicalCompanyId: "",
-  skuPrefix: "",
-  skuNumberDigits: "5",
-  skuNextNumber: "1",
-  variantSkuMode: "values",
-  currency: "KGS",
-};
-
-const SKU_DIGIT_OPTIONS = Array.from({ length: MAX_SKU_DIGITS - MIN_SKU_DIGITS + 1 }, (_, index) => MIN_SKU_DIGITS + index);
-
-function stateFromCompany(company: CompanySettings): SettingsState {
-  return {
-    companyName: company.name,
-    companySlug: company.slug,
-    companyCode: company.company_code ?? "",
-    technicalCompanyId: company.id,
-    skuPrefix: company.sku_prefix,
-    skuNumberDigits: String(company.sku_number_digits),
-    skuNextNumber: String(company.sku_next_number),
-    variantSkuMode: company.variant_sku_mode,
-    currency: company.currency,
-  };
+function plural(count: number, one: string, few: string, many: string) {
+  const tens = count % 100;
+  const ones = count % 10;
+  if (tens >= 11 && tens <= 14) return many;
+  return ones === 1 ? one : ones >= 2 && ones <= 4 ? few : many;
 }
 
-/** The shop's own EAN-13 for a counter value: 20 + ten digits + check digit. */
-function ownBarcode(counter: number) {
-  const body = `20${String(counter).padStart(10, "0")}`;
-  return `${body}${gtinCheckDigit(body)}`;
-}
-
-const selectClass = selectClassName;
-
-function SectionIcon({ icon: Icon }: { icon: typeof Building2 }) {
+/** A group of settings: each row opens its own short page and shows what is set now. */
+function Section({ title, rows }: { title: string; rows: Row[] }) {
+  if (rows.length === 0) return null;
   return (
-    <div className="flex size-10 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-      <Icon className="size-5" />
-    </div>
-  );
-}
-
-/** A settings section that lives on its own page. */
-function SettingsLink({ href, icon: Icon, title, text }: { href: string; icon: typeof Building2; title: string; text: string }) {
-  return (
-    <Link
-      href={href}
-      className="group flex items-center gap-3 rounded-xl border bg-card p-4 shadow-sm transition-colors hover:border-primary/40 hover:bg-primary/5"
-    >
-      <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-        <Icon className="size-5" />
+    <section>
+      <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">{title}</h2>
+      <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
+        {rows.map((row) => (
+          <Link
+            key={row.href}
+            href={row.href}
+            className="group flex items-center gap-3.5 border-t px-4 py-3 transition-colors first:border-t-0 hover:bg-slate-50"
+          >
+            <span className="flex size-[38px] shrink-0 items-center justify-center rounded-[10px] bg-blue-50 text-primary">
+              <row.icon className="size-[18px]" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <b className="block truncate text-[15px] font-semibold">{row.title}</b>
+              <small className="block truncate text-[13px] text-muted-foreground">{row.text}</small>
+            </span>
+            {row.value ? (
+              <span className={cn("max-w-[45%] truncate text-right text-sm text-slate-700 max-sm:hidden", row.tone === "ok" && "font-semibold text-emerald-600")}>
+                {row.value}
+              </span>
+            ) : null}
+            <ChevronRight className="size-[18px] shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5" />
+          </Link>
+        ))}
       </div>
-      <div className="min-w-0 flex-1">
-        <p className="font-medium">{title}</p>
-        <p className="text-sm text-muted-foreground">{text}</p>
+    </section>
+  );
+}
+
+export default async function SettingsPage() {
+  const result = await loadSettingsOverview();
+  if (!result.ok) {
+    return (
+      <>
+        <PageHeader title="Настройки" />
+        <EmptyState icon={Settings} title="Настройки не открылись" description={result.error} />
+      </>
+    );
+  }
+  const data = result.data;
+
+  const shop: Row[] = [];
+  if (data.canManage) {
+    shop.push({
+      href: "/dashboard/settings/company",
+      icon: Building2,
+      title: "Компания",
+      text: "Название, логотип и валюта",
+      value: `${data.company.name} · ${data.company.unit}`,
+    });
+  }
+  if (data.points !== null) {
+    shop.push({
+      href: "/dashboard/warehouses?from=settings",
+      icon: Store,
+      title: "Точки и склады",
+      text: "Где лежит товар и где продают",
+      value: `${data.points} ${plural(data.points, "точка", "точки", "точек")}`,
+    });
+  }
+  if (data.tills) {
+    const { registers, qr } = data.tills;
+    shop.push({
+      href: "/dashboard/settings/registers",
+      icon: Monitor,
+      title: "Кассы и экран покупателя",
+      text: "Компьютеры касс и QR для оплаты",
+      value: `${registers > 0 ? `${registers} ${plural(registers, "касса", "кассы", "касс")}` : "касс пока нет"} · ${qr ? "QR загружен" : "QR не загружен"}`,
+      tone: registers > 0 && qr ? "ok" : undefined,
+    });
+  }
+
+  const team: Row[] = [
+    {
+      href: "/dashboard/settings/roles",
+      icon: ShieldCheck,
+      title: "Роли и права",
+      text: "Кто что может делать в системе",
+      value: `${data.roles} ${plural(data.roles, "роль", "роли", "ролей")}`,
+    },
+  ];
+  if (data.telegram) {
+    const { linked, staff } = data.telegram;
+    team.push({
+      href: "/dashboard/staff",
+      icon: Bot,
+      title: "Telegram-бот сотрудников",
+      text: "Подключается в карточке сотрудника",
+      value: linked > 0 ? `подключён у ${linked} из ${staff}` : "никто не подключён",
+    });
+  }
+
+  const goods: Row[] = [];
+  if (data.canManage) {
+    goods.push({
+      href: "/dashboard/settings/numbering",
+      icon: Barcode,
+      title: "Артикулы и штрих-коды",
+      text: "Как система нумерует новые товары",
+      value: `следующий ${data.nextSku}`,
+    });
+  }
+  if (data.catalog) {
+    goods.push(
+      { href: "/dashboard/categories", icon: FolderTree, title: "Категории", text: "Дерево категорий товаров" },
+      { href: "/dashboard/custom-fields", icon: ListChecks, title: "Характеристики", text: "Размеры, цвета и свои поля товаров" },
+    );
+  }
+  if (data.money) {
+    goods.push({
+      href: "/dashboard/money/operations?settings=1",
+      icon: Wallet,
+      title: "Способы оплаты и статьи",
+      text: "Наличные, безналичные, статьи расходов, смены",
+    });
+  }
+
+  return (
+    <div className="max-w-[860px]">
+      <PageHeader title="Настройки" />
+      <div className="space-y-5">
+        <Section title="Магазин" rows={shop} />
+        <Section title="Команда" rows={team} />
+        <Section title="Товары и деньги" rows={goods} />
       </div>
-      <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-    </Link>
-  );
-}
-
-function FieldLabel({ children, htmlFor }: { children: React.ReactNode; htmlFor?: string }) {
-  return (
-    <label className="text-sm font-medium" htmlFor={htmlFor}>
-      {children}
-    </label>
-  );
-}
-
-function ExampleLine({ label, value, note }: { label: string; value: string; note?: string }) {
-  return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-      <span className="text-sm text-muted-foreground">{label}</span>
-      <span className="text-right">
-        <span className="font-mono text-base font-semibold text-blue-700">{value}</span>
-        {note ? <span className="ml-2 text-xs text-muted-foreground">{note}</span> : null}
-      </span>
+      {data.canManage ? <SupportLine code={data.company.code} id={data.company.id} /> : null}
     </div>
-  );
-}
-
-export default function SettingsPage() {
-  const router = useRouter();
-  const [settings, setSettings] = useState(initialSettings);
-  const [logoUrl, setLogoUrl] = useState<string | null>(null);
-  const [errors, setErrors] = useState<Partial<Record<keyof SettingsState, string>>>({});
-  const [pageError, setPageError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
-  // Counters as loaded: the SKU counter is sent only when changed here (it moves on as products are created).
-  const [loadedSkuNextNumber, setLoadedSkuNextNumber] = useState("1");
-  const [barcodeNextNumber, setBarcodeNextNumber] = useState(1);
-
-  function updateSetting<K extends keyof SettingsState>(field: K, value: SettingsState[K]) {
-    setSettings((current) => ({ ...current, [field]: value }));
-    setErrors((current) => ({ ...current, [field]: undefined }));
-    setSuccessMessage(null);
-  }
-
-  const loadSettings = useCallback(async () => {
-    setIsLoading(true);
-    setPageError(null);
-    setSuccessMessage(null);
-
-    try {
-      const result = await getCompanySettings();
-
-      if (!result.ok) {
-        setPageError(result.error);
-        setSettings(initialSettings);
-        return;
-      }
-
-      const { company, logoUrl: currentLogoUrl } = result.data;
-      setLogoUrl(currentLogoUrl);
-
-      setSettings(stateFromCompany(company));
-      setLoadedSkuNextNumber(String(company.sku_next_number));
-      setBarcodeNextNumber(company.barcode_next_number);
-    } catch (error) {
-      logAppError("Settings load error", error);
-      setPageError(getErrorMessage(error));
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadSettings();
-  }, [loadSettings]);
-
-  function validateSettings() {
-    const nextErrors: Partial<Record<keyof SettingsState, string>> = {};
-
-    if (!settings.companyName.trim()) {
-      nextErrors.companyName = "Название компании не должно быть пустым";
-    }
-
-    if (!settings.companySlug.trim()) {
-      nextErrors.companySlug = "Slug компании не должен быть пустым";
-    }
-
-    if (!/^[a-zA-Z0-9-]+$/.test(settings.companySlug.trim())) {
-      nextErrors.companySlug = "Slug может содержать латиницу, цифры и дефис";
-    }
-
-    if (!SKU_PREFIX_PATTERN.test(settings.skuPrefix.trim().toUpperCase())) {
-      nextErrors.skuPrefix = "Латиница и цифры, от 2 до 6 символов";
-    }
-
-    const nextNumber = Number(settings.skuNextNumber);
-    if (!/^\d+$/.test(settings.skuNextNumber) || nextNumber < 1 || nextNumber > MAX_SKU_NUMBER) {
-      nextErrors.skuNextNumber = "Целое число от 1";
-    }
-
-    setErrors(nextErrors);
-    return Object.keys(nextErrors).length === 0;
-  }
-
-  async function saveSettings() {
-    // technicalCompanyId is only filled after the company has loaded successfully.
-    if (!settings.technicalCompanyId || !validateSettings()) {
-      return;
-    }
-
-    setIsSaving(true);
-    setPageError(null);
-    setSuccessMessage(null);
-
-    try {
-      const result = await updateCompanySettings({
-        name: settings.companyName.trim(),
-        slug: settings.companySlug.trim().toLowerCase(),
-        skuPrefix: settings.skuPrefix.trim().toUpperCase(),
-        skuNumberDigits: Number(settings.skuNumberDigits),
-        skuNextNumber: settings.skuNextNumber === loadedSkuNextNumber ? null : Number(settings.skuNextNumber),
-        variantSkuMode: settings.variantSkuMode,
-        currency: settings.currency,
-      });
-
-      if (!result.ok) {
-        setPageError(result.error);
-        return;
-      }
-
-      const company = result.data;
-
-      setSettings(stateFromCompany(company));
-      setLoadedSkuNextNumber(String(company.sku_next_number));
-      setBarcodeNextNumber(company.barcode_next_number);
-      setSuccessMessage("Настройки сохранены");
-      // The side menu shows the company name: re-render the server layout.
-      router.refresh();
-    } catch (error) {
-      logAppError("Settings company save exception", error);
-      setPageError(getErrorMessage(error));
-    } finally {
-      setIsSaving(false);
-    }
-  }
-
-  const examplePrefix = settings.skuPrefix.trim().toUpperCase() || "ABC";
-  const exampleNumber = Number(settings.skuNextNumber) >= 1 ? Number(settings.skuNextNumber) : 1;
-  const exampleSku = formatSku(examplePrefix, Number(settings.skuNumberDigits), exampleNumber);
-  const exampleVariantSku = settings.variantSkuMode === "values" ? `${exampleSku}-38` : `${exampleSku}-1`;
-
-  return (
-    <>
-      <PageHeader
-        title="Настройки"
-        description="Компания, логотип, артикулы, штрих-коды и валюта."
-        action={
-          <Button onClick={() => void saveSettings()} disabled={isLoading || isSaving}>
-            {isSaving ? <Loader2 className="animate-spin" /> : <Save />}
-            Сохранить настройки
-          </Button>
-        }
-      />
-
-      {pageError ? (
-        <Card className="mb-6 border-red-100 bg-red-50">
-          <CardContent className="p-5 text-sm text-red-700">{pageError}</CardContent>
-        </Card>
-      ) : null}
-
-      {successMessage ? (
-        <Card className="mb-6 border-emerald-100 bg-emerald-50">
-          <CardContent className="p-5 text-sm text-emerald-700">{successMessage}</CardContent>
-        </Card>
-      ) : null}
-
-      {isLoading ? (
-        <Card>
-          <CardContent className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
-            <Loader2 className="animate-spin" />
-            Загрузка настроек
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="space-y-6">
-          <div className="grid gap-3 md:grid-cols-2">
-            <SettingsLink
-              href="/dashboard/warehouses?from=settings"
-              icon={Store}
-              title="Склады и точки"
-              text="Магазины, склады и пункты выдачи: где лежит товар и где продают."
-            />
-            <SettingsLink
-              href="/dashboard/settings/registers"
-              icon={Monitor}
-              title="Кассы магазинов"
-              text="Кассы точек, привязка компьютеров и что с ними сейчас."
-            />
-            <SettingsLink
-              href="/dashboard/settings/roles"
-              icon={ShieldCheck}
-              title="Роли и права"
-              text="Что может владелец, администратор, продавец, кладовщик и другие."
-            />
-            <SettingsLink
-              href="/dashboard/staff"
-              icon={Bot}
-              title="Telegram-бот сотрудников"
-              text="Подключается в карточке сотрудника: ссылка или QR-код, уведомления по роли."
-            />
-          </div>
-          <Card>
-            <CardHeader>
-              <div className="flex items-center gap-3">
-                <SectionIcon icon={Building2} />
-                <div>
-                  <CardTitle>Компания</CardTitle>
-                  <CardDescription>Название, адрес в системе и валюта.</CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="grid gap-4 md:grid-cols-2">
-              <div className="space-y-2">
-                <FieldLabel htmlFor="company-code">Номер компании</FieldLabel>
-                <Input id="company-code" value={settings.companyCode || "Будет создан после миграции"} disabled />
-                <p className="text-xs text-muted-foreground">Красивый публичный номер. UUID компании не заменяет.</p>
-              </div>
-              <div className="space-y-2">
-                <FieldLabel htmlFor="company-id">Технический ID</FieldLabel>
-                <Input id="company-id" value={settings.technicalCompanyId} disabled />
-              </div>
-              <div className="space-y-2">
-                <FieldLabel htmlFor="company-name">Название компании</FieldLabel>
-                <Input
-                  id="company-name"
-                  value={settings.companyName}
-                  onChange={(event) => updateSetting("companyName", event.target.value)}
-                />
-                {errors.companyName ? <p className="text-xs text-red-600">{errors.companyName}</p> : null}
-              </div>
-              <div className="space-y-2">
-                <FieldLabel htmlFor="company-slug">Slug компании</FieldLabel>
-                <Input
-                  id="company-slug"
-                  value={settings.companySlug}
-                  onChange={(event) => updateSetting("companySlug", event.target.value.toLowerCase())}
-                />
-                {errors.companySlug ? <p className="text-xs text-red-600">{errors.companySlug}</p> : null}
-              </div>
-              <div className="space-y-2">
-                <FieldLabel htmlFor="currency">Валюта</FieldLabel>
-                <select
-                  id="currency"
-                  className={selectClass}
-                  value={settings.currency}
-                  onChange={(event) => updateSetting("currency", event.target.value)}
-                >
-                  <option value="KGS">KGS</option>
-                  <option value="KZT">KZT</option>
-                  <option value="USD">USD</option>
-                  <option value="EUR">EUR</option>
-                </select>
-              </div>
-            </CardContent>
-          </Card>
-
-          <CompanyLogoCard
-            companyId={settings.technicalCompanyId}
-            companyName={settings.companyName}
-            initialLogoUrl={logoUrl}
-          />
-
-          <Card>
-            <CardHeader>
-              <div className="flex items-center gap-3">
-                <SectionIcon icon={Barcode} />
-                <div>
-                  <CardTitle>Артикулы и штрих-коды</CardTitle>
-                  <CardDescription>
-                    Как система называет новые товары и какие коды печатает на наклейках.
-                  </CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-5">
-              <div className="space-y-2 rounded-lg border bg-blue-50 p-4">
-                <ExampleLine label="Следующий товар" value={exampleSku} />
-                <ExampleLine
-                  label="Его вариант (например, размер 38)"
-                  value={exampleVariantSku}
-                />
-                <ExampleLine label="Штрих-код следующего товара" value={ownBarcode(barcodeNextNumber)} note="EAN-13" />
-              </div>
-
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="space-y-2">
-                  <FieldLabel htmlFor="sku-prefix">Префикс артикула</FieldLabel>
-                  <Input
-                    id="sku-prefix"
-                    value={settings.skuPrefix}
-                    maxLength={6}
-                    onChange={(event) => updateSetting("skuPrefix", event.target.value.toUpperCase())}
-                  />
-                  {errors.skuPrefix ? (
-                    <p className="text-xs text-red-600">{errors.skuPrefix}</p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">Латиница и цифры, от 2 до 6 символов.</p>
-                  )}
-                </div>
-                <div className="space-y-2">
-                  <FieldLabel htmlFor="sku-digits">Цифр в номере</FieldLabel>
-                  <select
-                    id="sku-digits"
-                    className={selectClass}
-                    value={settings.skuNumberDigits}
-                    onChange={(event) => updateSetting("skuNumberDigits", event.target.value)}
-                  >
-                    {SKU_DIGIT_OPTIONS.map((digits) => (
-                      <option key={digits} value={String(digits)}>
-                        {digits} — {formatSku(examplePrefix, digits, 1)}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-xs text-muted-foreground">Недостающие цифры дополняются нулями слева.</p>
-                </div>
-                <div className="space-y-2">
-                  <FieldLabel htmlFor="sku-next-number">Следующий номер</FieldLabel>
-                  <Input
-                    id="sku-next-number"
-                    inputMode="numeric"
-                    value={settings.skuNextNumber}
-                    onChange={(event) => updateSetting("skuNextNumber", event.target.value.replace(/\D/g, ""))}
-                  />
-                  {errors.skuNextNumber ? (
-                    <p className="text-xs text-red-600">{errors.skuNextNumber}</p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      Растёт сам с каждым новым товаром. Занятые номера пропускаются.
-                    </p>
-                  )}
-                </div>
-                <div className="space-y-2">
-                  <FieldLabel htmlFor="variant-sku-mode">Артикулы вариантов</FieldLabel>
-                  <select
-                    id="variant-sku-mode"
-                    className={selectClass}
-                    value={settings.variantSkuMode}
-                    onChange={(event) =>
-                      updateSetting("variantSkuMode", event.target.value as SettingsState["variantSkuMode"])
-                    }
-                  >
-                    <option value="values">По значениям: {exampleSku}-38</option>
-                    <option value="number">По порядку: {exampleSku}-1, -2…</option>
-                  </select>
-                  <p className="text-xs text-muted-foreground">По значениям — размер, цвет латиницей: …-38-CHERNYY.</p>
-                </div>
-              </div>
-
-              <div className="space-y-2 rounded-lg border bg-slate-50 p-4 text-sm text-muted-foreground">
-                <p>
-                  <span className="font-medium text-foreground">Артикул</span> можно вписать вручную в карточке
-                  товара. Изменение настроек не трогает уже выданные артикулы — они напечатаны на наклейках и известны
-                  ботам.
-                </p>
-                <p>
-                  <span className="font-medium text-foreground">Штрих-код</span> есть у каждого товара и у каждого
-                  варианта. Система выдаёт свой EAN-13, который начинается с 20: такие коды предназначены для
-                  использования внутри магазина. Если на товаре уже есть заводской штрих-код, впишите его в карточке
-                  товара — тогда клеить свою наклейку не нужно.
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <div className="flex items-center gap-3">
-                <SectionIcon icon={UploadCloud} />
-                <div>
-                  <CardTitle>Медиа и API</CardTitle>
-                  <CardDescription>Эти настройки будут подключены отдельным этапом.</CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="rounded-lg border bg-slate-50 p-4 text-sm text-muted-foreground">
-                Переключатели обработки медиа и лимитов API скрыты как рабочие настройки, чтобы не создавать
-                ощущение сохранения без влияния на продукт. Сейчас реально сохраняются настройки компании, валюты, артикулов и штрих-кодов.
-              </div>
-            </CardContent>
-          </Card>
-
-          <div className="flex justify-end">
-            <Button onClick={() => void saveSettings()} disabled={isSaving}>
-              {isSaving ? <Loader2 className="animate-spin" /> : <Save />}
-              Сохранить настройки
-            </Button>
-          </div>
-        </div>
-      )}
-    </>
   );
 }

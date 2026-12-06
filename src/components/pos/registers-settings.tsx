@@ -3,20 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  Archive,
-  ArchiveRestore,
-  ExternalLink,
-  Info,
-  Loader2,
-  Monitor,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  Store,
-  Tablet,
-  Unplug,
-} from "lucide-react";
+import { Archive, ArchiveRestore, Check, Copy, ExternalLink, Loader2, MoreHorizontal, Pencil, Plus, Store, Unplug } from "lucide-react";
 
 import { Field, Notice, TIME_ZONE, dayMonth, money, timeOf } from "@/components/money/money-parts";
 import { PageHeader } from "@/components/page-header";
@@ -45,6 +32,7 @@ const ONLINE_MS = 10 * 60_000;
 type Tab = "active" | "archive";
 type Dialogs =
   | { type: "new" }
+  | { type: "bind" }
   | { type: "rename"; row: RegisterRow }
   | { type: "unbind"; row: RegisterRow }
   | { type: "archive"; row: RegisterRow }
@@ -76,8 +64,6 @@ function deviceStatus(lastSeenAt: string | null, now: number, today: string): { 
   }
   return { online: false, text: `не на связи с ${moment(lastSeenAt, today)}` };
 }
-
-const isTablet = (label: string | null) => /android|ipad|iphone|tablet|планшет/i.test(label ?? "");
 
 export function RegistersSettings({ data, kassaAddress }: { data: RegistersPageData; kassaAddress: string }) {
   const router = useRouter();
@@ -124,45 +110,28 @@ export function RegistersSettings({ data, kassaAddress }: { data: RegistersPageD
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="max-w-[860px] space-y-4">
       <PageHeader
-        title="Кассы"
+        title="Кассы и экран покупателя"
         back={{ href: "/dashboard/settings", label: "Настройки" }}
-        description="Кассы магазинов, компьютеры, на которых они работают, и когда каждая была на связи."
+        description="Кассы магазинов, компьютеры, на которых они работают, и QR для оплаты на экране покупателя."
         hint={
-          <p>
-            Касса — это отдельное приложение для продаж. У каждой кассы свой код, с ним печатаются номера чеков: Т1-0015. Пока касса
-            без связи, система не видит её новых чеков — они придут сами, когда связь вернётся.
-          </p>
+          <>
+            <p>
+              Касса — это отдельное приложение для продаж. У каждой кассы свой код, с ним печатаются номера чеков: Т1-0015. Пока касса
+              без связи, система не видит её новых чеков — они придут сами, когда связь вернётся.
+            </p>
+            <p>«⋯» у кассы — переименовать, отвязать компьютер (если его потеряли или заменили), убрать в архив.</p>
+          </>
         }
         action={
-          <>
-            <Button variant="outline" asChild>
-              <Link href="/kassa" target="_blank" rel="noopener noreferrer">
-                <ExternalLink />
-                Открыть кассу
-              </Link>
-            </Button>
-            <Button onClick={() => setDialog({ type: "new" })}>
-              <Plus />
-              Касса
-            </Button>
-          </>
+          <Button onClick={() => setDialog({ type: "new" })}>
+            <Plus />
+            Касса
+          </Button>
         }
       />
       <Notice notice={notice} onClose={() => setNotice(null)} />
-
-      <div className="flex gap-3 rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-slate-700">
-        <Info className="mt-0.5 size-4 shrink-0 text-primary" />
-        <div className="space-y-1">
-          <p>
-            <b className="text-foreground">Как привязать компьютер к кассе.</b> На компьютере или планшете магазина откройте в Chrome или
-            Edge адрес <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[13px] text-blue-700">{kassaAddress}</code>.
-            Владелец или администратор один раз вводит свой телефон и пароль и выбирает кассу — или сразу создаёт новую.
-          </p>
-          <p>После этого продавцы входят в кассу по своему телефону. Касса работает и без интернета.</p>
-        </div>
-      </div>
 
       <Card className="overflow-hidden">
         {archivedCount > 0 ? (
@@ -184,59 +153,46 @@ export function RegistersSettings({ data, kassaAddress }: { data: RegistersPageD
             </div>
           </div>
         ) : null}
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] text-sm">
-            <thead>
-              <tr className="whitespace-nowrap border-b bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                <th className="px-3 py-2.5">Касса</th>
-                <th className="px-3 py-2.5">Точка</th>
-                <th className="px-3 py-2.5">Компьютер</th>
-                <th className="px-3 py-2.5">Последний чек</th>
-                <th className="px-3 py-2.5 text-right">Продажи сегодня, {data.unit}</th>
-                <th className="w-12 px-2 py-2.5" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-muted-foreground">
-                    <Store className="mx-auto mb-2 size-8 text-slate-300" />
-                    {data.registers.length === 0
-                      ? "Касс пока нет. Добавьте первую кнопкой «Касса» — или прямо в кассе, когда привязываете компьютер."
-                      : "В архиве касс нет."}
-                  </td>
-                </tr>
-              ) : null}
-              {rows.map((row) => (
-                <RegisterLine
-                  key={row.id}
-                  row={row}
-                  now={now}
-                  today={data.today}
-                  busy={restoring}
-                  onRename={() => setDialog({ type: "rename", row })}
-                  onUnbind={() => setDialog({ type: "unbind", row })}
-                  onArchive={() => setDialog({ type: "archive", row })}
-                  onRestore={() => restore(row)}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="border-t bg-slate-50/60 px-4 py-2.5 text-xs text-muted-foreground">
-          «⋯» — переименовать, отвязать компьютер (если его потеряли или заменили), убрать кассу в архив. Продажи всех касс — в разделе
-          «Продажи магазинов».
-        </div>
+        {rows.length === 0 ? (
+          <div className="px-4 py-10 text-center text-sm text-muted-foreground">
+            <Store className="mx-auto mb-2 size-8 text-slate-300" />
+            {data.registers.length === 0 ? "Касс пока нет. Добавьте первую кнопкой «Касса»." : "В архиве касс нет."}
+          </div>
+        ) : null}
+        {rows.map((row) => (
+          <RegisterLine
+            key={row.id}
+            row={row}
+            now={now}
+            today={data.today}
+            unit={data.unit}
+            busy={restoring}
+            onBind={() => setDialog({ type: "bind" })}
+            onRename={() => setDialog({ type: "rename", row })}
+            onUnbind={() => setDialog({ type: "unbind", row })}
+            onArchive={() => setDialog({ type: "archive", row })}
+            onRestore={() => restore(row)}
+          />
+        ))}
+        {shownTab === "active" ? (
+          <p className="border-t px-4 py-3 text-[13px] text-muted-foreground">
+            Привязать компьютер: откройте на нём адрес кассы и войдите как владелец или администратор.{" "}
+            <button type="button" onClick={() => setDialog({ type: "bind" })} className="font-medium text-primary hover:underline">
+              Показать адрес
+            </button>
+          </p>
+        ) : null}
       </Card>
 
       <DisplaySettings
-        displays={data.displays}
+        qrUrl={data.qrUrl}
         onChanged={(text) => {
           setNotice({ tone: "ok", text });
           router.refresh();
         }}
       />
 
+      {dialog?.type === "bind" ? <BindDialog address={kassaAddress} onClose={() => setDialog(null)} /> : null}
       {dialog?.type === "new" ? (
         <NewRegisterDialog points={data.points} registers={data.registers} onClose={() => setDialog(null)} onDone={done} />
       ) : null}
@@ -285,7 +241,9 @@ function RegisterLine({
   row,
   now,
   today,
+  unit,
   busy,
+  onBind,
   onRename,
   onUnbind,
   onArchive,
@@ -294,101 +252,148 @@ function RegisterLine({
   row: RegisterRow;
   now: number;
   today: string;
+  unit: string;
   busy: boolean;
+  onBind: () => void;
   onRename: () => void;
   onUnbind: () => void;
   onArchive: () => void;
   onRestore: () => void;
 }) {
   const status = row.device ? deviceStatus(row.device.lastSeenAt, now, today) : null;
-  const DeviceIcon = row.device && isTablet(row.device.label) ? Tablet : Monitor;
   return (
-    <tr className={cn("border-b align-top last:border-b-0", row.archived && "bg-slate-50/60 text-muted-foreground")}>
-      <td className="px-3 py-2.5">
-        <span className="flex items-center gap-2 whitespace-nowrap">
-          <span className="inline-flex min-w-9 justify-center rounded-md bg-blue-50 px-1.5 py-0.5 font-mono text-xs font-bold text-blue-700">
-            {row.code}
-          </span>
-          <b className={cn("font-semibold", row.archived && "font-medium")}>{row.name}</b>
+    <div className={cn("flex flex-wrap items-center gap-x-3.5 gap-y-1.5 border-t px-4 py-3 first:border-t-0", row.archived && "bg-slate-50/60 text-muted-foreground")}>
+      <span className="inline-flex h-6 min-w-9 items-center justify-center rounded-md bg-blue-50 px-1.5 font-mono text-xs font-bold text-blue-700">{row.code}</span>
+      <div className="min-w-0 flex-1 basis-44">
+        <b className={cn("flex items-center gap-2 truncate text-[15px] font-semibold", row.archived && "font-medium")}>
+          <span className="truncate">{row.name}</span>
           {row.archived ? <span className="rounded bg-slate-100 px-1.5 text-[11px] font-semibold text-slate-500">в архиве</span> : null}
+        </b>
+        <small className="block truncate text-[13px] text-muted-foreground">
+          {row.pointName}
+          {row.device ? ` · ${(row.device.label ?? "Компьютер").replace(" · ", ", ")}` : ""}
+        </small>
+      </div>
+      {row.device && status ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className={cn("inline-flex cursor-default items-center gap-1.5 whitespace-nowrap text-sm font-semibold", status.online ? "text-emerald-600" : "text-amber-700")}>
+              <span className={cn("inline-block size-2 rounded-full", status.online ? "bg-emerald-500" : "bg-amber-500")} />
+              {status.online ? "на связи" : status.text}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>
+            {status.online ? `${status.text} · ` : ""}
+            Привязал {row.device.boundByName || "—"}
+            {row.device.createdAt ? ` · ${moment(row.device.createdAt, today)}` : ""}
+            {row.lastNumber > 0 ? ` · последний чек ${receiptNumber(row.code, row.lastNumber)}` : ""}
+          </TooltipContent>
+        </Tooltip>
+      ) : row.archived ? null : (
+        <>
+          <span className="whitespace-nowrap text-sm font-semibold text-amber-700">компьютер не привязан</span>
+          <Button variant="outline" size="sm" onClick={onBind}>
+            Как привязать
+          </Button>
+        </>
+      )}
+      {row.salesToday > 0 ? (
+        <span className="whitespace-nowrap text-sm text-muted-foreground">
+          сегодня {money(row.salesToday)} {unit}
         </span>
-      </td>
-      <td className="max-w-56 truncate px-3 py-2.5">{row.pointName}</td>
-      <td className="px-3 py-2.5">
-        {row.device && status ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <div className="w-fit cursor-default">
-                <span className="flex items-center gap-1.5 whitespace-nowrap font-medium">
-                  <DeviceIcon className="size-4 text-muted-foreground" />
-                  {row.device.label ?? "Компьютер"}
-                </span>
-                <span
-                  className={cn(
-                    "mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-xs",
-                    status.online ? "text-emerald-700" : "font-medium text-amber-700",
-                  )}
-                >
-                  <span className={cn("inline-block size-2 rounded-full", status.online ? "bg-emerald-500" : "bg-amber-500")} />
-                  {status.text}
-                </span>
-              </div>
-            </TooltipTrigger>
-            <TooltipContent>
-              Привязал {row.device.boundByName || "—"}
-              {row.device.createdAt ? ` · ${moment(row.device.createdAt, today)}` : ""}
-            </TooltipContent>
-          </Tooltip>
-        ) : (
-          <span className="text-muted-foreground">{row.archived ? "—" : "не привязан"}</span>
-        )}
-      </td>
-      <td className="whitespace-nowrap px-3 py-2.5">
-        {row.lastNumber > 0 ? (
-          <span className="font-mono text-xs font-semibold">{receiptNumber(row.code, row.lastNumber)}</span>
-        ) : (
-          <span className="text-muted-foreground">чеков ещё не было</span>
-        )}
-      </td>
-      <td className="px-3 py-2.5 text-right tabular-nums">
-        {row.salesToday > 0 ? <b className="font-semibold">{money(row.salesToday)}</b> : <span className="text-slate-300">0</span>}
-      </td>
-      <td className="px-2 py-1.5 text-right">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="size-8" aria-label={`Действия с кассой «${row.name}»`} disabled={busy}>
-              <MoreHorizontal />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
-            {row.archived ? (
-              <DropdownMenuItem onSelect={onRestore}>
-                <ArchiveRestore />
-                Вернуть из архива
+      ) : null}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon" className="ml-auto size-8 text-slate-400" aria-label={`Действия с кассой «${row.name}»`} disabled={busy}>
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-56">
+          {row.archived ? (
+            <DropdownMenuItem onSelect={onRestore}>
+              <ArchiveRestore />
+              Вернуть из архива
+            </DropdownMenuItem>
+          ) : (
+            <>
+              <DropdownMenuItem onSelect={onRename}>
+                <Pencil />
+                Переименовать
               </DropdownMenuItem>
-            ) : (
-              <>
-                <DropdownMenuItem onSelect={onRename}>
-                  <Pencil />
-                  Переименовать
+              {row.device ? (
+                <DropdownMenuItem onSelect={onUnbind}>
+                  <Unplug />
+                  Отвязать компьютер
                 </DropdownMenuItem>
-                {row.device ? (
-                  <DropdownMenuItem onSelect={onUnbind}>
-                    <Unplug />
-                    Отвязать компьютер
-                  </DropdownMenuItem>
-                ) : null}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem destructive onSelect={onArchive}>
-                  <Archive />
-                  В архив
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </td>
-    </tr>
+              ) : null}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem destructive onSelect={onArchive}>
+                <Archive />
+                В архив
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+/** How a shop computer becomes a till: three steps and the address to type. */
+function BindDialog({ address, onClose }: { address: string; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2500);
+    } catch {
+      // No clipboard in this browser: the address is on the screen to be typed by hand.
+    }
+  }
+
+  const steps = [
+    "На компьютере или планшете магазина откройте этот адрес в Chrome или Edge.",
+    "Владелец или администратор один раз вводит свой телефон и пароль и выбирает кассу.",
+    "Дальше продавцы входят по своему телефону. Касса работает и без интернета.",
+  ];
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">Как привязать компьютер к кассе</DialogTitle>
+          <DialogDescription>Делается один раз на каждом компьютере магазина.</DialogDescription>
+        </DialogHeader>
+        <DialogBody className="space-y-4 text-sm">
+          <div className="flex items-center gap-2 rounded-lg border bg-slate-50 px-3 py-2">
+            <code className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold text-blue-700">{address}</code>
+            <Button type="button" variant="outline" size="sm" onClick={() => void copy()}>
+              {copied ? <Check /> : <Copy />}
+              {copied ? "Скопирован" : "Скопировать"}
+            </Button>
+          </div>
+          <ol className="space-y-2.5">
+            {steps.map((step, index) => (
+              <li key={step} className="flex gap-3">
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-blue-50 text-xs font-bold text-primary">{index + 1}</span>
+                <span>{step}</span>
+              </li>
+            ))}
+          </ol>
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="outline" asChild>
+            <Link href="/kassa" target="_blank" rel="noopener noreferrer">
+              <ExternalLink />
+              Открыть кассу здесь
+            </Link>
+          </Button>
+          <Button onClick={onClose}>Понятно</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

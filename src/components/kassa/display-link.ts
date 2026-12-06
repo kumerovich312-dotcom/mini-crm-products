@@ -31,9 +31,8 @@ export type DisplayShop = {
   /** The seller's first name. */
   seller: string;
   unit: string;
+  /** The shop's payment QR; null — not set up. */
   qr: string | null;
-  payee: string | null;
-  note: string | null;
 };
 
 /** The pay window of the till: how the buyer pays and what the cashier typed so far. */

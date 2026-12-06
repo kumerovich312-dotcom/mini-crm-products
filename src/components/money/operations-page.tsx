@@ -58,13 +58,13 @@ function exportRows(rows: OperationRow[], unit: string) {
   return [header, ...body];
 }
 
-export function OperationsPage({ data }: { data: OperationsPageData }) {
+export function OperationsPage({ data, openSettings = false }: { data: OperationsPageData; openSettings?: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
   const unit = currencyLabel(data.currency);
   const [search, setSearch] = useState(data.filters.query);
-  const [dialog, setDialog] = useState<Dialog>(null);
+  const [dialog, setDialog] = useState<Dialog>(openSettings && data.rights.settings ? { type: "settings" } : null);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [exporting, startExport] = useTransition();
 
@@ -266,6 +266,8 @@ export function OperationsPage({ data }: { data: OperationsPageData }) {
         <MoneySettingsDialog
           onClose={(changed) => {
             setDialog(null);
+            // Came from «Настройки»: the mark leaves the address, so a reload does not open the window again.
+            if (openSettings) router.replace(pathname);
             if (changed) router.refresh();
           }}
         />

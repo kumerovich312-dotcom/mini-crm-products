@@ -12,7 +12,7 @@ import { MAX_DISCOUNT_PERCENT, lineNets } from "@/modules/orders/sales";
 import { orderNumberText } from "@/modules/orders/sql";
 import { PHOTO_SQL } from "@/modules/orders/queries";
 import type { DeviceContext } from "@/modules/pos/devices";
-import { pointDisplay } from "@/modules/pos/display";
+import { shopDisplay } from "@/modules/pos/display";
 import type { PosBootstrap, PosCategory, PosMethod, PosProduct, PosReceipt, PosShift } from "@/modules/pos/types";
 import { variantAxisOrder } from "@/modules/stock/documents";
 import { withTransaction } from "@/server/action";
@@ -104,7 +104,7 @@ export async function buildBootstrap(device: DeviceContext): Promise<PosBootstra
       "select id, name, parent_id from categories where company_id = $1 and is_active order by sort_order, name",
       [companyId],
     ),
-    pointDisplay(pool, companyId, device.register.warehouseId),
+    shopDisplay(pool, companyId),
     pool.query<{ logo_path: string | null }>("select logo_path from companies where id = $1", [companyId]),
   ]);
 

@@ -22,7 +22,7 @@ export default async function RegistersSettingsPage() {
   if (!result.ok) {
     return (
       <>
-        <PageHeader title="Кассы" back={{ href: "/dashboard/settings", label: "Настройки" }} />
+        <PageHeader title="Кассы и экран покупателя" back={{ href: "/dashboard/settings", label: "Настройки" }} />
         <EmptyState icon={ShieldAlert} title="Нет доступа" description={result.error} />
       </>
     );

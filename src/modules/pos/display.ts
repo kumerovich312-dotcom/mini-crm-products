@@ -1,5 +1,5 @@
-// The customer display of a point (the small screen next to the till): the payment QR, the payee's name
-// and a line for the idle screen. Server code without "use server": the actions and the till's data use it.
+// The customer display (the small screen next to the till) shows the shop's payment QR: one picture for
+// the whole company. Server code without "use server": the actions, the settings and the till's data use it.
 
 import type { Pool, PoolClient } from "pg";
 
@@ -8,42 +8,19 @@ import type { PosDisplay } from "@/modules/pos/types";
 
 type Runner = Pool | PoolClient;
 
-export const PAYEE_MAX = 80;
-export const NOTE_MAX = 120;
-
-export type PointDisplayRow = {
-  warehouseId: string;
-  pointName: string;
-  qrUrl: string | null;
-  payee: string | null;
-  note: string | null;
-};
-
-/** Every working point with what its customer display shows (nothing set — all null). */
-export async function listPointDisplays(runner: Runner, companyId: string): Promise<PointDisplayRow[]> {
-  const result = await runner.query<{ id: string; name: string; qr_path: string | null; payee: string | null; note: string | null }>(
-    `select w.id, w.name, d.qr_path, d.payee, d.note
-     from warehouses w
-     left join pos_displays d on d.company_id = w.company_id and d.warehouse_id = w.id
-     where w.company_id = $1 and w.archived_at is null
-     order by w.sort_order, w.name`,
-    [companyId],
-  );
-  return result.rows.map((row) => ({
-    warehouseId: row.id,
-    pointName: row.name,
-    qrUrl: row.qr_path ? mediaPublicUrl(row.qr_path) : null,
-    payee: row.payee,
-    note: row.note,
-  }));
+/** What every till of the company sends to its customer display. */
+export async function shopDisplay(runner: Runner, companyId: string): Promise<PosDisplay> {
+  const result = await runner.query<{ qr_path: string | null }>("select qr_path from pos_displays where company_id = $1", [companyId]);
+  const path = result.rows[0]?.qr_path;
+  return { qr: path ? mediaPublicUrl(path) : null };
 }
 
-/** What the till of this point sends to its customer display. */
-export async function pointDisplay(runner: Runner, companyId: string, warehouseId: string): Promise<PosDisplay> {
-  const result = await runner.query<{ qr_path: string | null; payee: string | null; note: string | null }>(
-    "select qr_path, payee, note from pos_displays where company_id = $1 and warehouse_id = $2",
-    [companyId, warehouseId],
+/** For the list of settings: how many tills work and whether the payment QR is there. */
+export async function posSummary(runner: Runner, companyId: string): Promise<{ registers: number; qr: boolean }> {
+  const result = await runner.query<{ registers: number; qr: boolean }>(
+    `select (select count(*)::int from pos_registers where company_id = $1 and archived_at is null) as registers,
+            exists (select 1 from pos_displays where company_id = $1 and qr_path is not null) as qr`,
+    [companyId],
   );
-  const row = result.rows[0];
-  return { qr: row?.qr_path ? mediaPublicUrl(row.qr_path) : null, payee: row?.payee ?? null, note: row?.note ?? null };
+  return result.rows[0];
 }

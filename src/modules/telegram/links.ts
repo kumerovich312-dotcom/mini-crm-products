@@ -135,6 +135,18 @@ export async function chatPerson(chatId: number, runner: Runner = getPool()): Pr
   return toPerson(row);
 }
 
+/** How many working employees have the bot connected (for the list of settings). */
+export async function linkedEmployeesCount(companyId: string, runner: Runner = getPool()): Promise<number> {
+  const result = await runner.query<{ count: number }>(
+    `select count(*)::int as count
+     from telegram_links l
+     join employees e on e.id = l.employee_id and e.company_id = l.company_id
+     where l.company_id = $1 and e.fired_on is null`,
+    [companyId],
+  );
+  return result.rows[0]?.count ?? 0;
+}
+
 /** Every chat of a company that may get a notice, with its person; closed access is left out. */
 export async function companyChats(companyId: string, notice: NoticeKey, runner: Runner = getPool()) {
   const result = await runner.query<PersonRow & { chat_id: string }>(

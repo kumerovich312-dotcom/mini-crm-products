@@ -128,8 +128,6 @@ export function SaleScreen({ till }: { till: Till }) {
         seller: cashier.name.trim().split(/\s+/)[0] ?? "",
         unit: data.company.unit,
         qr: data.display?.qr ?? null,
-        payee: data.display?.payee ?? null,
-        note: data.display?.note ?? null,
       },
       lines: lines.map((line) => ({
         key: line.key,

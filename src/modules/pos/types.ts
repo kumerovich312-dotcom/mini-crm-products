@@ -42,8 +42,8 @@ export type PosMethod = {
   forTill: boolean;
 };
 
-/** What the customer display of the point shows besides the receipt: the payment QR, the payee, the idle line. */
-export type PosDisplay = { qr: string | null; payee: string | null; note: string | null };
+/** What the customer display shows besides the receipt: the shop's payment QR (one for the whole company). */
+export type PosDisplay = { qr: string | null };
 
 /** A category of the till's catalog; the tree is up to three levels. */
 export type PosCategory = { id: string; name: string; parentId: string | null };
@@ -82,7 +82,7 @@ export type PosBootstrap = {
   retailCustomerId: string;
   methods: PosMethod[];
   shift: PosShift;
-  /** The customer display of the till's point. Absent in data saved by an older till. */
+  /** The customer display of the shop. Absent in data saved by an older till. */
   display?: PosDisplay;
   /** Discount above this percent needs the «Большие скидки» right. */
   maxDiscountPercent: number;

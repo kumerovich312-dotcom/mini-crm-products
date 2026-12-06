@@ -1,20 +1,14 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
-import { ImagePlus, Loader2, MonitorSmartphone, QrCode, Settings2, Trash2 } from "lucide-react";
+import { CircleCheck, Loader2, QrCode, Trash2, Upload } from "lucide-react";
 
-import { Field } from "@/components/money/money-parts";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import type { PointDisplayRow } from "@/modules/pos/display";
-import { removePointDisplayQr, savePointDisplay, uploadPointDisplayQr } from "@/modules/pos/display.actions";
+import { removeDisplayQr, uploadDisplayQr } from "@/modules/pos/display.actions";
 
-// «Экран покупателя»: what the small second screen next to the till shows, point by point.
+// «Экран покупателя» in the settings: one thing to set up — the shop's payment QR, one for all tills.
 
-const PAYEE_MAX = 80;
-const NOTE_MAX = 120;
 const QR_SIDE = 1000;
 
 /** A light copy of the picture for sending: a phone photo of a QR can weigh megabytes. */
@@ -35,61 +29,13 @@ async function shrink(file: File): Promise<File> {
   return new File([blob], "qr.jpg", { type: "image/jpeg" });
 }
 
-export function DisplaySettings({ displays, onChanged }: { displays: PointDisplayRow[]; onChanged: (text: string) => void }) {
-  const [open, setOpen] = useState<string | null>(null);
-  const current = displays.find((row) => row.warehouseId === open) ?? null;
-  return (
-    <Card className="overflow-hidden">
-      <div className="flex gap-3 border-b p-4">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-primary">
-          <MonitorSmartphone className="size-5" />
-        </span>
-        <div className="min-w-0 space-y-1 text-sm">
-          <h2 className="text-base font-semibold">Экран покупателя</h2>
-          <p className="text-muted-foreground">
-            Маленький второй экран у кассы: покупатель видит свои покупки и сумму, а при безналичной оплате — QR магазина. В кассе
-            его включает кнопка «Экран покупателя»; окно один раз переносят на второй экран. Работает и без интернета.
-          </p>
-        </div>
-      </div>
-      {displays.length === 0 ? <p className="px-4 py-8 text-center text-sm text-muted-foreground">Точек пока нет.</p> : null}
-      {displays.map((row) => (
-        <div key={row.warehouseId} className="flex items-center gap-3 border-b px-4 py-3 last:border-b-0">
-          {row.qrUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={row.qrUrl} alt="" className="size-12 shrink-0 rounded-lg border bg-white object-contain p-0.5" />
-          ) : (
-            <span className="flex size-12 shrink-0 items-center justify-center rounded-lg border border-dashed text-slate-300">
-              <QrCode className="size-5" />
-            </span>
-          )}
-          <div className="min-w-0 flex-1 text-sm">
-            <b className="block truncate font-medium">{row.pointName}</b>
-            <span className="block truncate text-xs text-muted-foreground">
-              {row.qrUrl ? `QR загружен${row.payee ? ` · получатель: ${row.payee}` : ""}` : "QR не загружен: при безналичной оплате покупатель увидит только сумму"}
-            </span>
-            {row.note ? <span className="block truncate text-xs text-muted-foreground">Объявление: {row.note}</span> : null}
-          </div>
-          <Button variant="outline" size="sm" onClick={() => setOpen(row.warehouseId)}>
-            <Settings2 />
-            Настроить
-          </Button>
-        </div>
-      ))}
-      {current ? <DisplayDialog key={current.warehouseId} row={current} onClose={() => setOpen(null)} onChanged={onChanged} /> : null}
-    </Card>
-  );
-}
-
-function DisplayDialog({ row, onClose, onChanged }: { row: PointDisplayRow; onClose: () => void; onChanged: (text: string) => void }) {
-  const [qrUrl, setQrUrl] = useState(row.qrUrl);
-  const [payee, setPayee] = useState(row.payee ?? "");
-  const [note, setNote] = useState(row.note ?? "");
+export function DisplaySettings({ qrUrl, onChanged }: { qrUrl: string | null; onChanged: (text: string) => void }) {
+  const [qr, setQr] = useState(qrUrl);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [busy, startTransition] = useTransition();
+  const [removing, startRemove] = useTransition();
   const fileRef = useRef<HTMLInputElement>(null);
-  const working = busy || loading;
+  const working = loading || removing;
 
   async function upload(file: File | undefined) {
     if (!file) return;
@@ -103,12 +49,11 @@ function DisplayDialog({ row, onClose, onChanged }: { row: PointDisplayRow; onCl
         return setError("Не получилось прочитать картинку. Подойдёт снимок экрана с QR: PNG или JPG.");
       }
       const form = new FormData();
-      form.set("warehouseId", row.warehouseId);
       form.set("file", picture);
-      const result = await uploadPointDisplayQr(form);
+      const result = await uploadDisplayQr(form);
       if (!result.ok) return setError(result.error);
-      setQrUrl(result.data.qrUrl);
-      onChanged(`QR для оплаты на точке «${row.pointName}» загружен. Касса получит его при следующем обмене.`);
+      setQr(result.data.qrUrl);
+      onChanged("QR для оплаты загружен. Кассы получат его при следующем обмене, обычно за минуту.");
     } catch {
       setError("Не получилось отправить картинку. Проверьте связь и попробуйте ещё раз.");
     } finally {
@@ -117,89 +62,74 @@ function DisplayDialog({ row, onClose, onChanged }: { row: PointDisplayRow; onCl
     }
   }
 
-  function removeQr() {
+  function remove() {
+    if (!window.confirm("Убрать QR с экрана покупателя?")) return;
     setError(null);
-    startTransition(async () => {
-      const result = await removePointDisplayQr(row.warehouseId);
+    startRemove(async () => {
+      const result = await removeDisplayQr();
       if (!result.ok) return setError(result.error);
-      setQrUrl(null);
-      onChanged(`QR для оплаты на точке «${row.pointName}» убран.`);
+      setQr(null);
+      onChanged("QR для оплаты убран.");
     });
   }
 
-  function submit(event: React.FormEvent) {
-    event.preventDefault();
-    setError(null);
-    startTransition(async () => {
-      const result = await savePointDisplay({ warehouseId: row.warehouseId, payee, note });
-      if (!result.ok) return setError(result.error);
-      onChanged(`Экран покупателя точки «${row.pointName}» сохранён.`);
-      onClose();
-    });
-  }
+  const pick = () => fileRef.current?.click();
 
   return (
-    <Dialog open onOpenChange={(next) => !next && !working && onClose()}>
-      <DialogContent className="max-w-lg">
-        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-lg font-semibold">
-              <MonitorSmartphone className="size-5 text-primary" />
-              Экран покупателя
-            </DialogTitle>
-            <DialogDescription>{row.pointName} · одинаково для всех касс этой точки</DialogDescription>
-          </DialogHeader>
-          <DialogBody className="space-y-4 text-sm">
-            <div className="flex gap-4">
-              {qrUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={qrUrl} alt="QR для оплаты" className="size-36 shrink-0 rounded-xl border bg-white object-contain p-1.5" />
-              ) : (
-                <span className="flex size-36 shrink-0 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed text-xs text-muted-foreground">
-                  <QrCode className="size-8 text-slate-300" />
-                  QR не загружен
-                </span>
-              )}
-              <div className="min-w-0 space-y-2">
-                <p className="font-medium">QR магазина для оплаты</p>
-                <p className="text-xs text-muted-foreground">
-                  Снимок экрана с вашим QR из приложения банка. Покупатель сканирует его, сам вводит сумму с экрана и переводит.
-                  Продавец проверяет, что деньги пришли, и проводит продажу.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="outline" size="sm" disabled={working} onClick={() => fileRef.current?.click()}>
-                    {loading ? <Loader2 className="animate-spin" /> : <ImagePlus />}
-                    {qrUrl ? "Заменить" : "Загрузить QR"}
-                  </Button>
-                  {qrUrl ? (
-                    <Button type="button" variant="ghost" size="sm" disabled={working} onClick={removeQr}>
-                      <Trash2 />
-                      Убрать
-                    </Button>
-                  ) : null}
-                </div>
-                <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => void upload(event.target.files?.[0])} />
-              </div>
-            </div>
-            <Field label="Получатель" hint="Имя или название, как его покажет приложение банка: покупатель сверит перед оплатой.">
-              <Input value={payee} onChange={(event) => setPayee(event.target.value)} maxLength={PAYEE_MAX} placeholder="Например: ИП Асанов А." aria-label="Получатель" />
-            </Field>
-            <Field label="Строка объявления" hint="Видна, пока никто не покупает: акция или часы работы. Можно оставить пустой.">
-              <Input value={note} onChange={(event) => setNote(event.target.value)} maxLength={NOTE_MAX} placeholder="Например: Скидка 10% на вторую пару" aria-label="Строка объявления" />
-            </Field>
-            {error ? <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
-          </DialogBody>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={working}>
-              Закрыть
+    <Card className="overflow-hidden">
+      <div className="border-b px-5 py-4">
+        <h2 className="text-base font-semibold">Экран покупателя</h2>
+        <p className="text-[13px] text-muted-foreground">
+          Второй экран у кассы: покупки, сумма и QR для оплаты. Включается в кассе кнопкой «Экран покупателя».
+        </p>
+      </div>
+      <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center">
+        {qr ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={qr} alt="QR для оплаты" className="size-28 shrink-0 rounded-xl border bg-white object-contain p-1.5" />
+        ) : (
+          <button
+            type="button"
+            onClick={pick}
+            disabled={working}
+            aria-label="Загрузить QR"
+            className="flex size-28 shrink-0 items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 text-slate-300 transition-colors hover:border-primary/50 hover:text-primary/60"
+          >
+            <QrCode className="size-10" />
+          </button>
+        )}
+        <div className="min-w-0 space-y-2.5 text-sm">
+          <div>
+            {qr ? (
+              <b className="inline-flex items-center gap-1.5 text-[15px] font-semibold text-emerald-600">
+                <CircleCheck className="size-4" />
+                QR загружен
+              </b>
+            ) : (
+              <b className="block text-[15px] font-semibold">QR для оплаты</b>
+            )}
+            <p className="text-muted-foreground">
+              {qr
+                ? "Один на все кассы. Покупатель увидит его при безналичной оплате."
+                : "Снимок экрана с вашим QR из приложения банка. Один на все кассы."}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant={qr ? "outline" : "default"} size="sm" disabled={working} onClick={pick}>
+              {loading ? <Loader2 className="animate-spin" /> : <Upload />}
+              {qr ? "Заменить" : "Загрузить QR"}
             </Button>
-            <Button type="submit" disabled={working}>
-              {busy ? <Loader2 className="animate-spin" /> : null}
-              Сохранить
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+            {qr ? (
+              <Button type="button" variant="ghost" size="sm" disabled={working} onClick={remove} className="text-muted-foreground">
+                {removing ? <Loader2 className="animate-spin" /> : <Trash2 />}
+                Убрать
+              </Button>
+            ) : null}
+          </div>
+          <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => void upload(event.target.files?.[0])} />
+          {error ? <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-red-700">{error}</p> : null}
+        </div>
+      </div>
+    </Card>
   );
 }

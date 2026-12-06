@@ -7,7 +7,7 @@ import { loadOperationsPage } from "@/modules/money/money.actions";
 
 export const dynamic = "force-dynamic";
 
-type SearchParams = { kind?: string; month?: string; pay?: string; category?: string; q?: string; page?: string };
+type SearchParams = { kind?: string; month?: string; pay?: string; category?: string; q?: string; page?: string; settings?: string };
 
 export default async function MoneyOperationsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const params = await searchParams;
@@ -27,5 +27,6 @@ export default async function MoneyOperationsPage({ searchParams }: { searchPara
       </>
     );
   }
-  return <OperationsPage data={result.data} />;
+  // «Настройки → Способы оплаты и статьи» opens this page with the settings window on top.
+  return <OperationsPage data={result.data} openSettings={params.settings === "1"} />;
 }
