@@ -111,6 +111,8 @@ type EditorLine = {
   avgCost: number | null;
   postedCost: number | null;
   movedQuantity: number | null;
+  /** A service of a sale or a return: shown with a tag, moves no stock. */
+  isService?: boolean;
 };
 
 const asText = (value: number | null) => (value === null ? "" : String(value));
@@ -132,6 +134,7 @@ function fromDocument(document: StockDocument): { header: Header; lines: EditorL
     lines: document.lines.map((line) => ({
       variantId: line.variantId,
       productId: line.productId,
+      isService: line.isService,
       productName: line.productName,
       variantTitle: line.variantTitle,
       sku: line.sku,
@@ -1020,6 +1023,9 @@ function ProductCell({
       {row ? <span className="tabular-nums text-muted-foreground xl:hidden">{row}. </span> : null}
       {line.productName}
       {line.variantTitle ? <span className="text-muted-foreground"> · {line.variantTitle}</span> : null}
+      {line.isService ? (
+        <span className="ml-1.5 whitespace-nowrap rounded bg-violet-50 px-1 text-[11px] font-medium text-violet-700">услуга · остаток не меняет</span>
+      ) : null}
     </>
   );
   return (

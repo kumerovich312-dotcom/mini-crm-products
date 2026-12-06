@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 
 import { getPool } from "@/lib/db/pool";
 import { MAX_SEARCH_QUERY_LENGTH } from "@/modules/catalog/search-limits";
-import type { ProductStatus } from "@/types/database";
+import type { ProductKind, ProductStatus } from "@/types/database";
 
 // One product search for the dashboard list, the export, label printing and the public API.
 // Words, typos, synonyms, SKU and barcode are matched by catalog_search_products() (migration 0009);
@@ -29,7 +29,11 @@ export type ProductSearchFilters = {
   /** Categories whose name or code contains this text, with their subcategories (API and bot). */
   categoryText?: string | null;
   statuses?: ProductStatus[] | null;
-  /** available: > 0; plenty: > 3; low: at a variant's minimum, or 1–3 without minimums (stock_product_is_low); none: 0. */
+  /** Only goods or only services; empty — both. */
+  kind?: ProductKind | null;
+  /**
+   * About goods: a service has no stock, so it counts as available and never as plenty, low or out.
+   * available: > 0; plenty: > 3; low: at a variant's minimum, or 1–3 without minimums (stock_product_is_low); none: 0. */
   stock?: ProductStockFilter | null;
   /** Only what the bot and the public API may show: active, shown to the API, in stock. */
   publicOnly?: boolean;
@@ -124,8 +128,9 @@ export async function searchProductIds(
            and (v.is_active or v.options = '{}'::jsonb) and v.barcode = ${add(barcode)})`,
     );
   }
+  if (filters.kind === "goods" || filters.kind === "service") where.push(`p.kind = ${add(filters.kind)}`);
   if (filters.publicOnly) {
-    where.push("p.status = 'active' and p.is_visible_in_api and p.stock > 0");
+    where.push("p.status = 'active' and p.is_visible_in_api and (p.stock > 0 or p.kind = 'service')");
   }
   if (filters.texts === "ai_unchecked") where.push("p.ai_unchecked_at is not null");
   if (filters.texts === "empty") {
@@ -133,7 +138,7 @@ export async function searchProductIds(
   }
   switch (filters.stock) {
     case "available":
-      where.push("p.stock > 0");
+      where.push("(p.stock > 0 or p.kind = 'service')");
       break;
     case "plenty":
       where.push("p.stock > 3");
@@ -142,7 +147,7 @@ export async function searchProductIds(
       where.push("stock_product_is_low(p.company_id, p.id, p.stock)");
       break;
     case "none":
-      where.push("p.stock <= 0");
+      where.push("p.stock <= 0 and p.kind = 'goods'");
       break;
   }
 
@@ -169,7 +174,7 @@ export async function searchProductIds(
     );
   }
   if (variantConditions.length > 0) {
-    if (filters.variantsInStock) variantConditions.push("v.stock > 0");
+    if (filters.variantsInStock) variantConditions.push("(v.stock > 0 or p.kind = 'service')");
     where.push(
       `exists (
          select 1 from product_variants v
@@ -179,7 +184,7 @@ export async function searchProductIds(
   }
 
   const query = (filters.query ?? "").trim().slice(0, MAX_SEARCH_QUERY_LENGTH);
-  const stockOrder = options.inStockFirst ? "(p.stock > 0) desc, " : "";
+  const stockOrder = options.inStockFirst ? "(p.stock > 0 or p.kind = 'service') desc, " : "";
   const limit = add(Math.max(1, Math.floor(options.limit)));
   const offset = add(Math.max(0, Math.floor(options.offset ?? 0)));
 

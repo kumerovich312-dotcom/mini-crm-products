@@ -147,7 +147,7 @@ export function ShopSales({ data, today }: { data: ShopSalesData; today: string 
         <Tile label="Наличные" value={money(summary.cash)} note="в кассах точек" />
         <Tile label="Безнал" value={money(summary.cashless)} note="карта, переводы" />
         <Tile label="В долг" value={money(summary.debt)} note="не оплачено" tone={summary.debt > 0 ? "text-red-600" : undefined} />
-        <Tile label="Возвраты" value={money(summary.returned)} note="товар вернули" tone={summary.returned > 0 ? "text-amber-700" : undefined} />
+        <Tile label="Возвраты" value={money(summary.returned)} note="вернули покупателям" tone={summary.returned > 0 ? "text-amber-700" : undefined} />
       </div>
 
       <Card className="overflow-hidden">

@@ -21,6 +21,10 @@ export type PosProduct = {
   /** Lower-case words to search by: name, article, barcodes, category, options. */
   search: string;
   variants: PosVariant[];
+  /** A service: no stock, one variant. Absent for goods and in data saved by an older till. */
+  service?: boolean;
+  /** Services: the cashier types the price at each sale; the variant's price is only a start. */
+  priceAtSale?: boolean;
 };
 
 export type PosCustomer = {

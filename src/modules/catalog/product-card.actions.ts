@@ -163,6 +163,7 @@ export async function setProductMediaOption(
 /**
  * A copy of the product to start a similar one: a draft with the next SKU, the same category,
  * prices, descriptions, characteristics and variants. New SKUs and barcodes, stock 0, no photos.
+ * A service is copied as a service.
  */
 export async function duplicateProduct(productId: string): Promise<ActionResult<{ id: string }>> {
   return runAction("Product duplicate error", async () => {
@@ -184,10 +185,12 @@ export async function duplicateProduct(productId: string): Promise<ActionResult<
       const sku = (await client.query<{ sku: string }>("select catalog_next_sku($1) as sku", [companyId])).rows[0].sku;
       const name = `${source.name} (копия)`.slice(0, 500);
       const inserted = await client.query<{ id: string }>(
+        // A copy of a service is a service, with its own rules of price and of the seller's percent.
         `insert into products
            (company_id, category_id, name, sku, price, status, description, keywords, is_visible_in_api,
-            short_description, compare_at_price, seo_title, seo_description, show_on_site)
-         values ($1, $2, $3, $4, $5, 'draft', $6, $7::text[], false, $8, $9, $10, $11, $12)
+            short_description, compare_at_price, seo_title, seo_description, show_on_site,
+            kind, price_at_sale, in_sales_percent)
+         values ($1, $2, $3, $4, $5, 'draft', $6, $7::text[], false, $8, $9, $10, $11, $12, $13, $14, $15)
          returning id`,
         [
           companyId,
@@ -202,6 +205,9 @@ export async function duplicateProduct(productId: string): Promise<ActionResult<
           source.seo_title,
           source.seo_description,
           source.show_on_site,
+          source.kind,
+          source.price_at_sale,
+          source.in_sales_percent,
         ],
       );
       const copyId = inserted.rows[0].id;
@@ -250,7 +256,7 @@ export async function duplicateProduct(productId: string): Promise<ActionResult<
           action: "product.create",
           entityType: "product",
           entityId: copyId,
-          summary: `Создан товар «${name}» (${sku}) — копия «${source.name}» (${source.sku})`,
+          summary: `${source.kind === "service" ? "Создана услуга" : "Создан товар"} «${name}» (${sku}) — копия «${source.name}» (${source.sku})`,
           details: { copiedFrom: source.sku, variants: withOptions.length },
         },
         client,

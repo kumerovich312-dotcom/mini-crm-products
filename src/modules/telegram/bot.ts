@@ -27,6 +27,7 @@ import { lowLineText, lowStockLines } from "@/modules/telegram/notices";
 import { actAs } from "@/server/acting";
 import { withTransaction, type ActionResult } from "@/server/action";
 import { has } from "@/server/permissions";
+import type { ProductKind } from "@/types/database";
 
 // The staff bot's requests (apps/telegram-bot → /api/internal/telegram). The bot only carries the
 // conversation: every rule runs here, with the rights of the employee of the chat (server/acting.ts),
@@ -150,17 +151,19 @@ async function search(person: ChatPerson, query: string, prefix = ""): Promise<B
     return card;
   }
   const [rows, unit] = await Promise.all([
-    getPool().query<{ id: string; name: string; price: number; stock: number }>(
-      "select id, name, price, stock from products where company_id = $1 and id = any($2::uuid[])",
+    getPool().query<{ id: string; name: string; price: number; stock: number; kind: ProductKind }>(
+      "select id, name, price, stock, kind from products where company_id = $1 and id = any($2::uuid[])",
       [person.companyId, found.ids],
     ),
     unitOf(person.companyId),
   ]);
   const byId = new Map(rows.rows.map((row) => [row.id, row]));
+  // A service has no stock: «услуга», not «нет».
+  const stockNote = (row: { stock: number; kind: ProductKind }) => (row.kind === "service" ? " · услуга" : Number(row.stock) > 0 ? "" : " · нет");
   const buttons = found.ids
     .map((id) => byId.get(id))
     .filter((row): row is NonNullable<typeof row> => Boolean(row))
-    .map((row) => [{ text: `${row.name.slice(0, 40)} · ${formatAmount(Number(row.price))}${Number(row.stock) > 0 ? "" : " · нет"}`, callback_data: `p:${row.id}` }]);
+    .map((row) => [{ text: `${row.name.slice(0, 40)} · ${formatAmount(Number(row.price))}${stockNote(row)}`, callback_data: `p:${row.id}` }]);
   const more = found.total > found.ids.length ? ` Показываю первые ${found.ids.length} — уточните запрос.` : "";
   return reply(`${prefix}Нашёл ${found.total} по «${html(text)}» (цены в ${html(unit)}):${more}`, buttons);
 }
@@ -175,8 +178,17 @@ function pointText(byWarehouse: Record<string, number>, points: Array<{ id: stri
 async function productCard(person: ChatPerson, productId: string): Promise<BotResponse> {
   if (!UUID.test(productId)) return reply("Товар не найден.");
   const [found, stock, unit, categories, photo] = await Promise.all([
-    getPool().query<{ name: string; sku: string; price: number; category_id: string | null; status: string; ai_unchecked_at: string | null }>(
-      "select name, sku, price, category_id, status, ai_unchecked_at from products where company_id = $1 and id = $2",
+    getPool().query<{
+      name: string;
+      sku: string;
+      price: number;
+      category_id: string | null;
+      status: string;
+      ai_unchecked_at: string | null;
+      kind: ProductKind;
+      price_at_sale: boolean;
+    }>(
+      "select name, sku, price, category_id, status, ai_unchecked_at, kind, price_at_sale from products where company_id = $1 and id = $2",
       [person.companyId, productId],
     ),
     loadProductStock(productId),
@@ -193,13 +205,19 @@ async function productCard(person: ChatPerson, productId: string): Promise<BotRe
   if (failed(stock)) return reply(html(stock.error));
   const path = flattenCategoryTree(categories).find((row) => row.id === product.category_id)?.path.join(" › ");
   const data = stock.data;
+  const isService = product.kind === "service";
   const variants = data.variants.filter((variant) => variant.isActive || variant.total > 0);
   const lines: Array<string | null> = [
     `<b>${html(product.name)}</b>`,
     `${html(product.sku)}${path ? ` · ${html(path)}` : ""}${product.status !== "active" ? " · не в продаже" : ""}`,
-    `Цена ${formatAmount(Number(product.price))} ${html(unit)}${data.canSeeCost && data.avgCost !== null ? ` · закупка ${formatAmount(data.avgCost)}` : ""}`,
+    `Цена ${formatAmount(Number(product.price))} ${html(unit)}${product.price_at_sale ? " · цену вводит кассир" : ""}${
+      data.canSeeCost && data.avgCost !== null ? ` · закупка ${formatAmount(data.avgCost)}` : ""
+    }`,
   ];
-  if (variants.length === 1 && !variants[0].title) {
+  if (isService) {
+    // Nothing by point and nothing held: a service is not on the warehouse.
+    lines.push("Услуга — остатка нет");
+  } else if (variants.length === 1 && !variants[0].title) {
     lines.push(`Остаток: ${pointText(variants[0].byWarehouse, data.warehouses)}`);
   } else {
     for (const variant of variants.slice(0, CARD_VARIANTS)) {
@@ -215,8 +233,9 @@ async function productCard(person: ChatPerson, productId: string): Promise<BotRe
 
   const first: InlineButton[] = [];
   if (has(person, "catalog.edit")) first.push({ text: "💰 Изменить цену", callback_data: `pr:${productId}` });
-  first.push(...urlButton("🏷 Этикетка", `/print/labels?products=${productId}`));
-  const buttons = [first, urlButton("🔗 Открыть в CRM", `/dashboard/products/${productId}`)].filter((row) => row.length > 0);
+  // Services get no labels.
+  if (!isService) first.push(...urlButton("🏷 Этикетка", `/print/labels?products=${productId}`));
+  const buttons = [first, urlButton("🔗 Открыть в CRM", `/dashboard/products/${productId}/edit`)].filter((row) => row.length > 0);
   const photoUrl = photo.rows[0]?.url ? appUrl(photo.rows[0].url) : null;
   return {
     replies: [{ text: lines.filter(Boolean).join("\n"), ...(buttons.length ? { buttons } : {}), photoUrl: photoUrl?.startsWith("https://") ? photoUrl : null }],
@@ -245,8 +264,14 @@ async function byBarcode(person: ChatPerson, image: string): Promise<BotResponse
   const offer: InlineButton[][] = may(person, "new_product") ? [[{ text: "➕ Новый товар по этому фото", callback_data: "np" }]] : [];
   const keep: BotState = { await: null, photos: [image] };
   if (code.length < 6) return reply("Штрих-код на фото не нашёл. Если это новый товар — заведу его по фото.", offer, keep);
-  const found = await getPool().query<{ product_id: string; name: string; options: Record<string, string>; byWarehouse: Record<string, number> }>(
-    `select v.product_id, p.name, v.options,
+  const found = await getPool().query<{
+    product_id: string;
+    name: string;
+    kind: ProductKind;
+    options: Record<string, string>;
+    byWarehouse: Record<string, number>;
+  }>(
+    `select v.product_id, p.name, p.kind, v.options,
             coalesce((select jsonb_object_agg(b.warehouse_id, b.quantity) from stock_balances b
                       where b.company_id = v.company_id and b.variant_id = v.id), '{}'::jsonb) as "byWarehouse"
      from product_variants v join products p on p.id = v.product_id and p.company_id = v.company_id
@@ -257,6 +282,9 @@ async function byBarcode(person: ChatPerson, image: string): Promise<BotResponse
   );
   const hit = found.rows[0];
   if (!hit) return reply(`Штрих-код ${code} — такого товара нет. Если он новый — заведу по фото.`, offer, keep);
+  if (hit.kind === "service") {
+    return reply(`Штрих-код ${code} → <b>${html(hit.name)}</b>. Услуга — остатка нет.`, [[{ text: "📦 Карточка", callback_data: `p:${hit.product_id}` }]], null);
+  }
   const [points, axes] = await Promise.all([
     getPool().query<{ id: string; name: string }>(
       "select id, name from warehouses where company_id = $1 order by archived_at is not null, sort_order, name",
@@ -431,7 +459,7 @@ async function createFromDraft(person: ChatPerson, state: BotState): Promise<Bot
   ].filter(Boolean);
   const buttons: InlineButton[][] = [];
   if (receipt && has(person, "stock.post")) buttons.push([{ text: "📦 Провести приёмку", callback_data: `rp:${receipt.id}` }]);
-  const open = urlButton("🔗 Открыть в CRM", `/dashboard/products/${productId}`);
+  const open = urlButton("🔗 Открыть в CRM", `/dashboard/products/${productId}/edit`);
   if (open.length) buttons.push(open);
   return reply(lines.join("\n"), buttons, null);
 }

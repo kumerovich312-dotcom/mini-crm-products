@@ -12,7 +12,7 @@ import { logAppError } from "@/lib/errors";
 const baseEndpoint = "http://localhost:3001/api/public/products";
 
 const endpoints = [
-  { method: "GET", path: "/api/public/products", description: "активные товары в наличии" },
+  { method: "GET", path: "/api/public/products", description: "активные товары в наличии и услуги" },
   {
     method: "GET",
     path: "/api/public/products?query=балгарка макита",
@@ -39,13 +39,16 @@ const responseJson = `{
       "id": "...",
       "sku": "JWL-00124",
       "name": "Золотое кольцо",
+      "kind": "goods",
       "category": {
         "id": "...",
         "name": "Кольца",
         "code": "001"
       },
       "price": 24500,
+      "price_at_sale": false,
       "stock": 2,
+      "available": true,
       "status": "active",
       "description": "...",
       "keywords": ["кольцо", "золото"],
@@ -266,7 +269,9 @@ export default function ApiPage() {
               <CardDescription>
                 Товар с keywords, custom_fields, media и variants. У товара без вариантов variants пустой,
                 а штрих-код — в поле barcode; у товара с вариантами штрих-код у каждого варианта. Поиск по sku и
-                barcode находит товар и по коду варианта.
+                barcode находит товар и по коду варианта. Поле kind: goods — товар, service — услуга (доставка,
+                установка, ремонт). У услуги остатка нет: stock = null, available = true, barcode = null, variants
+                пустой. price_at_sale = true — цену услуги называют при продаже, price тогда только ориентир.
               </CardDescription>
             </div>
             <Button variant="outline" size="sm" onClick={() => void copyText(responseJson, "JSON пример скопирован.")}>

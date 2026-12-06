@@ -7,7 +7,7 @@ import { normalizeSearchText, searchProductIds } from "@/modules/catalog/product
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { recordAudit } from "@/server/audit";
 import { ActionError, requireCompany, requirePermission } from "@/server/context";
-import type { ProductStatus } from "@/types/database";
+import type { ProductKind, ProductStatus } from "@/types/database";
 
 // The shop's search synonyms (search_synonym_words, migration 0009): words of one group are
 // searched as one in the dashboard, the public API and the staff bot.
@@ -21,7 +21,7 @@ export type SynonymGroup = {
 export type SearchCheckResult = {
   total: number;
   partial: boolean;
-  products: Array<{ id: string; name: string; sku: string; stock: number; status: ProductStatus }>;
+  products: Array<{ id: string; name: string; sku: string; stock: number; status: ProductStatus; kind: ProductKind }>;
 };
 
 const MAX_GROUPS = 500;
@@ -188,7 +188,7 @@ export async function checkProductSearch(query: string): Promise<ActionResult<Se
     const found = await searchProductIds(companyId, { query: text }, { limit: 10 });
     if (found.ids.length === 0) return { total: 0, partial: false, products: [] };
     const result = await getPool().query<SearchCheckResult["products"][number]>(
-      "select id, name, sku, stock, status from products where company_id = $1 and id = any($2::uuid[])",
+      "select id, name, sku, stock, status, kind from products where company_id = $1 and id = any($2::uuid[])",
       [companyId, found.ids],
     );
     const byId = new Map(result.rows.map((row) => [row.id, row]));

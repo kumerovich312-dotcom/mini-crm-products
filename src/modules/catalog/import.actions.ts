@@ -33,7 +33,7 @@ import { recordAudit } from "@/server/audit";
 import { ActionError, requirePermission, type CompanyContext } from "@/server/context";
 import { databaseRuleMessage } from "@/server/db-rules";
 import { has } from "@/server/permissions";
-import type { Category, CustomField, ProductStatus } from "@/types/database";
+import type { Category, CustomField, ProductKind, ProductStatus } from "@/types/database";
 
 // Import flow (all writes need the "catalog.import" permission):
 //   1. startImport           — creates the `imports` record (status "validating"), with the mode and columns.
@@ -116,6 +116,7 @@ type ExistingProduct = {
   /** numeric comes as text from pg. */
   stock: string;
   has_variants: boolean;
+  kind: ProductKind;
 };
 
 /** What one row writes: product columns, the computed ones and the characteristics. */
@@ -309,7 +310,7 @@ async function findSkus(db: Pool | PoolClient, companyId: string, keys: string[]
   if (keys.length === 0) return { products: new Map<string, ExistingProduct>(), variants: new Map<string, string>() };
   const [products, variants] = await Promise.all([
     db.query<ExistingProduct>(
-      `select p.id, upper(p.sku) as sku_key, p.status, p.is_visible_in_api, p.category_id, p.stock,
+      `select p.id, upper(p.sku) as sku_key, p.status, p.is_visible_in_api, p.category_id, p.stock, p.kind,
               exists (
                 select 1 from product_variants v
                 where v.product_id = p.id and v.company_id = p.company_id and v.options <> '{}'::jsonb
@@ -499,6 +500,11 @@ function rowProblems(
   }
   if (existing?.has_variants && plan.barcode !== null) {
     errors.push(rowError(row, "Штрих-код", plan.barcode, "У товара есть варианты: штрих-коды у каждого варианта в карточке товара."));
+  }
+  // A service keeps the code the database gave it; its card has no barcode to set.
+  // (Its «Остаток» is left out with a note by applyImportedStock, the rest of the row is saved.)
+  if (existing?.kind === "service" && plan.barcode !== null) {
+    errors.push(rowError(row, "Штрих-код", plan.barcode, "Это услуга: штрих-кода у услуг нет. Оставьте ячейку пустой."));
   }
   if (!existing && !plan.name) errors.push(rowError(row, "Название", "", "Для нового товара нужно название."));
 

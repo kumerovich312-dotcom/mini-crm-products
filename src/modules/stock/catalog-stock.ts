@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 
 import { todayInAppZone } from "@/lib/dates";
 import { formatQuantity } from "@/modules/catalog/variant-helpers";
+import { serviceVariantIds } from "@/modules/stock/sales";
 import { documentNumber } from "@/modules/stock/types";
 import { recordAudit } from "@/server/audit";
 import { ActionError, type CompanyContext } from "@/server/context";
@@ -24,7 +25,11 @@ export async function postInitialStock(
   lines: InitialStockLine[],
   comment: string,
 ): Promise<string | null> {
-  const positive = lines.filter((line) => line.quantity > 0);
+  const typed = lines.filter((line) => line.quantity > 0);
+  if (typed.length === 0) return null;
+  // A service has no stock: nothing of it is posted, whatever was typed.
+  const services = await serviceVariantIds(client, context.companyId, typed.map((line) => line.variantId));
+  const positive = typed.filter((line) => !services.has(line.variantId));
   if (positive.length === 0) return null;
   if (!has(context, "stock.post")) {
     throw new ActionError(
@@ -99,10 +104,12 @@ export async function applyImportedStock(
   }
   const main = await client.query<{ id: string }>("select stock_main_warehouse($1) as id", [context.companyId]);
   const warehouseId = main.rows[0].id;
-  const current = await client.query<{ product_id: string; variant_id: string; total: string; main: string; variants: number }>(
+  const current = await client.query<{ product_id: string; variant_id: string; total: string; main: string; variants: number; is_service: boolean }>(
     `select v.product_id, v.id as variant_id, v.stock as total, coalesce(b.quantity, 0) as main,
-            (select count(*)::int from product_variants x where x.product_id = v.product_id and x.company_id = v.company_id) as variants
+            (select count(*)::int from product_variants x where x.product_id = v.product_id and x.company_id = v.company_id) as variants,
+            p.kind = 'service' as is_service
      from product_variants v
+     join products p on p.id = v.product_id and p.company_id = v.company_id
      left join stock_balances b on b.warehouse_id = $3 and b.variant_id = v.id and b.company_id = v.company_id
      where v.company_id = $1 and v.product_id = any($2::uuid[])
      order by v.product_id
@@ -116,6 +123,13 @@ export async function applyImportedStock(
   for (const target of targets) {
     const row = byProduct.get(target.productId);
     if (!row || seen.has(row.variant_id)) continue;
+    // A service never gets a line here; 0 in the file asks for nothing, so it is not worth a note.
+    if (row.is_service) {
+      if (target.total !== 0) {
+        problems.push({ row: target.row, total: target.total, message: "Услуга: остаток не меняется — у услуг его нет. Остальные колонки сохранены." });
+      }
+      continue;
+    }
     if (row.variants > 1) {
       problems.push({ row: target.row, total: target.total, message: "У товара есть варианты: остаток меняется у каждого варианта документом склада." });
       continue;

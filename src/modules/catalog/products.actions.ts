@@ -36,8 +36,10 @@ export type ProductVariantSummary = {
 export type ProductsCatalogData = {
   categories: Category[];
   customFields: CustomField[];
-  /** All products of the company, whatever the filters. */
+  /** All products of the company, whatever the filters (goods and services). */
   productCount: number;
+  /** How many of them are services. */
+  serviceCount: number;
   /** Products directly in each category (without its subcategories), by category id. */
   categoryCounts: Record<string, number>;
   /** Products without a category. */
@@ -149,16 +151,19 @@ export async function loadProductsCatalog(): Promise<ActionResult<ProductsCatalo
     const [categories, customFields, counts] = await Promise.all([
       listCategories(companyId),
       listCustomFields(companyId),
-      getPool().query<{ category_id: string | null; count: number }>(
-        "select category_id, count(*)::int as count from products where company_id = $1 group by category_id",
+      getPool().query<{ category_id: string | null; count: number; services: number }>(
+        `select category_id, count(*)::int as count, (count(*) filter (where kind = 'service'))::int as services
+         from products where company_id = $1 group by category_id`,
         [companyId],
       ),
     ]);
     const categoryCounts: Record<string, number> = {};
     let productCount = 0;
+    let serviceCount = 0;
     let uncategorizedCount = 0;
     for (const row of counts.rows) {
       productCount += row.count;
+      serviceCount += row.services;
       if (row.category_id) categoryCounts[row.category_id] = row.count;
       else uncategorizedCount = row.count;
     }
@@ -166,6 +171,7 @@ export async function loadProductsCatalog(): Promise<ActionResult<ProductsCatalo
       categories,
       customFields,
       productCount,
+      serviceCount,
       categoryCounts,
       uncategorizedCount,
       canManageCategories: has(context, "catalog.structure"),
@@ -212,7 +218,10 @@ export async function listProductIdsForLabels(
 ): Promise<ActionResult<{ ids: string[]; total: number }>> {
   return runAction("Products labels list error", async () => {
     const { companyId } = await requireCompany();
-    const found = await searchProductIds(companyId, cleanProductFilters(input), { limit: MAX_LABEL_PRODUCTS });
+    // Labels are for goods: services of the list are left out, and do not count towards the limit.
+    const filters = cleanProductFilters(input);
+    if (filters.kind === "service") return { ids: [], total: 0 };
+    const found = await searchProductIds(companyId, { ...filters, kind: "goods" }, { limit: MAX_LABEL_PRODUCTS });
     return { ids: found.ids, total: found.total };
   });
 }

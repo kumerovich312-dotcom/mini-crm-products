@@ -35,7 +35,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 /**
  * What the label page prints for the given products: every variant with its SKU, barcode and price,
- * in the order the products were given. Any member of the company may print labels.
+ * in the order the products were given; services get no labels. Any member of the company may print labels.
  */
 export async function loadLabelData(productIds: string[]): Promise<ActionResult<LabelData>> {
   return runAction("Label data load error", async () => {
@@ -60,9 +60,10 @@ export async function loadLabelData(productIds: string[]): Promise<ActionResult<
         price: number;
         stock: number;
         is_active: boolean;
+        is_service: boolean;
       }>(
         `select v.id, v.product_id, p.name as product_name, v.options, v.sku, v.barcode,
-                coalesce(v.price, p.price) as price, v.stock, v.is_active
+                coalesce(v.price, p.price) as price, v.stock, v.is_active, p.kind = 'service' as is_service
          from product_variants v
          join products p on p.id = v.product_id and p.company_id = v.company_id
          where v.company_id = $1 and v.product_id = any($2::uuid[])
@@ -75,13 +76,18 @@ export async function loadLabelData(productIds: string[]): Promise<ActionResult<
       listLabelTemplates(companyId),
     ]);
     if (!company.rows[0]) throw new ActionError("Компания текущего пользователя не найдена.", 404);
+    // A service is not on a shelf: no label. Chosen together with goods, it is just left out.
+    const goods = variants.rows.filter((row) => !row.is_service);
+    if (goods.length === 0 && variants.rows.length > 0) {
+      throw new ActionError("Выбраны только услуги — этикетки печатают для товаров.");
+    }
 
     const axisOrder = fields.rows.map((field) => field.id);
     return {
       companyName: company.rows[0].name,
       currency: company.rows[0].currency,
       templates,
-      items: variants.rows.map((row) => ({
+      items: goods.map((row) => ({
         variantId: row.id,
         productId: row.product_id,
         productName: row.product_name,

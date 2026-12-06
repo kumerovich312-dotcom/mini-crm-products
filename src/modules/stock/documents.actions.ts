@@ -8,6 +8,7 @@ import { flattenCategoryTree } from "@/modules/catalog/category-tree";
 import { getCompany, listCategories } from "@/modules/catalog/queries";
 import { searchProductIds } from "@/modules/catalog/product-search";
 import { formatQuantity, parseMoney, parseQuantity, variantLabel } from "@/modules/catalog/variant-helpers";
+import { namesList } from "@/modules/stock/catalog-stock";
 import {
   DOCUMENTS_PAGE_SIZE,
   listDocuments,
@@ -422,11 +423,23 @@ async function saveDraft(client: PoolClient, context: CompanyContext, documentId
   }
 
   if (lines.length > 0) {
-    const known = await client.query<{ id: string }>(
-      "select id from product_variants where company_id = $1 and id = any($2::uuid[])",
+    const known = await client.query<{ id: string; service: string | null }>(
+      `select v.id, case when p.kind = 'service' then p.name end as service
+       from product_variants v
+       join products p on p.id = v.product_id and p.company_id = v.company_id
+       where v.company_id = $1 and v.id = any($2::uuid[])`,
       [context.companyId, lines.map((line) => line.variantId)],
     );
     if ((known.rowCount ?? 0) !== lines.length) throw new ActionError("Часть товаров не найдена: обновите страницу.", 409);
+    // The database refuses such a line too (stock_service_line); here the service is named.
+    const services = known.rows.flatMap((row) => (row.service === null ? [] : [row.service]));
+    if (services.length > 0) {
+      throw new ActionError(
+        `${namesList(services)} — ${services.length === 1 ? "услуга" : "услуги"}. У услуги нет остатка: её не приходуют и не списывают. Уберите ${
+          services.length === 1 ? "эту строку" : "эти строки"
+        } из документа.`,
+      );
+    }
   }
 
   // Without the cost right the prices are hidden on the screen: keep the ones already in the lines.
@@ -827,12 +840,13 @@ export async function matchStockCodes(codes: string[], warehouseId: string): Pro
         by_barcode: boolean;
       }>(
         // A barcode match wins over a SKU match when one code names two variants.
+        // A service's code is not found: services are not lines of these documents.
         `select distinct on (c.code) c.code, v.id, v.product_id, p.name as product_name, v.options, v.sku, v.barcode,
                 b.quantity as on_hand, b.avg_cost, coalesce(v.price, p.price) as price,
                 coalesce(v.barcode = c.code, false) as by_barcode
          from unnest($2::text[]) as c(code)
          join product_variants v on v.company_id = $1 and (v.barcode = c.code or upper(v.sku) = upper(c.code))
-         join products p on p.id = v.product_id and p.company_id = v.company_id
+         join products p on p.id = v.product_id and p.company_id = v.company_id and p.kind = 'goods'
          left join stock_balances b on b.company_id = v.company_id and b.warehouse_id = $3 and b.variant_id = v.id
          order by c.code, coalesce(v.barcode = c.code, false) desc, v.sort_order, v.sku`,
         [context.companyId, list, point],
@@ -869,15 +883,21 @@ export async function findStockVariants(query: string, warehouseId: string): Pro
     const pool = getPool();
 
     // A scanner or an exact SKU: that one variant.
-    const exact = await pool.query<{ id: string }>(
-      `select id from product_variants
-       where company_id = $1 and (barcode = $2 or upper(sku) = upper($2))
+    const exact = await pool.query<{ id: string; service: string | null }>(
+      `select v.id, case when p.kind = 'service' then p.name end as service
+       from product_variants v
+       join products p on p.id = v.product_id and p.company_id = v.company_id
+       where v.company_id = $1 and (v.barcode = $2 or upper(v.sku) = upper($2))
        limit 5`,
       [context.companyId, text],
     );
-    let variantIds = exact.rows.map((row) => row.id);
+    // Services have no stock and are not offered; a code that names only a service says why nothing came.
+    let variantIds = exact.rows.filter((row) => row.service === null).map((row) => row.id);
+    if (variantIds.length === 0 && exact.rows.length > 0) {
+      throw new ActionError(`«${exact.rows[0].service}» — услуга. У услуги нет остатка: её не приходуют и не списывают.`);
+    }
     if (variantIds.length === 0) {
-      const found = await searchProductIds(context.companyId, { query: text }, { limit: 8, order: "name" });
+      const found = await searchProductIds(context.companyId, { query: text, kind: "goods" }, { limit: 8, order: "name" });
       if (found.ids.length > 0) {
         const variants = await pool.query<{ id: string }>(
           `select v.id from product_variants v

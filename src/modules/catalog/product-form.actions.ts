@@ -44,6 +44,7 @@ import type {
   Product,
   ProductCustomValue,
   ProductMedia,
+  ProductKind,
   ProductStatus,
   ProductVariant,
 } from "@/types/database";
@@ -123,6 +124,12 @@ export type ProductSaveInput = {
   customValues: Record<string, string | boolean>;
   /** Sizes, colours…; null or no axes for a simple product. */
   variants?: ProductVariantsInput | null;
+  /** «Товар / Услуга». Not sent by old clients: goods. A service has no stock, variants or barcode. */
+  kind?: ProductKind;
+  /** Services only: the cashier types the price at each sale. */
+  priceAtSale?: boolean;
+  /** Services only: false leaves the service out of the seller's percent. */
+  inSalesPercent?: boolean;
 };
 
 export type ProductMediaInput = {
@@ -175,11 +182,15 @@ function cleanProductInput(input: ProductSaveInput) {
   const status = input.status;
   if (!PRODUCT_STATUSES.includes(status)) throw new ActionError("Некорректный статус товара.");
 
+  const kind: ProductKind = input.kind === "service" ? "service" : "goods";
+  const isService = kind === "service";
+
   // An empty value means 0.
   const price = parseMoney(input.price);
   if (price === null) throw new ActionError("Цена должна быть неотрицательным числом (не больше 2 знаков после запятой).");
 
-  const stock = parseQuantity(input.stock);
+  // A service has no stock: whatever the form sent is ignored.
+  const stock = isService ? 0 : parseQuantity(input.stock);
   if (stock === null) throw new ActionError("Остаток должен быть неотрицательным числом (не больше 3 знаков после запятой).");
 
   const keywords = Array.isArray(input.keywords)
@@ -190,7 +201,8 @@ function cleanProductInput(input: ProductSaveInput) {
 
   const canShowInApi = status === "active" || status === "out_of_stock";
 
-  const barcode = input.barcode === undefined || input.barcode === null ? null : cleanBarcode(input.barcode);
+  // A service keeps the code the database gave its one variant; the card does not show it.
+  const barcode = isService || input.barcode === undefined || input.barcode === null ? null : cleanBarcode(input.barcode);
   const barcodeError = barcode === null ? null : barcodeProblem(barcode);
   if (barcodeError) throw new ActionError(barcodeError);
 
@@ -239,6 +251,10 @@ function cleanProductInput(input: ProductSaveInput) {
     // Missing in old clients: keep showing the product on the site.
     showOnSite: input.showOnSite !== false,
     barcode,
+    kind,
+    priceAtSale: isService && input.priceAtSale === true,
+    // Goods always count in the seller's percent.
+    inSalesPercent: !isService || input.inSalesPercent !== false,
   };
 }
 
@@ -343,7 +359,7 @@ async function isSkuTaken(db: Pool | PoolClient, companyId: string, sku: string,
 
 const AUDITED_PRODUCT_COLUMNS =
   "name, sku, price, stock, status, category_id, short_description, description, compare_at_price, " +
-  "slug, seo_title, seo_description, keywords, is_visible_in_api, show_on_site";
+  "slug, seo_title, seo_description, keywords, is_visible_in_api, show_on_site, kind, price_at_sale, in_sales_percent";
 /** Long texts: the log says "changed" instead of copying them. */
 const TEXT_COLUMNS = new Set(["short_description", "description", "seo_description"]);
 
@@ -363,6 +379,9 @@ type AuditedProductFields = {
   keywords: string[];
   is_visible_in_api: boolean;
   show_on_site: boolean;
+  kind: ProductKind;
+  price_at_sale: boolean;
+  in_sales_percent: boolean;
 };
 
 /**
@@ -387,8 +406,10 @@ function describeProductSave(
       entityType: "product",
       entityId: productId,
       summary:
-        `Создан товар ${label}, цена ${after.price}, остаток ${after.stock}` +
-        (variantCount > 0 ? `, вариантов: ${variantCount}` : ""),
+        after.kind === "service"
+          ? `Создана услуга ${label}, ${after.price_at_sale ? "цену вводит кассир" : `цена ${after.price}`}`
+          : `Создан товар ${label}, цена ${after.price}, остаток ${after.stock}` +
+            (variantCount > 0 ? `, вариантов: ${variantCount}` : ""),
       details: Object.keys(details).length > 0 ? details : undefined,
     };
   }
@@ -407,11 +428,14 @@ function describeProductSave(
   if (changes.stock) notes.push(`остаток ${before.stock} → ${after.stock}`);
   if (variantChange) notes.push("варианты");
   if (barcodeChange) notes.push("штрих-коды");
+  if (changes.kind) notes.push(after.kind === "service" ? "товар стал услугой" : "услуга стала товаром");
+  if (changes.price_at_sale) notes.push(after.price_at_sale ? "цену вводит кассир" : "цена из карточки");
+  if (changes.in_sales_percent) notes.push(after.in_sales_percent ? "считается в проценте продавца" : "не считается в проценте продавца");
   return {
     action: "product.update",
     entityType: "product",
     entityId: productId,
-    summary: `Изменён товар ${label}${notes.length ? `: ${notes.join(", ")}` : ""}`,
+    summary: `${after.kind === "service" ? "Изменена услуга" : "Изменён товар"} ${label}${notes.length ? `: ${notes.join(", ")}` : ""}`,
     details: { changes },
   };
 }
@@ -557,6 +581,31 @@ export async function saveProduct(
           );
         }
       }
+      if (value.kind === "service" && rawVariantAxes(input.variants).length > 0) {
+        throw new ActionError("У услуги нет вариантов. Уберите варианты или сохраните карточку как товар.");
+      }
+      if (value.kind === "service" && before && before.kind !== "service") {
+        // The database checks the same (products_kind_guard); here the reason is said in full.
+        const state = await client.query<{ variants: number; on_hand: string | null; held: string | null; drafts: number }>(
+          `select (select count(*)::int from product_variants v where v.company_id = $1 and v.product_id = $2 and v.options <> '{}'::jsonb) as variants,
+                  (select sum(b.quantity) from stock_balances b join product_variants v on v.id = b.variant_id
+                   where b.company_id = $1 and v.product_id = $2) as on_hand,
+                  (select sum(b.reserved) from stock_balances b join product_variants v on v.id = b.variant_id
+                   where b.company_id = $1 and v.product_id = $2) as held,
+                  (select count(*)::int from stock_document_lines l
+                   join stock_documents d on d.id = l.document_id and d.company_id = l.company_id
+                   join product_variants v on v.id = l.variant_id
+                   where l.company_id = $1 and v.product_id = $2 and d.status = 'draft' and d.kind not in ('sale', 'customer_return')) as drafts`,
+          [companyId, value.productId],
+        );
+        const row = state.rows[0];
+        if (row.variants > 0) throw new ActionError("У товара есть варианты — услугой он стать не может. Сначала уберите варианты.");
+        if (Number(row.on_hand ?? 0) !== 0) {
+          throw new ActionError(`На складе есть остаток этого товара (${formatQuantity(Number(row.on_hand))} шт). Спишите его документом — у услуги остатка нет.`);
+        }
+        if (Number(row.held ?? 0) !== 0) throw new ActionError("Товар держат в резерве заказы. Услугой он станет, когда заказы будут выданы или отменены.");
+        if (row.drafts > 0) throw new ActionError("Товар стоит в черновике складского документа. Уберите его из черновика — услуги на склад не приходуют.");
+      }
       const variants = cleanVariantsInput(input.variants, fields);
       const axisIds = new Set(variants?.axes.map((axis) => axis.id) ?? []);
       // A characteristic the variants differ by has no value of its own on the product.
@@ -608,6 +657,9 @@ export async function saveProduct(
           value.seoTitle,
           value.seoDescription,
           value.showOnSite,
+          value.kind,
+          value.priceAtSale,
+          value.inSalesPercent,
         ];
         // Stock is not written here: it lives in the variants (see replaceProductVariants below).
         const saved = value.productId
@@ -617,17 +669,19 @@ export async function saveProduct(
                    description = $7, keywords = $8::text[], is_visible_in_api = $9,
                    short_description = $10, compare_at_price = $11, slug = $12,
                    seo_title = $13, seo_description = $14, show_on_site = $15,
+                   kind = $16, price_at_sale = $17, in_sales_percent = $18,
                    -- Saved by a person: the AI texts are checked.
                    ai_unchecked_at = null
-               where id = $16 and company_id = $1
+               where id = $19 and company_id = $1
                returning id, slug`,
               [...params, value.productId],
             )
           : await client.query<{ id: string; slug: string }>(
               `insert into products
                  (company_id, category_id, name, sku, price, status, description, keywords, is_visible_in_api,
-                  short_description, compare_at_price, slug, seo_title, seo_description, show_on_site)
-               values ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9, $10, $11, $12, $13, $14, $15)
+                  short_description, compare_at_price, slug, seo_title, seo_description, show_on_site,
+                  kind, price_at_sale, in_sales_percent)
+               values ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
                returning id, slug`,
               params,
             );
@@ -733,6 +787,9 @@ export async function saveProduct(
         keywords: value.keywords,
         is_visible_in_api: value.isVisibleInApi,
         show_on_site: value.showOnSite,
+        kind: value.kind,
+        price_at_sale: value.priceAtSale,
+        in_sales_percent: value.inSalesPercent,
       };
       await recordAudit(
         context,

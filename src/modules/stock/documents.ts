@@ -87,8 +87,9 @@ export async function readDocument(
       avg_cost: string | null;
       moved: string | null;
       posted_cost: string | null;
+      is_service: boolean;
     }>(
-      `select l.id, l.variant_id, v.product_id, p.name as product_name, v.options, v.sku, v.barcode,
+      `select l.id, l.variant_id, v.product_id, p.name as product_name, v.options, v.sku, v.barcode, p.kind = 'service' as is_service,
               l.expected, l.quantity, l.defect, l.price,
               case when d.status = 'draft' then coalesce(b.quantity, 0) end as on_hand,
               b.avg_cost,
@@ -150,6 +151,7 @@ export async function readDocument(
         avgCost: options.withCost ? num(row.avg_cost) : null,
         postedCost: options.withCost ? num(row.posted_cost) : null,
         movedQuantity: num(row.moved),
+        isService: row.is_service,
       }),
     ),
   };

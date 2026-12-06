@@ -152,6 +152,8 @@ export type StockDocumentLine = {
   postedCost: number | null;
   /** Posted documents: the change this line made at the document's point (+/−). */
   movedQuantity: number | null;
+  /** A service in a sale or a customer's return: the line moves no stock. */
+  isService?: boolean;
 };
 
 export type StockDocument = {

@@ -9,6 +9,7 @@ import {
   Bot,
   CheckCircle2,
   ChevronDown,
+  ConciergeBell,
   Download,
   Eye,
   EyeOff,
@@ -185,7 +186,8 @@ function getRowClassName(product: Product) {
     return "border-l-2 border-l-amber-200 bg-amber-50/20 hover:bg-amber-50/40";
   }
 
-  if (product.stock <= 0) {
+  // A service is at 0 for ever: that is not «нет в наличии».
+  if (product.stock <= 0 && product.kind !== "service") {
     return "border-l-2 border-l-orange-200 bg-orange-50/20 hover:bg-orange-50/40";
   }
 
@@ -202,6 +204,9 @@ export default function ProductsPage() {
   const [total, setTotal] = useState(0);
   const [isPartial, setIsPartial] = useState(false);
   const [productCount, setProductCount] = useState(0);
+  const [serviceCount, setServiceCount] = useState(0);
+  /** «Все / Товары / Услуги». */
+  const [kind, setKind] = useState<"" | "goods" | "service">("");
   const [categories, setCategories] = useState<Category[]>([]);
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({});
   const [uncategorizedCount, setUncategorizedCount] = useState(0);
@@ -241,6 +246,7 @@ export default function ProductsPage() {
       setCategories(result.data.categories);
       setCustomFields(result.data.customFields);
       setProductCount(result.data.productCount);
+      setServiceCount(result.data.serviceCount);
       setCategoryCounts(result.data.categoryCounts);
       setUncategorizedCount(result.data.uncategorizedCount);
       setCanManageCategories(result.data.canManageCategories);
@@ -281,6 +287,7 @@ export default function ProductsPage() {
       query: searchedQuery,
       categoryId,
       status,
+      kind,
       stock: stockFilter,
       texts: textsFilter,
       priceMin: parsePriceFilter(searchedPriceMin),
@@ -289,14 +296,14 @@ export default function ProductsPage() {
         .filter((field) => fieldFilters[field.id])
         .map((field) => ({ fieldId: field.id, values: [fieldFilters[field.id]] })),
     }),
-    [categoryId, fieldFilters, filterFields, searchedPriceMax, searchedPriceMin, searchedQuery, status, stockFilter, textsFilter],
+    [categoryId, fieldFilters, filterFields, kind, searchedPriceMax, searchedPriceMin, searchedQuery, status, stockFilter, textsFilter],
   );
   const filtersKey = useMemo(() => JSON.stringify(filters), [filters]);
   // Other filters start again from the first page.
   const page = pageState.filtersKey === filtersKey ? pageState.page : 1;
   const pageCount = Math.max(1, Math.ceil(total / PRODUCTS_PAGE_SIZE));
   const isFiltered =
-    Boolean(query.trim() || categoryId || status || stockFilter || textsFilter || priceMin || priceMax) ||
+    Boolean(query.trim() || categoryId || status || kind || stockFilter || textsFilter || priceMin || priceMax) ||
     filterFields.some((field) => fieldFilters[field.id]);
 
   // Another filter is another list: the ticks start again.
@@ -519,6 +526,7 @@ export default function ProductsPage() {
     setQuery("");
     setCategoryId("");
     setStatus("");
+    setKind("");
     setStockFilter("");
     setTextsFilter("");
     setPriceMin("");
@@ -548,7 +556,12 @@ export default function ProductsPage() {
     }
     // The whole list is on this page: no need to ask the server.
     if (total <= products.length) {
-      window.open(`/print/labels?products=${products.map((product) => product.id).join(",")}`, "_blank", "noopener");
+      const goods = products.filter((product) => product.kind !== "service");
+      if (goods.length === 0) {
+        setPageError("В списке только услуги — этикетки печатают для товаров.");
+        return;
+      }
+      window.open(`/print/labels?products=${goods.map((product) => product.id).join(",")}`, "_blank", "noopener");
       return;
     }
 
@@ -561,7 +574,7 @@ export default function ProductsPage() {
         !result.ok
           ? result.error
           : result.data.ids.length === 0
-            ? "В списке нет товаров."
+            ? "В списке нет товаров для этикеток."
             : `Для печати этикеток выберите не больше ${MAX_LABEL_PRODUCTS} товаров: сейчас в списке ${result.data.total}.`,
       );
       return;
@@ -659,6 +672,18 @@ export default function ProductsPage() {
               >
                 <Plus />
                 Добавить товар
+              </Link>
+            </Button>
+            <Button asChild variant="outline" title="Услуга: доставка, установка, ремонт — продаётся в кассе и в заказах, остатка у неё нет">
+              <Link
+                href={
+                  selectedCategory
+                    ? `/dashboard/products/new?kind=service&category=${selectedCategory.id}`
+                    : "/dashboard/products/new?kind=service"
+                }
+              >
+                <ConciergeBell />
+                Услуга
               </Link>
             </Button>
             <DropdownMenu>
@@ -853,6 +878,31 @@ export default function ProductsPage() {
 
       <Card>
         <CardContent className="p-4">
+          {/* Goods and services live in one list; the tabs split them. */}
+          <div role="tablist" aria-label="Товары и услуги" className="mb-3 inline-flex max-w-full rounded-lg bg-slate-100 p-1">
+            {(
+              [
+                { id: "", label: "Все", count: productCount },
+                { id: "goods", label: "Товары", count: productCount - serviceCount },
+                { id: "service", label: "Услуги", count: serviceCount },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={kind === item.id}
+                onClick={() => setKind(item.id)}
+                className={cn(
+                  "whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:text-foreground",
+                  kind === item.id && "bg-white text-foreground shadow-sm",
+                )}
+              >
+                {item.label}
+                <span className="ml-1.5 text-xs font-normal text-muted-foreground">{isCatalogLoading ? "" : item.count}</span>
+              </button>
+            ))}
+          </div>
           {/* Filters wrap instead of shrinking, so the select labels are never cut off.
               On a phone: category and search take a row each, the selects sit two per row. */}
           <div className="flex flex-wrap gap-2">
@@ -1039,8 +1089,14 @@ export default function ProductsPage() {
                         const variantSummary = variantsByProductId.get(product.id);
                         const apiToggleDisabled = product.status === "hidden" || product.status === "draft";
                         const botVisible = product.is_visible_in_api && !apiToggleDisabled;
-                        const stockClassName =
-                          product.stock === 0 ? "text-red-700" : product.stock > 0 && product.stock <= 3 ? "text-amber-700" : undefined;
+                        const isService = product.kind === "service";
+                        const stockClassName = isService
+                          ? "text-muted-foreground"
+                          : product.stock === 0
+                            ? "text-red-700"
+                            : product.stock > 0 && product.stock <= 3
+                              ? "text-amber-700"
+                              : undefined;
                         const aiState = aiWriting.has(product.id)
                           ? ("writing" as const)
                           : aiQueued.has(product.id)
@@ -1094,6 +1150,11 @@ export default function ProductsPage() {
                                 onClick={(event) => event.stopPropagation()}
                               >
                                 {product.name}
+                                {isService ? (
+                                  <span className="ml-1.5 inline-block whitespace-nowrap rounded bg-violet-50 px-1.5 align-middle text-[11px] font-medium leading-5 text-violet-700">
+                                    услуга
+                                  </span>
+                                ) : null}
                               </Link>
                               <p
                                 className="mt-1 truncate whitespace-nowrap text-xs text-muted-foreground"
@@ -1140,14 +1201,24 @@ export default function ProductsPage() {
                               </td>
                             ) : null}
                             <td className="whitespace-nowrap px-2 py-2.5 text-right font-medium tabular-nums sm:px-3 sm:text-left">
-                              {formatPrice(product.price)}
+                              {isService && product.price_at_sale ? (
+                                <span className="text-xs font-normal text-muted-foreground" title="Цену каждый раз вводит кассир">
+                                  вводит кассир
+                                </span>
+                              ) : (
+                                formatPrice(product.price)
+                              )}
                               {/* On a phone the stock column is hidden: the stock sits under the price. */}
-                              <span className={cn("mt-0.5 block text-xs sm:hidden", stockClassName)}>
-                                {formatQuantity(product.stock)} шт
-                              </span>
+                              {isService ? null : (
+                                <span className={cn("mt-0.5 block text-xs sm:hidden", stockClassName)}>
+                                  {formatQuantity(product.stock)} шт
+                                </span>
+                              )}
                             </td>
                             <td className="hidden px-3 py-2.5 sm:table-cell">
-                              <span className={cn("font-medium", stockClassName)}>{formatQuantity(product.stock)}</span>
+                              <span className={cn("font-medium", stockClassName)} title={isService ? "У услуги нет остатка" : undefined}>
+                                {isService ? "—" : formatQuantity(product.stock)}
+                              </span>
                             </td>
                             <td className="hidden px-3 py-2.5 lg:table-cell">
                               <Badge className={statusView.className}>{statusView.label}</Badge>
@@ -1162,23 +1233,26 @@ export default function ProductsPage() {
                             </td>
                             <td className="px-1 py-2.5 sm:px-2">
                               <div className="flex justify-end gap-1 [&>*]:size-9 sm:[&>*]:size-8">
-                                <Button
-                                  asChild
-                                  variant="ghost"
-                                  size="icon"
-                                  className="hidden sm:inline-flex"
-                                  aria-label="Печать этикеток"
-                                  title="Печать этикеток"
-                                >
-                                  <Link
-                                    href={`/print/labels?products=${product.id}`}
-                                    target="_blank"
-                                    rel="noopener"
-                                    onClick={(event) => event.stopPropagation()}
+                                {/* A service is not on a shelf: no label. */}
+                                {product.kind !== "service" ? (
+                                  <Button
+                                    asChild
+                                    variant="ghost"
+                                    size="icon"
+                                    className="hidden sm:inline-flex"
+                                    aria-label="Печать этикеток"
+                                    title="Печать этикеток"
                                   >
-                                    <Printer />
-                                  </Link>
-                                </Button>
+                                    <Link
+                                      href={`/print/labels?products=${product.id}`}
+                                      target="_blank"
+                                      rel="noopener"
+                                      onClick={(event) => event.stopPropagation()}
+                                    >
+                                      <Printer />
+                                    </Link>
+                                  </Button>
+                                ) : null}
                                 <Button
                                   variant="ghost"
                                   size="icon"
@@ -1220,12 +1294,14 @@ export default function ProductsPage() {
                                   {/* The menu is portaled, but React still passes its clicks up to the row. */}
                                   <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
                                     {/* Phone only: the two buttons that are hidden in the row. */}
-                                    <DropdownMenuItem asChild className="sm:hidden">
-                                      <Link href={`/print/labels?products=${product.id}`} target="_blank" rel="noopener">
-                                        <Printer />
-                                        Печать этикеток
-                                      </Link>
-                                    </DropdownMenuItem>
+                                    {product.kind !== "service" ? (
+                                      <DropdownMenuItem asChild className="sm:hidden">
+                                        <Link href={`/print/labels?products=${product.id}`} target="_blank" rel="noopener">
+                                          <Printer />
+                                          Печать этикеток
+                                        </Link>
+                                      </DropdownMenuItem>
+                                    ) : null}
                                     <DropdownMenuItem
                                       className="sm:hidden"
                                       disabled={apiToggleDisabled}

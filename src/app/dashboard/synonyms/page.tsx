@@ -294,7 +294,8 @@ export default function SynonymsPage() {
                           {product.name}
                         </Link>
                         <span className="shrink-0 whitespace-nowrap font-mono text-xs text-muted-foreground">
-                          {product.sku} · {formatQuantity(product.stock)} шт.
+                          {/* A service has no stock: not «0 шт.». */}
+                          {product.sku} · {product.kind === "service" ? "услуга" : `${formatQuantity(product.stock)} шт.`}
                         </span>
                       </li>
                     ))}

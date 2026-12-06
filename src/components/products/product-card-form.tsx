@@ -8,9 +8,11 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ConciergeBell,
   Copy,
   ImageIcon,
   Loader2,
+  Package,
   Play,
   Plus,
   Printer,
@@ -91,7 +93,7 @@ import {
 } from "@/modules/catalog/variant-helpers";
 import { markAiTextsChecked } from "@/modules/catalog/ai-bulk.actions";
 import { getCurrentAccount } from "@/modules/company/account.actions";
-import type { CustomField, ProductCustomValue, ProductMedia, ProductStatus } from "@/types/database";
+import type { CustomField, ProductCustomValue, ProductKind, ProductMedia, ProductStatus } from "@/types/database";
 
 import {
   duplicateProduct,
@@ -148,6 +150,12 @@ type ProductFormState = {
   slug: string;
   seoTitle: string;
   seoDescription: string;
+  /** «Товар / Услуга»: a service has no stock, variants or barcode. */
+  kind: ProductKind;
+  /** Services: the cashier types the price at each sale. */
+  priceAtSale: boolean;
+  /** Services: the sale counts in the seller's percent. */
+  inSalesPercent: boolean;
 };
 
 type CustomFieldValue = string | boolean;
@@ -181,7 +189,12 @@ const ASK_MARK_FIELDS: Array<{ key: keyof AiUndo["texts"]; tab: CardTab; element
   { key: "seoDescription", tab: "seo", elementId: "seo-description" },
 ];
 
-function emptyForm(status: ProductStatus): ProductFormState {
+const KINDS: Array<{ id: ProductKind; label: string; icon: typeof Package }> = [
+  { id: "goods", label: "Товар", icon: Package },
+  { id: "service", label: "Услуга", icon: ConciergeBell },
+];
+
+function emptyForm(status: ProductStatus, kind: ProductKind = "goods"): ProductFormState {
   return {
     name: "",
     sku: "",
@@ -196,6 +209,9 @@ function emptyForm(status: ProductStatus): ProductFormState {
     slug: "",
     seoTitle: "",
     seoDescription: "",
+    kind,
+    priceAtSale: false,
+    inSalesPercent: true,
   };
 }
 
@@ -322,11 +338,14 @@ export function ProductCardForm({
   mode,
   productId,
   initialCategoryId,
+  initialKind,
 }: {
   mode: ProductFormMode;
   productId?: string;
   /** New products only: category to pre-select (an unknown id falls back to the first category). */
   initialCategoryId?: string;
+  /** New cards only: «Услуга» in the list opens the card as a service. */
+  initialKind?: ProductKind;
 }) {
   const router = useRouter();
   const isEdit = mode === "edit";
@@ -351,7 +370,8 @@ export function ProductCardForm({
     }
     document.getElementById(`card-tab-${tab}`)?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
   }, [tab]);
-  const [form, setForm] = useState<ProductFormState>(() => emptyForm(isEdit ? "active" : "draft"));
+  const [form, setForm] = useState<ProductFormState>(() => emptyForm(isEdit ? "active" : "draft", isEdit ? "goods" : initialKind));
+  const isService = form.kind === "service";
   const [keywords, setKeywords] = useState<string[]>([]);
   const [keywordInput, setKeywordInput] = useState("");
   const [customFieldValues, setCustomFieldValues] = useState<CustomFieldValuesState>({});
@@ -469,6 +489,9 @@ export function ProductCardForm({
         slug: product.slug,
         seoTitle: product.seo_title ?? "",
         seoDescription: product.seo_description ?? "",
+        kind: product.kind,
+        priceAtSale: product.price_at_sale,
+        inSalesPercent: product.in_sales_percent,
       });
       setKeywords(product.keywords);
       setAiUnchecked(Boolean(product.ai_unchecked_at));
@@ -613,6 +636,19 @@ export function ProductCardForm({
 
   function updateForm<K extends keyof ProductFormState>(field: K, value: ProductFormState[K]) {
     setForm((current) => ({ ...current, [field]: value }));
+  }
+
+  /** «Товар / Услуга». A card with variants stays goods until the variants are taken away. */
+  function chooseKind(kind: ProductKind) {
+    if (kind === form.kind) return;
+    if (kind === "service" && variants.enabled) {
+      setPageError("У товара есть варианты, а у услуги их нет. Сначала уберите варианты на вкладке «Варианты».");
+      setTab("variants");
+      return;
+    }
+    setPageError(null);
+    if (kind === "service" && (tab === "variants" || tab === "stock")) setTab("main");
+    setForm((current) => ({ ...current, kind }));
   }
 
   function updateCustomField(fieldId: string, value: CustomFieldValue) {
@@ -913,14 +949,14 @@ export function ProductCardForm({
       if (where) setTab(where);
     };
 
-    if (!form.name.trim()) return fail("Название товара не должно быть пустым.", "main");
+    if (!form.name.trim()) return fail(isService ? "Впишите название услуги." : "Название товара не должно быть пустым.", "main");
     if (!form.categoryId || !categories.some((category) => category.id === form.categoryId)) {
       return fail("Выберите категорию товара.", "main");
     }
-    const barcodeError = variants.enabled ? null : barcodeProblem(cleanBarcode(form.barcode));
+    const barcodeError = variants.enabled || isService ? null : barcodeProblem(cleanBarcode(form.barcode));
     if (barcodeError) return fail(barcodeError, "main");
     if (!validateCustomFields()) return fail("Проверьте характеристики: отмеченные поля.", "main");
-    const variantsError = variantsProblem(variants, variantFields);
+    const variantsError = isService ? null : variantsProblem(variants, variantFields);
     if (variantsError) return fail(variantsError, "variants");
     if (form.shortDescription.trim().length > MAX_SHORT_DESCRIPTION_LENGTH) {
       return fail(`Краткое описание — не длиннее ${MAX_SHORT_DESCRIPTION_LENGTH} символов.`, "main");
@@ -953,9 +989,9 @@ export function ProductCardForm({
         sku: form.sku.trim().toUpperCase(),
         categoryId: form.categoryId,
         price: form.price,
-        stock: form.stock,
-        // Variants carry their own barcodes.
-        barcode: variants.enabled ? undefined : cleanBarcode(form.barcode),
+        stock: isService ? 0 : form.stock,
+        // Variants carry their own barcodes; a service keeps the code it was given.
+        barcode: variants.enabled || isService ? undefined : cleanBarcode(form.barcode),
         status: form.status,
         shortDescription: form.shortDescription,
         description: form.description,
@@ -967,7 +1003,10 @@ export function ProductCardForm({
         showInApi: visibility.forBot && botAllowed(form.status),
         showOnSite: visibility.onSite,
         customValues: customFieldValues,
-        variants: variantsPayload(variants),
+        variants: isService ? null : variantsPayload(variants),
+        kind: form.kind,
+        priceAtSale: isService && form.priceAtSale,
+        inSalesPercent: !isService || form.inSalesPercent,
       });
       if (!result.ok) return fail(result.error, tabForError(result.error));
       const saved = result.data;
@@ -978,7 +1017,7 @@ export function ProductCardForm({
         writeFlash(
           mediaError
             ? { error: `Товар сохранён, но не все файлы загрузились. ${mediaError}` }
-            : { notice: ["Товар создан.", ...saved.notes].join(" ") },
+            : { notice: [isService ? "Услуга создана." : "Товар создан.", ...saved.notes].join(" ") },
         );
         router.replace(`/dashboard/products/${saved.id}/edit`);
         return;
@@ -1034,7 +1073,7 @@ export function ProductCardForm({
   const mainPhoto = media.find((item) => item.id === mainId) ?? null;
   const hero = media.find((item) => item.id === heroId) ?? mainPhoto ?? media[0] ?? null;
   const forBot = visibility.forBot && botAllowed(form.status);
-  const stockLine = totalStock > 0 ? `В наличии: ${formatQuantity(totalStock)} шт` : "Нет в наличии";
+  const stockLine = isService ? "Услуга" : totalStock > 0 ? `В наличии: ${formatQuantity(totalStock)} шт` : "Нет в наличии";
   const variantChoices: MediaVariantChoice[] = variants.enabled
     ? variants.axes.flatMap((axis) => {
         const field = customFieldDefinitions.find((item) => item.id === axis);
@@ -1048,7 +1087,8 @@ export function ProductCardForm({
   const openAiDefault = aiReady ? () => openAi() : undefined;
   const completeness: CompletenessItem[] = [
     { key: "photo", done: photos.length > 0, todo: "Нет фото", action: "Фото", tab: "media" },
-    { key: "price", done: (priceValue ?? 0) > 0, todo: "Не указана цена", action: "Цена", tab: "main" },
+    // A service whose price the cashier types needs no price in the card.
+    { key: "price", done: (priceValue ?? 0) > 0 || (isService && form.priceAtSale), todo: "Не указана цена", action: "Цена", tab: "main" },
     {
       key: "short",
       done: form.shortDescription.trim().length > 0,
@@ -1120,8 +1160,9 @@ export function ProductCardForm({
 
   const tabs: Array<{ id: CardTab; label: string; count?: number; warn?: boolean }> = [
     { id: "main", label: "Основное", warn: Object.values(customFieldErrors).some(Boolean) },
-    { id: "variants", label: "Варианты", count: variants.enabled ? rows.length : undefined },
-    ...(isEdit && meta?.stock.view ? [{ id: "stock" as const, label: "Склад" }] : []),
+    // A service has neither variants nor stock.
+    ...(isService ? [] : [{ id: "variants" as const, label: "Варианты", count: variants.enabled ? rows.length : undefined }]),
+    ...(!isService && isEdit && meta?.stock.view ? [{ id: "stock" as const, label: "Склад" }] : []),
     { id: "description", label: "Описание", warn: !form.description.trim() },
     { id: "media", label: "Фото и видео", count: media.length || undefined, warn: photos.length === 0 },
     { id: "seo", label: "Сайт и SEO" },
@@ -1153,7 +1194,7 @@ export function ProductCardForm({
     );
   }
 
-  const title = form.name.trim() || (isEdit ? "Товар без названия" : "Новый товар");
+  const title = form.name.trim() || (isService ? (isEdit ? "Услуга без названия" : "Новая услуга") : isEdit ? "Товар без названия" : "Новый товар");
   const skuShown = form.sku || (isEdit ? "" : meta.nextSku ? `${meta.nextSku} (будет присвоен)` : "");
   const slugValue = form.slug.trim().toLowerCase();
   const slugError =
@@ -1177,7 +1218,8 @@ export function ProductCardForm({
             <h1 className="truncate text-lg font-semibold leading-tight md:text-xl">{title}</h1>
             <p className="truncate text-xs text-muted-foreground">
               <span className="font-mono">{skuShown}</span>
-              {variants.enabled && rows.length > 0
+              {isService ? `${skuShown ? " · " : ""}услуга` : ""}
+              {!isService && variants.enabled && rows.length > 0
                 ? `${skuShown ? " · " : ""}${rows.length} ${plural(rows.length, ["вариант", "варианта", "вариантов"])}`
                 : ""}
             </p>
@@ -1380,8 +1422,12 @@ export function ProductCardForm({
             ) : null}
             <div className="space-y-3 border-t p-4">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <span className="text-2xl font-semibold">
-                  {priceValue !== null ? formatMoney(priceValue, currency) : "Цена не указана"}
+                <span className={cn("font-semibold", isService && form.priceAtSale && !priceValue ? "text-lg" : "text-2xl")}>
+                  {isService && form.priceAtSale && !priceValue
+                    ? "Цену вводит кассир"
+                    : priceValue !== null
+                      ? formatMoney(priceValue, currency)
+                      : "Цена не указана"}
                 </span>
                 {discount && oldPriceValue !== null ? (
                   <>
@@ -1390,6 +1436,15 @@ export function ProductCardForm({
                   </>
                 ) : null}
               </div>
+              {isService ? (
+                <p className="flex items-start gap-2 text-sm text-muted-foreground">
+                  <ConciergeBell className="mt-0.5 size-4 shrink-0 text-violet-600" />
+                  <span>
+                    <b className="font-medium text-foreground">Услуга.</b> Остатка нет: продаётся в кассе и в заказах
+                    {form.priceAtSale ? ", цену каждый раз вводит кассир" : " по цене из карточки"}.
+                  </span>
+                </p>
+              ) : (
               <div className="space-y-1.5 text-sm">
                 <div className="flex items-center justify-between font-medium">
                   <span>Остаток</span>
@@ -1415,6 +1470,7 @@ export function ProductCardForm({
                   </button>
                 ) : null}
               </div>
+              )}
             </div>
           </section>
 
@@ -1432,8 +1488,10 @@ export function ProductCardForm({
               label="Для бота"
               note={
                 botAllowed(form.status)
-                  ? "Бот предлагает товар клиентам в чатах"
-                  : "Черновик и скрытый товар бот не видит"
+                  ? isService
+                    ? "Бот называет услугу и её цену клиентам в чатах"
+                    : "Бот предлагает товар клиентам в чатах"
+                  : "Черновик и скрытую карточку бот не видит"
               }
               checked={forBot}
               disabled={!botAllowed(form.status)}
@@ -1441,12 +1499,14 @@ export function ProductCardForm({
             />
             {isEdit && productId ? (
               <div className="flex flex-wrap gap-2 pt-1">
-                <Button asChild type="button" variant="outline" size="sm" className="flex-1 px-2">
-                  <Link href={`/print/labels?products=${productId}`} target="_blank" rel="noopener">
-                    <Printer />
-                    Этикетки
-                  </Link>
-                </Button>
+                {isService ? null : (
+                  <Button asChild type="button" variant="outline" size="sm" className="flex-1 px-2">
+                    <Link href={`/print/labels?products=${productId}`} target="_blank" rel="noopener">
+                      <Printer />
+                      Этикетки
+                    </Link>
+                  </Button>
+                )}
                 <Button
                   type="button"
                   variant="outline"
@@ -1466,6 +1526,33 @@ export function ProductCardForm({
 
         {/* Tabs: one topic at a time. Between 1360 and 1440 the tabs are a little tighter, so all of them fit. */}
         <Card className="min-w-0 overflow-hidden max-[1359px]:order-first md:max-[1359px]:col-span-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 md:px-5">
+            <span className="text-sm font-medium">Что это</span>
+            <div role="radiogroup" aria-label="Что это" className="inline-flex rounded-lg border bg-white p-0.5 shadow-sm">
+              {KINDS.map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={form.kind === id}
+                  disabled={isSaving}
+                  onClick={() => chooseKind(id)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60",
+                    form.kind === id && (id === "service" ? "bg-violet-50 text-violet-700 hover:text-violet-700" : "bg-blue-50 text-blue-700 hover:text-blue-700"),
+                  )}
+                >
+                  <Icon className="size-4" />
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="min-w-0 flex-1 basis-56 text-xs text-muted-foreground">
+              {isService
+                ? "У услуги нет остатка, вариантов и штрих-кода: её продают в кассе и в заказах, а склад её не видит."
+                : "Товар лежит на складе: у него есть остаток, а у вариантов — свои штрих-коды."}
+            </span>
+          </div>
           <div role="tablist" aria-label="Разделы карточки" className="flex gap-0.5 overflow-x-auto border-b px-2 [scrollbar-width:none] min-[1360px]:max-[1439px]:gap-0 [&::-webkit-scrollbar]:hidden">
             {tabs.map((item) => (
               <button
@@ -1507,7 +1594,7 @@ export function ProductCardForm({
                     <Input
                       id="name"
                       value={form.name}
-                      placeholder="Например: Чайник электрический 1,7 л"
+                      placeholder={isService ? "Например: Доставка по городу" : "Например: Чайник электрический 1,7 л"}
                       onChange={(event) => updateForm("name", event.target.value)}
                     />
                   </div>
@@ -1540,12 +1627,12 @@ export function ProductCardForm({
                       onChange={(event) => updateForm("sku", event.target.value)}
                     />
                     <p className="text-xs text-muted-foreground">
-                      {variants.enabled
+                      {!isService && variants.enabled
                         ? "Основа для артикулов вариантов."
                         : "Пусто — следующий номер по настройкам. Можно вписать свой."}
                     </p>
                   </div>
-                  <div className="space-y-1.5">
+                  <div className={cn("space-y-1.5", isService && "hidden")}>
                     <FieldLabel htmlFor="barcode">Штрих-код</FieldLabel>
                     {variants.enabled ? (
                       <>
@@ -1595,7 +1682,11 @@ export function ProductCardForm({
                         {currencyLabel(currency)}
                       </span>
                     </div>
-                    {variants.enabled ? (
+                    {isService ? (
+                      form.priceAtSale ? (
+                        <p className="text-xs text-muted-foreground">Подсказка кассиру: можно оставить пустой.</p>
+                      ) : null
+                    ) : variants.enabled ? (
                       <p className="text-xs text-muted-foreground">У варианта может быть своя цена.</p>
                     ) : null}
                   </div>
@@ -1629,7 +1720,7 @@ export function ProductCardForm({
                         : "Зачёркнутая цена для скидки."}
                     </p>
                   </div>
-                  <div className="col-span-2 space-y-1.5 sm:col-span-1">
+                  <div className={cn("col-span-2 space-y-1.5 sm:col-span-1", isService && "hidden")}>
                     <FieldLabel htmlFor="stock">{isEdit || variants.enabled ? "Остаток" : "Начальный остаток"}</FieldLabel>
                     {isEdit || variants.enabled ? (
                       <>
@@ -1666,6 +1757,23 @@ export function ProductCardForm({
                     )}
                   </div>
                 </div>
+
+                {isService ? (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <CheckFlag
+                      label="Цену вводит кассир"
+                      note="Для услуг, где сумма каждый раз своя: ремонт, доставка по расстоянию. Без галочки цена всегда из карточки."
+                      checked={form.priceAtSale}
+                      onChange={(checked) => updateForm("priceAtSale", checked)}
+                    />
+                    <CheckFlag
+                      label="Считать в проценте продавца"
+                      note="Услуга войдёт в продажи, с которых сотруднику платится процент."
+                      checked={form.inSalesPercent}
+                      onChange={(checked) => updateForm("inSalesPercent", checked)}
+                    />
+                  </div>
+                ) : null}
 
                 <hr />
 

@@ -203,9 +203,10 @@ async function readPoint(client: PoolClient, companyId: string, warehouseId: str
 
 type HeldLine = { id: string; variant_id: string; quantity: string; reserved: string };
 
+/** The lines that take goods from a point: services hold nothing. */
 async function orderLines(client: PoolClient, companyId: string, orderId: string): Promise<HeldLine[]> {
   const result = await client.query<HeldLine>(
-    "select id, variant_id, quantity, reserved from order_items where company_id = $1 and order_id = $2 order by variant_id, id",
+    "select id, variant_id, quantity, reserved from order_items where company_id = $1 and order_id = $2 and not is_service order by variant_id, id",
     [companyId, orderId],
   );
   return result.rows;
@@ -333,10 +334,12 @@ async function insertLines(client: PoolClient, companyId: string, orderId: strin
     if (!variants.has(line.variantId)) throw new ActionError(`Строка ${index + 1}: товар удалён из каталога.`);
   }
   await client.query(
-    `insert into order_items (company_id, order_id, variant_id, name, variant_label, sku, quantity, price, discount, amount, sort_order)
-     select $1, $2, l.variant_id, l.name, l.label, l.sku, l.quantity, l.price, l.discount, l.amount, l.position
-     from unnest($3::uuid[], $4::text[], $5::text[], $6::text[], $7::numeric[], $8::numeric[], $9::numeric[], $10::numeric[])
-       with ordinality as l(variant_id, name, label, sku, quantity, price, discount, amount, position)`,
+    `insert into order_items (company_id, order_id, variant_id, name, variant_label, sku, quantity, price, discount, amount,
+                              is_service, in_percent, sort_order)
+     select $1, $2, l.variant_id, l.name, l.label, l.sku, l.quantity, l.price, l.discount, l.amount, l.is_service, l.in_percent, l.position
+     from unnest($3::uuid[], $4::text[], $5::text[], $6::text[], $7::numeric[], $8::numeric[], $9::numeric[], $10::numeric[],
+                 $11::boolean[], $12::boolean[])
+       with ordinality as l(variant_id, name, label, sku, quantity, price, discount, amount, is_service, in_percent, position)`,
     [
       companyId,
       orderId,
@@ -348,6 +351,9 @@ async function insertLines(client: PoolClient, companyId: string, orderId: strin
       lines.map((line) => line.price),
       lines.map((line) => line.discount),
       lines.map((line) => line.amount),
+      lines.map((line) => variants.get(line.variantId)!.isService),
+      // Goods always count; a service — as its card says.
+      lines.map((line) => !variants.get(line.variantId)!.isService || variants.get(line.variantId)!.inPercent),
     ],
   );
   return lines.map((line) => ({ ...variants.get(line.variantId)!, quantity: line.quantity, amount: line.amount }));

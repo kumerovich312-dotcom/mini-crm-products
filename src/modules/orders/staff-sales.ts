@@ -2,6 +2,7 @@
 // Own sales — till receipts under the employee's login and online orders where they are the manager
 // (orders.manager_id). A sale counts in the month its goods left the point (a posted «Продажа»);
 // goods brought back count against the seller of the order in the month of the return.
+// Services marked «не считать в проценте продавца» (order_items.in_percent) are left out, both ways.
 // No "use server": the payroll module calls it.
 
 import type { Pool, PoolClient } from "pg";
@@ -55,12 +56,12 @@ export async function staffSales(runner: Runner, companyId: string, userIds: str
               round(i.amount - case when s.items_total > 0 then s.discount * i.amount / s.items_total else 0 end, 2) as net,
               i.quantity * i.unit_cost as cost
        from sold s
-       join order_items i on i.order_id = s.id and i.company_id = $1
+       join order_items i on i.order_id = s.id and i.company_id = $1 and i.in_percent
        union all
        select r.id, r.manager_id, r.month, 'return', ri.amount, ri.quantity * i.unit_cost
        from returned r
        join order_return_items ri on ri.return_id = r.id and ri.company_id = $1
-       join order_items i on i.id = ri.order_item_id and i.company_id = $1
+       join order_items i on i.id = ri.order_item_id and i.company_id = $1 and i.in_percent
      )
      select manager_id as user_id, month, kind, count(distinct id)::int as count, sum(net) as amount,
             coalesce(sum(net - cost) filter (where cost is not null), 0) as margin,

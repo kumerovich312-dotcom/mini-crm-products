@@ -1,6 +1,9 @@
 // Goods leaving a point by a sale and coming back by a return, and goods held for online orders.
 // No "use server": the orders module calls these inside its transactions. Stock still changes only by
 // posted documents (stock_post_document); a reservation changes only `reserved` (stock_reserve).
+//
+// Services ride in «Продажа» and «Возврат от покупателя» as lines (reports find sales by these
+// documents) but move nothing: no balance is checked or held for them and they cost 0.
 
 import type { PoolClient } from "pg";
 
@@ -61,7 +64,20 @@ async function insertDocument(
   return id;
 }
 
-/** "Кроссовки Nike · 42", for messages about goods that are short. */
+/** Which of these variants are services. */
+export async function serviceVariantIds(client: Pick<PoolClient, "query">, companyId: string, variantIds: string[]): Promise<Set<string>> {
+  if (variantIds.length === 0) return new Set();
+  const result = await client.query<{ id: string }>(
+    `select v.id
+     from product_variants v
+     join products p on p.id = v.product_id and p.company_id = v.company_id
+     where v.company_id = $1 and v.id = any($2::uuid[]) and p.kind = 'service'`,
+    [companyId, variantIds],
+  );
+  return new Set(result.rows.map((row) => row.id));
+}
+
+/** "Чайник электрический (ABC-00012)", for messages about goods that are short. */
 async function variantNames(client: PoolClient, companyId: string, variantIds: string[]): Promise<Map<string, string>> {
   const result = await client.query<{ id: string; name: string; sku: string }>(
     `select v.id, p.name, v.sku
@@ -96,7 +112,9 @@ export async function postSaleDocument(
 ): Promise<SaleDocument> {
   const lines = merge(input.lines);
   if (lines.length === 0) throw new ActionError("В продаже нет товаров.");
-  const ids = lines.map((line) => line.variantId);
+  const services = await serviceVariantIds(client, companyId, lines.map((line) => line.variantId));
+  const goods = lines.filter((line) => !services.has(line.variantId));
+  const ids = goods.map((line) => line.variantId);
 
   // The balance rows in one order, the same order stock_post_document uses.
   const balances = await client.query<{ variant_id: string; quantity: string }>(
@@ -107,7 +125,7 @@ export async function postSaleDocument(
     [companyId, input.warehouseId, ids],
   );
   const onHand = new Map(balances.rows.map((row) => [row.variant_id, Number(row.quantity)]));
-  const oversold = lines
+  const oversold = goods
     .map((line) => ({ variantId: line.variantId, missing: round3(line.quantity - (onHand.get(line.variantId) ?? 0)) }))
     .filter((line) => line.missing > 0);
 
@@ -146,7 +164,9 @@ export async function postSaleDocument(
     "select variant_id, unit_cost from stock_movements where company_id = $1 and document_id = $2 and not is_reversal",
     [companyId, documentId],
   );
-  const costs = new Map(moved.rows.map((row) => [row.variant_id, row.unit_cost === null ? null : Number(row.unit_cost)]));
+  const costs = new Map<string, number | null>(moved.rows.map((row) => [row.variant_id, row.unit_cost === null ? null : Number(row.unit_cost)]));
+  // Nothing was bought to sell a service.
+  for (const id of services) costs.set(id, 0);
   return { documentId, costs, oversold };
 }
 
@@ -197,6 +217,7 @@ export async function postReturnDocument(
  * Holds only what is free there; returns how many pieces were actually held or let go.
  */
 export async function reserveStock(client: PoolClient, companyId: string, warehouseId: string, variantId: string, quantity: number): Promise<number> {
+  // A service has no balance row: stock_reserve finds nothing to hold and returns 0.
   if (quantity === 0) return 0;
   const result = await client.query<{ changed: string }>("select stock_reserve($1, $2, $3, $4) as changed", [
     companyId,

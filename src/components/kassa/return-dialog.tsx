@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, CheckCircle2, Clock, Loader2, Search, Undo2, WifiOff } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -32,7 +32,12 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ amount: number; refunded: number; queued: boolean } | null>(null);
+  // goods: something went back on the shelf; a return of services alone moves no stock.
+  const [done, setDone] = useState<{ amount: number; refunded: number; queued: boolean; goods: boolean } | null>(null);
+  const serviceIds = useMemo(
+    () => new Set(data.products.filter((product) => product.service).flatMap((product) => product.variants.map((variant) => variant.id))),
+    [data.products],
+  );
   // One id for this return: pressing twice, or sending again after a lost connection, does not return twice.
   const [returnId] = useState(newId);
   const record = till.returns.find((entry) => entry.id === returnId) ?? null;
@@ -93,6 +98,7 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
     if (!reason.trim()) return setError("Напишите причину возврата.");
     setBusy(true);
     setError(null);
+    const goodsBack = items.some(({ line }) => !serviceIds.has(line.variantId));
     const methodForMoney = money > 0 ? methodId : null;
     const draft: TillReturn = {
       id: returnId,
@@ -141,7 +147,7 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
             amount: answer.amount,
             refunded: answer.refunded,
           });
-          setDone({ amount: answer.amount, refunded: answer.refunded, queued: false });
+          setDone({ amount: answer.amount, refunded: answer.refunded, queued: false, goods: goodsBack });
           void till.sync();
           return;
         } catch (caught) {
@@ -151,7 +157,7 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
       }
       // Made without the system: it keeps the time and the money handed back.
       await till.addReturn({ ...draft, input: { ...draft.input, returnedAt: draft.returnedAt, refund: money } });
-      setDone({ amount, refunded: money, queued: true });
+      setDone({ amount, refunded: money, queued: true, goods: goodsBack });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Не получилось оформить возврат.");
     } finally {
@@ -176,7 +182,9 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
               <CheckCircle2 className="size-7" />
             </span>
             <DialogTitle className="text-xl font-semibold">Возврат по чеку {source?.number} оформлен</DialogTitle>
-            <DialogDescription className="text-sm text-muted-foreground">Товар снова на «{data.register.pointName}».</DialogDescription>
+            <DialogDescription className="text-sm text-muted-foreground">
+              {done.goods ? `Товар снова на «${data.register.pointName}».` : "Вернули услугу: остатки на складе не менялись."}
+            </DialogDescription>
             <div className="rounded-xl border bg-slate-50 p-4 text-sm">
               {done.refunded > 0 ? (
                 <p className="text-base">
@@ -212,7 +220,7 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
                 <Undo2 className="size-5" />
               </span>
               <div>
-                <DialogTitle className="text-lg font-semibold">Возврат товара</DialogTitle>
+                <DialogTitle className="text-lg font-semibold">Возврат по чеку</DialogTitle>
                 <DialogDescription className="text-sm text-muted-foreground">По номеру чека: {data.register.code}-0015 или просто 15 для этой кассы.</DialogDescription>
               </div>
             </div>
@@ -249,7 +257,7 @@ export function ReturnDialog({ till, initialNumber, onClose }: { till: Till; ini
                             {line.label ? `, ${line.label}` : ""}
                           </b>
                           <small className="text-xs text-muted-foreground">
-                            куплено {qty(line.quantity)}
+                            {serviceIds.has(line.variantId) ? "услуга · " : ""}куплено {qty(line.quantity)}
                             {line.returned > 0 ? `, уже вернули ${qty(line.returned)}` : ""} · {fmt(line.net / line.quantity)} {unit}/шт
                           </small>
                         </div>

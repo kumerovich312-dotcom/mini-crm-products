@@ -58,6 +58,8 @@ export interface Category {
   updated_at: string;
 }
 
+export type ProductKind = "goods" | "service";
+
 export interface Product {
   id: string;
   company_id: string;
@@ -67,6 +69,12 @@ export interface Product {
   price: number;
   stock: number;
   status: ProductStatus;
+  /** A service is sold like goods but has no stock, variants or barcode of its own. */
+  kind: ProductKind;
+  /** Services only: the cashier types the price at each sale. */
+  price_at_sale: boolean;
+  /** Services may be left out of the seller's percent; goods always count. */
+  in_sales_percent: boolean;
   /** For the list and the bot, up to 300 characters. */
   short_description: string | null;
   /** Full description in the short markup of modules/catalog/rich-text.ts. */

@@ -454,8 +454,9 @@ export function TillApp() {
         ...current,
         version: `${current.version.split("~")[0]}~local`,
         customers,
+        // A service has no stock to lower.
         products: current.products.map((product) =>
-          product.variants.some((variant) => sold.has(variant.id))
+          !product.service && product.variants.some((variant) => sold.has(variant.id))
             ? {
                 ...product,
                 variants: product.variants.map((variant) =>
@@ -510,7 +511,7 @@ export function TillApp() {
               ? current.customers.map((entry) => (entry.id === customerId ? { ...entry, debt: Math.max(0, money2(entry.debt - lowered)) } : entry))
               : current.customers,
           products: current.products.map((product) =>
-            product.variants.some((variant) => back.has(variant.id))
+            !product.service && product.variants.some((variant) => back.has(variant.id))
               ? {
                   ...product,
                   variants: product.variants.map((variant) =>

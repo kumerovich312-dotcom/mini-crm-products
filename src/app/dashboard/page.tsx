@@ -418,9 +418,14 @@ export default function DashboardPage() {
                         </td>
                         <td className="whitespace-nowrap px-3 py-3 text-right align-top sm:px-4 sm:text-left sm:align-middle">
                           {formatPrice(product.price)} KGS
-                          <span className="block text-xs text-muted-foreground sm:hidden">остаток {product.stock}</span>
+                          {/* A service has no stock: «услуга» instead of a zero that reads as "none left". */}
+                          <span className="block text-xs text-muted-foreground sm:hidden">
+                            {product.kind === "service" ? "услуга" : `остаток ${product.stock}`}
+                          </span>
                         </td>
-                        <td className="hidden px-4 py-3 sm:table-cell">{product.stock}</td>
+                        <td className="hidden px-4 py-3 sm:table-cell">
+                          {product.kind === "service" ? <span className="text-muted-foreground">услуга</span> : product.stock}
+                        </td>
                         <td className="hidden px-4 py-3 sm:table-cell">
                           <Badge className={cn("whitespace-nowrap", statusClass(product.status))}>{productStatusLabel(product.status)}</Badge>
                         </td>

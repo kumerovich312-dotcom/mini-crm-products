@@ -270,8 +270,11 @@ export function OrderForm({ data }: { data: OrderFormData }) {
                   {lines.map((line) => {
                     const here = line.stock.find((entry) => entry.warehouseId === warehouseId)?.free ?? 0;
                     const amount = num(line.quantity) * num(line.price) - num(line.discount || "0");
-                    const short = num(line.quantity) > here;
-                    const stockNote = (
+                    // A service has no stock: it cannot be short.
+                    const short = !line.isService && num(line.quantity) > here;
+                    const stockNote = line.isService ? (
+                      <span className="text-muted-foreground">{line.priceAtSale ? "услуга — цену укажите в строке" : "услуга — остатка нет"}</span>
+                    ) : (
                       <>
                         <StockHint stock={line.stock} warehouseId={warehouseId} />
                         {short ? <span className="mt-0.5 block font-medium text-red-600">на «{pointName}» не хватит</span> : null}
@@ -566,12 +569,18 @@ function GoodsSearch({ warehouseId, onPick }: { warehouseId: string; onPick: (hi
                   </b>
                   <span className="block truncate text-xs">
                     <span className="text-muted-foreground">{hit.sku} · </span>
-                    <StockHint stock={hit.stock} warehouseId={warehouseId} />
+                    {hit.isService ? (
+                      <span className="text-muted-foreground">{hit.priceAtSale ? "услуга · цена при продаже" : "услуга"}</span>
+                    ) : (
+                      <StockHint stock={hit.stock} warehouseId={warehouseId} />
+                    )}
                   </span>
                 </span>
                 <span className="text-right">
                   <b className="block tabular-nums">{money(hit.price)}</b>
-                  <span className={cn("text-xs", here > 0 ? "text-emerald-600" : "text-red-500")}>{here > 0 ? `здесь ${quantityText(here)}` : "здесь нет"}</span>
+                  {hit.isService ? null : (
+                    <span className={cn("text-xs", here > 0 ? "text-emerald-600" : "text-red-500")}>{here > 0 ? `здесь ${quantityText(here)}` : "здесь нет"}</span>
+                  )}
                 </span>
               </button>
             );

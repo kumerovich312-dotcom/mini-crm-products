@@ -50,6 +50,7 @@ import {
 } from "./logic";
 import { ParkedDialog } from "./parked-dialog";
 import { PayDialog, PayKindButtons, type PayKind, type PayResult } from "./pay-dialog";
+import { PriceDialog } from "./price-dialog";
 import { ReturnDialog } from "./return-dialog";
 import { ShiftDialog, ShiftScreen } from "./shift-screen";
 import { newId, type CartLine, type TillCustomerChoice, type TillSale } from "./store";
@@ -69,6 +70,8 @@ export function SaleScreen({ till }: { till: Till }) {
   const [view, setView] = useState<"sale" | "shift">("sale");
   const [returnFor, setReturnFor] = useState<string | null>(null);
   const [parkedOpen, setParkedOpen] = useState(false);
+  /** «Сколько взять за услугу?»: for a new line (product and variant) or for a line already in the receipt. */
+  const [priceAsk, setPriceAsk] = useState<{ name: string; start: number; product?: PosProduct; variant?: PosVariant; lineKey?: string } | null>(null);
   const [shiftAction, setShiftAction] = useState<"open" | "close" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [payStage, setPayStage] = useState<DisplayPay | null>(null);
@@ -183,10 +186,10 @@ export function SaleScreen({ till }: { till: Till }) {
 
   const focusSearch = useCallback(() => window.setTimeout(() => searchRef.current?.focus(), 0), []);
 
-  const addVariant = useCallback(
-    (product: PosProduct, variant: PosVariant) => {
+  const addLine = useCallback(
+    (product: PosProduct, variant: PosVariant, price: number) => {
       setLines((current) => {
-        const existing = current.find((line) => line.variantId === variant.id && line.price === variant.price);
+        const existing = current.find((line) => line.variantId === variant.id && line.price === price);
         if (existing) return current.map((line) => (line === existing ? { ...line, quantity: line.quantity + 1 } : line));
         return [
           ...current,
@@ -198,9 +201,11 @@ export function SaleScreen({ till }: { till: Till }) {
             label: variant.label,
             sku: variant.sku,
             image: product.image,
-            price: variant.price,
+            price,
             quantity: 1,
             discount: 0,
+            ...(product.service ? { service: true } : {}),
+            ...(product.priceAtSale ? { priceAtSale: true } : {}),
           },
         ];
       });
@@ -208,6 +213,19 @@ export function SaleScreen({ till }: { till: Till }) {
     },
     [focusSearch],
   );
+
+  /** A service whose price is typed at the sale asks for it first. */
+  const addVariant = useCallback(
+    (product: PosProduct, variant: PosVariant) => {
+      if (product.priceAtSale) return setPriceAsk({ name: product.name, start: variant.price, product, variant });
+      addLine(product, variant, variant.price);
+    },
+    [addLine],
+  );
+
+  const askLinePrice = (line: CartLine) => setPriceAsk({ name: line.name, start: line.price, lineKey: line.key });
+  const setLinePrice = (key: string, price: number) =>
+    setLines((current) => current.map((line) => (line.key === key ? { ...line, price, discount: Math.min(line.discount, money2(price * line.quantity)) } : line)));
 
   const setQuantity = (key: string, quantity: number) => {
     setLines((current) =>
@@ -371,6 +389,7 @@ export function SaleScreen({ till }: { till: Till }) {
                     emptyText="Сканируйте товар или найдите его по названию — он появится здесь."
                     onQuantity={setQuantity}
                     onDiscount={setLineDiscount}
+                    onPrice={askLinePrice}
                     onRemove={removeLine}
                   />
                   {lines.length > 0 ? (
@@ -385,6 +404,7 @@ export function SaleScreen({ till }: { till: Till }) {
                     products={data.products}
                     onQuantity={setQuantity}
                     onDiscount={setLineDiscount}
+                    onPrice={askLinePrice}
                     onRemove={removeLine}
                   />
                 </div>
@@ -404,7 +424,7 @@ export function SaleScreen({ till }: { till: Till }) {
               <CustomerBox customers={data.customers} value={customer} onChange={setCustomer} retailId={data.retailCustomerId} />
             </div>
             {catalogView !== "scan" ? (
-              <ReceiptLines lines={lines} point={point} products={data.products} cart={cart} onQuantity={setQuantity} onDiscount={setLineDiscount} onRemove={removeLine} />
+              <ReceiptLines lines={lines} point={point} products={data.products} cart={cart} onQuantity={setQuantity} onDiscount={setLineDiscount} onPrice={askLinePrice} onRemove={removeLine} />
             ) : null}
             {/* On a low screen (a 1366×768 laptop) the lines of the receipt need the room: tighter here. */}
             <div className={cn("space-y-2.5 px-4 pb-3.5 pt-3 [@media(max-height:800px)]:space-y-2 [@media(max-height:800px)]:pb-3 [@media(max-height:800px)]:pt-2.5", catalogView !== "scan" && "border-t")}>
@@ -519,6 +539,23 @@ export function SaleScreen({ till }: { till: Till }) {
         />
       ) : null}
       {returnFor !== null ? <ReturnDialog till={till} initialNumber={returnFor} onClose={() => setReturnFor(null)} /> : null}
+      {priceAsk ? (
+        <PriceDialog
+          name={priceAsk.name}
+          start={priceAsk.start}
+          unit={data.company.unit}
+          onClose={() => {
+            setPriceAsk(null);
+            focusSearch();
+          }}
+          onDone={(price) => {
+            if (priceAsk.lineKey) setLinePrice(priceAsk.lineKey, price);
+            else if (priceAsk.product && priceAsk.variant) addLine(priceAsk.product, priceAsk.variant, price);
+            setPriceAsk(null);
+            focusSearch();
+          }}
+        />
+      ) : null}
       <ParkedDialog
         open={parkedOpen}
         parked={till.parked}
@@ -788,7 +825,7 @@ function SearchBox({
                     <small className="text-xs text-muted-foreground">
                       {single && first.label ? `${first.label} · ` : ""}
                       {single ? first.sku : hit.product.sku}
-                      {single ? <StockNote variant={first} point={point} pointName={pointName} /> : null}
+                      {hit.product.service ? <span className="font-medium text-violet-700"> · услуга</span> : single ? <StockNote variant={first} point={point} pointName={pointName} /> : null}
                     </small>
                     {!single ? (
                       <div className="mt-2 flex flex-wrap gap-1.5">
@@ -818,9 +855,13 @@ function SearchBox({
                       </div>
                     ) : null}
                   </div>
-                  <b className="self-center whitespace-nowrap tabular-nums">
-                    {prices.length === 1 ? fmt(prices[0]) : `${fmt(Math.min(...prices))}–${fmt(Math.max(...prices))}`}
-                  </b>
+                  {hit.product.priceAtSale ? (
+                    <span className="self-center whitespace-nowrap text-xs font-medium text-muted-foreground">цена при продаже</span>
+                  ) : (
+                    <b className="self-center whitespace-nowrap tabular-nums">
+                      {prices.length === 1 ? fmt(prices[0]) : `${fmt(Math.min(...prices))}–${fmt(Math.max(...prices))}`}
+                    </b>
+                  )}
                 </div>
               );
             })
@@ -834,6 +875,11 @@ function SearchBox({
       ) : null}
     </div>
   );
+}
+
+/** «услуга» before the details of a receipt line. */
+function ServiceTag() {
+  return <span className="mr-1.5 rounded bg-violet-50 px-1.5 py-0.5 text-[11px] font-medium text-violet-700">услуга</span>;
 }
 
 function StockNote({ variant, point, pointName }: { variant: PosVariant; point: string; pointName: (id: string) => string }) {
@@ -868,6 +914,7 @@ function CartTable({
   products,
   onQuantity,
   onDiscount,
+  onPrice,
   onRemove,
 }: {
   lines: CartLine[];
@@ -876,6 +923,8 @@ function CartTable({
   products: PosProduct[];
   onQuantity: (key: string, quantity: number) => void;
   onDiscount: (key: string, discount: number) => void;
+  /** A line whose price the cashier typed: type it again. */
+  onPrice: (line: CartLine) => void;
   onRemove: (key: string) => void;
 }) {
   const variants = useMemo(() => new Map(products.flatMap((product) => product.variants.map((variant) => [variant.id, variant] as const))), [products]);
@@ -912,7 +961,8 @@ function CartTable({
         <tbody>
           {lines.map((line) => {
             const variant = variants.get(line.variantId);
-            const left = variant ? freeAt(variant, point) - (inCart.get(line.variantId) ?? 0) : null;
+            // A service has no stock behind it: nothing to warn about.
+            const left = variant && !line.service ? freeAt(variant, point) - (inCart.get(line.variantId) ?? 0) : null;
             return (
               <tr key={line.key} className="border-b last:border-b-0">
                 <td className="px-4 py-3">
@@ -921,6 +971,7 @@ function CartTable({
                     <div className="min-w-0">
                       <b className="block truncate font-medium">{line.name}</b>
                       <small className="text-xs text-muted-foreground">
+                        {line.service ? <ServiceTag /> : null}
                         {line.label ? `${line.label} · ` : ""}
                         {line.sku}
                       </small>
@@ -943,7 +994,15 @@ function CartTable({
                     </small>
                   ) : null}
                 </td>
-                <td className="px-2 py-3 text-right tabular-nums">{fmt(line.price)}</td>
+                <td className="px-2 py-3 text-right tabular-nums">
+                  {line.priceAtSale ? (
+                    <button type="button" title="Изменить цену услуги" className="rounded border-b border-dashed border-primary/60 text-primary hover:bg-blue-50" onClick={() => onPrice(line)}>
+                      {fmt(line.price)}
+                    </button>
+                  ) : (
+                    fmt(line.price)
+                  )}
+                </td>
                 <td className="px-2 py-3 text-right">
                   <DiscountCell line={line} onChange={(value) => onDiscount(line.key, value)} />
                 </td>
@@ -977,6 +1036,7 @@ function ReceiptLines({
   emptyText = "Нажмите на товар слева или сканируйте штрих-код.",
   onQuantity,
   onDiscount,
+  onPrice,
   onRemove,
 }: {
   lines: CartLine[];
@@ -987,6 +1047,7 @@ function ReceiptLines({
   emptyText?: string;
   onQuantity: (key: string, quantity: number) => void;
   onDiscount: (key: string, discount: number) => void;
+  onPrice: (line: CartLine) => void;
   onRemove: (key: string) => void;
 }) {
   const variants = useMemo(() => new Map(products.flatMap((product) => product.variants.map((variant) => [variant.id, variant] as const))), [products]);
@@ -1012,12 +1073,13 @@ function ReceiptLines({
     <div ref={listRef} className="max-h-[50vh] min-h-[120px] flex-1 overflow-y-auto px-4 py-1 till:max-h-none">
       {lines.map((line) => {
         const variant = variants.get(line.variantId);
-        const left = variant ? freeAt(variant, point) - (cart.get(line.variantId) ?? 0) : null;
+        const left = variant && !line.service ? freeAt(variant, point) - (cart.get(line.variantId) ?? 0) : null;
         return (
           <div key={line.key} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 border-b py-2.5 last:border-b-0 [@media(max-height:800px)]:gap-y-1 [@media(max-height:800px)]:py-2">
             <div className="min-w-0">
               <b className="block truncate text-sm font-medium">{line.name}</b>
               <small className="text-xs text-muted-foreground">
+                {line.service ? <ServiceTag /> : null}
                 {line.label ? `${line.label} · ` : ""}
                 {fmt(line.price)} × {qty(line.quantity)}
               </small>
@@ -1037,6 +1099,11 @@ function ReceiptLines({
                 </button>
               </div>
               <LineDiscount line={line} onChange={(value) => onDiscount(line.key, value)} />
+              {line.priceAtSale ? (
+                <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => onPrice(line)}>
+                  цена
+                </button>
+              ) : null}
               {left !== null && left <= 0 ? (
                 <small className={cn("truncate text-[11px]", left === 0 ? "font-medium text-amber-700" : "font-semibold text-red-600")}>
                   {left === 0 ? "последняя на точке" : `на точке не хватает ${qty(-left)}`}

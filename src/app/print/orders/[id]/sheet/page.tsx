@@ -45,7 +45,10 @@ export default async function OrderPickSheetPage({ params }: { params: Promise<{
   }
   if (order.status === "cancelled") return <PrintError text={`Заказ № ${order.number} отменён — собирать нечего.`} back={back} />;
 
-  const pieces = order.items.reduce((total, item) => total + item.quantity, 0);
+  // Services are not on a shelf: they are named under the table, not picked.
+  const goods = order.items.filter((item) => !item.isService);
+  const services = order.items.filter((item) => item.isService);
+  const pieces = goods.reduce((total, item) => total + item.quantity, 0);
   const delivery = order.delivery ? DELIVERY_LABELS[order.delivery] : "—";
   const meta: Array<[string, React.ReactNode]> = [
     ["Точка", order.pointName],
@@ -91,14 +94,14 @@ export default async function OrderPickSheetPage({ params }: { params: Promise<{
           </tr>
         </thead>
         <tbody>
-          {order.items.length === 0 ? (
+          {goods.length === 0 ? (
             <tr>
               <td colSpan={6} className="py-4 text-center text-slate-500">
                 В заказе нет товаров.
               </td>
             </tr>
           ) : null}
-          {order.items.map((item, index) => (
+          {goods.map((item, index) => (
             <tr key={item.id}>
               <td className="text-slate-500">{index + 1}</td>
               <td>{item.name}</td>
@@ -115,8 +118,13 @@ export default async function OrderPickSheetPage({ params }: { params: Promise<{
         </tbody>
       </table>
       <p className="mt-2 text-right text-[12px] text-slate-600">
-        Всего: {order.items.length} поз. · {quantityFormat.format(pieces)} шт.
+        Всего: {goods.length} поз. · {quantityFormat.format(pieces)} шт.
       </p>
+      {services.length > 0 ? (
+        <p className="mt-1 text-[12px] text-slate-600">
+          Услуги в заказе (собирать не нужно): {services.map((item) => `${item.name} × ${quantityFormat.format(item.quantity)}`).join(", ")}.
+        </p>
+      ) : null}
       <PrintSignatures left="Собрал (ФИО, подпись)" right="Проверил (ФИО, подпись)" />
     </PrintPage>
   );

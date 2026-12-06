@@ -68,6 +68,10 @@ export type CartLine = {
   quantity: number;
   /** Discount on the line, in money. */
   discount: number;
+  /** A service: no stock behind the line. */
+  service?: boolean;
+  /** The cashier typed the price and may change it. */
+  priceAtSale?: boolean;
 };
 
 export type TillCustomerChoice =

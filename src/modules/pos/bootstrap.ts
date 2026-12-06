@@ -68,9 +68,12 @@ export async function buildBootstrap(device: DeviceContext): Promise<PosBootstra
       sku: string;
       barcode: string | null;
       price: string;
+      service: boolean;
+      price_at_sale: boolean;
     }>(
       `select p.id as product_id, p.name, p.sku as product_sku, cat.id as category_id, cat.name as category, ${PHOTO_SQL("p")} as image,
-              v.id as variant_id, v.options, v.sku, v.barcode, coalesce(v.price, p.price) as price
+              v.id as variant_id, v.options, v.sku, v.barcode, coalesce(v.price, p.price) as price,
+              p.kind = 'service' as service, p.price_at_sale
        from products p
        join product_variants v on v.product_id = p.id and v.company_id = p.company_id
        left join categories cat on cat.id = p.category_id and cat.company_id = p.company_id
@@ -119,8 +122,12 @@ export async function buildBootstrap(device: DeviceContext): Promise<PosBootstra
   for (const row of rows.rows) {
     if (!current || current.id !== row.product_id) {
       current = { id: row.product_id, name: row.name, sku: row.product_sku, image: row.image, categoryId: row.category_id, search: "", variants: [] };
+      if (row.service) {
+        current.service = true;
+        if (row.price_at_sale) current.priceAtSale = true;
+      }
       products.push(current);
-      current.search = [row.name, row.product_sku, row.category ?? ""].join(" ");
+      current.search = [row.name, row.product_sku, row.category ?? "", row.service ? "услуга" : ""].join(" ");
     }
     const label = variantLabel(row.options ?? {}, axes);
     current.variants.push({ id: row.variant_id, label, sku: row.sku, barcode: row.barcode, price: Number(row.price), stock: stockByVariant.get(row.variant_id) ?? {} });

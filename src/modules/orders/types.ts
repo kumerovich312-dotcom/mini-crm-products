@@ -107,6 +107,8 @@ export type OrderItemView = {
   returned: number;
   /** Free at the order's point now (on hand − held for orders); null after the goods left. */
   free: number | null;
+  /** A service: nothing is held for it and nothing can be short. */
+  isService: boolean;
 };
 
 export type OrderPaymentView = {
@@ -213,6 +215,10 @@ export type OrderVariantHit = {
   image: string | null;
   /** Free (on hand − held) at each point. */
   stock: Array<{ warehouseId: string; name: string; free: number }>;
+  /** A service: no stock, sold at any point in any quantity. */
+  isService: boolean;
+  /** A service whose price is named at each sale: the price of the card is only a start. */
+  priceAtSale: boolean;
 };
 
 export type OrderFormData = {

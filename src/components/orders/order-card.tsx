@@ -533,7 +533,8 @@ function ItemsCard({ order, unit, canReturn, onReturn }: { order: OrderView; uni
           </thead>
           <tbody>
             {order.items.map((item) => {
-              const short = holding ? Math.max(0, item.quantity - item.reserved) : 0;
+              // Nothing is held for a service, so nothing of it is missing.
+              const short = holding && !item.isService ? Math.max(0, item.quantity - item.reserved) : 0;
               return (
                 <tr key={item.id} className="border-b last:border-b-0">
                   <td className="px-4 py-2.5">
@@ -545,7 +546,7 @@ function ItemsCard({ order, unit, canReturn, onReturn }: { order: OrderView; uni
                         <span className="size-10 shrink-0 rounded-md border bg-slate-50" />
                       )}
                       <div className="min-w-0">
-                        <Link href={`/dashboard/products/${item.productId}`} className="font-medium [overflow-wrap:anywhere] hover:text-primary">
+                        <Link href={`/dashboard/products/${item.productId}/edit`} className="font-medium [overflow-wrap:anywhere] hover:text-primary">
                           {item.name}
                         </Link>
                         <div className="whitespace-nowrap text-xs tabular-nums sm:hidden">
@@ -555,7 +556,8 @@ function ItemsCard({ order, unit, canReturn, onReturn }: { order: OrderView; uni
                         <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                           {item.variantLabel ? <span>{item.variantLabel}</span> : null}
                           {item.sku ? <span>{item.sku}</span> : null}
-                          {holding && short === 0 ? (
+                          {item.isService ? <span className="rounded bg-violet-50 px-1 font-medium text-violet-700">услуга</span> : null}
+                          {holding && short === 0 && !item.isService ? (
                             <span className="inline-flex items-center gap-0.5 rounded bg-blue-50 px-1 font-medium text-blue-700">
                               <Lock className="size-3" />в резерве
                             </span>

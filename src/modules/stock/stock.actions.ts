@@ -22,10 +22,11 @@ import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { recordAudit } from "@/server/audit";
 import { ActionError, requirePermission } from "@/server/context";
 import { has } from "@/server/permissions";
-import type { Category, VariantOptions } from "@/types/database";
+import type { Category, ProductKind, VariantOptions } from "@/types/database";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AVAILABILITY: StockAvailability[] = ["all", "in", "low", "out"];
+const SERVICE_HAS_NO_STOCK = "У услуги нет остатка: её не приходуют и не списывают.";
 
 export type StockPageInput = {
   query?: string | null;
@@ -135,7 +136,8 @@ export async function loadProductStock(productId: string): Promise<ActionResult<
     if (typeof productId !== "string" || !UUID_PATTERN.test(productId)) throw new ActionError("Товар не найден.", 404);
     const canSeeCost = has(context, "stock.cost");
     const pool = getPool();
-    const [variants, balances, recent, warehouses, axes, company, minimums] = await Promise.all([
+    const [product, variants, balances, recent, warehouses, axes, company, minimums] = await Promise.all([
+      pool.query<{ kind: ProductKind }>("select kind from products where company_id = $1 and id = $2", [context.companyId, productId]),
       pool.query<{ id: string; options: VariantOptions; sku: string; is_active: boolean }>(
         `select id, options, sku, is_active from product_variants
          where company_id = $1 and product_id = $2 order by sort_order, sku`,
@@ -179,6 +181,20 @@ export async function loadProductStock(productId: string): Promise<ActionResult<
       listMinimums(context.companyId, [productId]),
     ]);
     if (variants.rows.length === 0) throw new ActionError("Товар не найден.", 404);
+    // A service has no stock: nothing by point, nothing to fix, no minimum.
+    if (product.rows[0]?.kind === "service") {
+      return {
+        warehouses: [],
+        variants: [],
+        avgCost: null,
+        currency: company.currency,
+        recent: [],
+        canAdjust: false,
+        canDraft: false,
+        canSeeCost,
+        canSetMin: false,
+      };
+    }
 
     let value = 0;
     let known = 0;
@@ -255,8 +271,8 @@ export async function setStockMinimum(input: {
     if (text !== "" && min === null) throw new ActionError("Минимум — число 0 или больше, до 3 знаков после запятой.");
 
     return withTransaction(async (client) => {
-      const variant = await client.query<{ product_id: string; product_name: string; options: VariantOptions; sku: string }>(
-        `select v.product_id, p.name as product_name, v.options, v.sku
+      const variant = await client.query<{ product_id: string; product_name: string; options: VariantOptions; sku: string; kind: ProductKind }>(
+        `select v.product_id, p.name as product_name, v.options, v.sku, p.kind
          from product_variants v join products p on p.id = v.product_id and p.company_id = v.company_id
          where v.company_id = $1 and v.id = $2
          for update of v`,
@@ -264,6 +280,8 @@ export async function setStockMinimum(input: {
       );
       const row = variant.rows[0];
       if (!row) throw new ActionError("Товар не найден.", 404);
+      // A minimum left from the time the service was goods can still be cleared.
+      if (row.kind === "service" && min !== null) throw new ActionError(SERVICE_HAS_NO_STOCK);
       const current = await client.query<{ quantity: number }>(
         "select quantity from stock_minimums where company_id = $1 and variant_id = $2",
         [context.companyId, input.variantId],
@@ -331,13 +349,14 @@ export async function adjustVariantStock(input: AdjustStockInput): Promise<Actio
       if (own?.only && own.warehouseId !== point.id) {
         throw new ActionError(`Вы работаете только со своей точкой «${own.warehouseName}».`, 403);
       }
-      const variant = await client.query<{ product_name: string; options: VariantOptions; sku: string }>(
-        `select p.name as product_name, v.options, v.sku
+      const variant = await client.query<{ product_name: string; options: VariantOptions; sku: string; kind: ProductKind }>(
+        `select p.name as product_name, v.options, v.sku, p.kind
          from product_variants v join products p on p.id = v.product_id and p.company_id = v.company_id
          where v.company_id = $1 and v.id = $2`,
         [context.companyId, input.variantId],
       );
       if (!variant.rows[0]) throw new ActionError("Товар не найден.", 404);
+      if (variant.rows[0].kind === "service") throw new ActionError(SERVICE_HAS_NO_STOCK);
       const balance = await client.query<{ quantity: string }>(
         "select quantity from stock_balances where company_id = $1 and warehouse_id = $2 and variant_id = $3 for update",
         [context.companyId, point.id, input.variantId],

@@ -2,20 +2,28 @@ import { getPool } from "@/lib/db/pool";
 import { searchProductIds, type ProductFieldFilter } from "@/modules/catalog/product-search";
 import { renderRichText, richTextToPlain } from "@/modules/catalog/rich-text";
 import { variantLabel } from "@/modules/catalog/variant-helpers";
-import type { CustomFieldType, MediaType, VariantOptions } from "@/types/database";
+import type { CustomFieldType, MediaType, ProductKind, VariantOptions } from "@/types/database";
 
 // Read-only product catalog for the external AI bot (/api/public/products).
-// Only active products that are visible in the API and in stock are exposed.
+// Only active products that are visible in the API are exposed: goods in stock, and services
+// (delivery, installation, repair), which have no stock and are always available.
 
 export type PublicProduct = {
   id: string;
   sku: string;
   name: string;
+  /** "service": sold like goods, but has no stock, variants or barcode. */
+  kind: ProductKind;
   category: { id: string; name: string; code: string } | null;
   price: number;
+  /** Services only. true: the price is named at the sale; `price` is then a hint (may be 0), not a price to quote. */
+  price_at_sale: boolean;
   /** Crossed-out price, only while above the price; null for none. */
   old_price: number | null;
-  stock: number;
+  /** Pieces in stock; null for a service — it has no quantity. */
+  stock: number | null;
+  /** Can be sold now: goods in stock, or a service. */
+  available: boolean;
   status: string;
   /** Page address on the shop's site. */
   slug: string;
@@ -37,7 +45,7 @@ export type PublicProduct = {
     thumbnail_url: string | null;
     option: Record<string, string> | null;
   }>;
-  /** EAN-13 / EAN-8 / UPC-A of a product without variants; null when the variants have their own. */
+  /** EAN-13 / EAN-8 / UPC-A of a product without variants; null when the variants have their own, and for a service. */
   barcode: string | null;
   /** Sizes, colours…: on sale variants only; empty for a product without variants. */
   variants: PublicVariant[];
@@ -91,6 +99,8 @@ type ProductRow = {
   compare_at_price: number | null;
   stock: number;
   status: string;
+  kind: ProductKind;
+  price_at_sale: boolean;
   slug: string;
   short_description: string | null;
   description: string | null;
@@ -101,11 +111,12 @@ type ProductRow = {
 };
 
 const PRODUCT_COLUMNS = `
-  p.id, p.sku, p.name, p.price, p.compare_at_price, p.stock, p.status, p.slug, p.short_description,
-  p.description, p.keywords,
+  p.id, p.sku, p.name, p.price, p.compare_at_price, p.stock, p.status, p.kind, p.price_at_sale, p.slug,
+  p.short_description, p.description, p.keywords,
   c.id as category_id, c.name as category_name, c.code as category_code`;
 
-const VISIBLE = `p.company_id = $1 and p.status = 'active' and p.is_visible_in_api and p.stock > 0`;
+// The same rule as `publicOnly` of the search: a service has no stock and is shown without it.
+const VISIBLE = `p.company_id = $1 and p.status = 'active' and p.is_visible_in_api and (p.stock > 0 or p.kind = 'service')`;
 
 /** Media URLs are stored relative (/media/...); the external bot needs absolute ones. */
 function absoluteUrl(url: string | null) {
@@ -178,6 +189,7 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
   return rows.map((row) => {
     const own = variants.rows.filter((variant) => variant.product_id === row.id);
     const simple = own.find((variant) => Object.keys(variant.options).length === 0);
+    const isService = row.kind === "service";
     const customFields: PublicProduct["custom_fields"] = {};
     for (const value of values.rows) {
       if (value.product_id !== row.id) continue;
@@ -193,10 +205,14 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
       id: row.id,
       sku: row.sku,
       name: row.name,
+      kind: row.kind,
       category: row.category_id ? { id: row.category_id, name: row.category_name ?? "", code: row.category_code ?? "" } : null,
       price: row.price,
+      price_at_sale: row.price_at_sale,
       old_price: row.compare_at_price !== null && row.compare_at_price > row.price ? row.compare_at_price : null,
-      stock: row.stock,
+      // A service's 0 would read as "out of stock": it has no quantity at all.
+      stock: isService ? null : row.stock,
+      available: isService || row.stock > 0,
       status: row.status,
       slug: row.slug,
       short_description: row.short_description,
@@ -212,7 +228,8 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
           thumbnail_url: absoluteUrl(item.thumbnail_url),
           option: item.option_key && item.option_value ? { [item.option_key]: item.option_value } : null,
         })),
-      barcode: simple?.barcode ?? null,
+      // The code the database gave a service's variant is not shown anywhere.
+      barcode: isService ? null : (simple?.barcode ?? null),
       variants: own
         .filter((variant) => Object.keys(variant.options).length > 0)
         .map((variant) => ({
@@ -229,7 +246,7 @@ async function attachDetails(companyId: string, rows: ProductRow[]): Promise<Pub
   });
 }
 
-/** Products the bot may offer: active, shown to the API, in stock; the best matches first. */
+/** Products the bot may offer: active, shown to the API, in stock (or a service); the best matches first. */
 export async function findPublicProducts(companyId: string, filters: PublicProductFilters): Promise<PublicProductSearch> {
   if (filters.categoryId && !isUuid(filters.categoryId)) return { products: [], partial: false };
 

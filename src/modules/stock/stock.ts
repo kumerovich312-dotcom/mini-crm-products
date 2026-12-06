@@ -28,6 +28,8 @@ export async function listStockGrid(
     {
       query: filters.query || null,
       categoryId: filters.categoryId || null,
+      // A service has no stock: it is not a row of «Остатки».
+      kind: "goods",
       stock: STOCK_FILTER[filters.availability ?? "all"],
     },
     { limit: STOCK_PAGE_SIZE, offset: Math.max(0, page - 1) * STOCK_PAGE_SIZE, order: "name" },
@@ -151,7 +153,8 @@ export async function stockTotals(companyId: string, withCost: boolean): Promise
        (select count(*)::int from products p where p.company_id = $1 and stock_product_is_low(p.company_id, p.id, p.stock)) as low,
        (select count(*)::int from product_variants v
         join products p on p.id = v.product_id and p.company_id = v.company_id
-        where v.company_id = $1 and v.stock <= 0 and v.is_active and p.status <> 'draft') as out`,
+        -- A service is at 0 for ever: that is not «нет в наличии».
+        where v.company_id = $1 and v.stock <= 0 and v.is_active and p.status <> 'draft' and p.kind = 'goods') as out`,
     [companyId],
   );
   const row = result.rows[0];

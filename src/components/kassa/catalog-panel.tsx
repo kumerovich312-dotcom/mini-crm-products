@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
-import { ChevronRight, Folder, LayoutGrid, List, PackageSearch, Plus, ScanBarcode, type LucideIcon } from "lucide-react";
+import { ChevronRight, ConciergeBell, Folder, LayoutGrid, List, PackageSearch, Plus, ScanBarcode, type LucideIcon } from "lucide-react";
 
 import { PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
@@ -103,6 +103,9 @@ function chainOf(product: PosProduct, tree: Tree): string[] {
   return pathOf(product.categoryId, tree).map((category) => category.id);
 }
 
+/** The chip «Услуги»: every service, whatever its category. */
+const SERVICES = "__services";
+
 const stockOf = (product: PosProduct, point: string) => ({
   here: product.variants.reduce((sum, variant) => sum + Math.max(0, freeAt(variant, point)), 0),
   elsewhere: product.variants.reduce((sum, variant) => sum + freeElsewhere(variant, point), 0),
@@ -116,6 +119,7 @@ function pastel(name: string) {
 }
 
 function priceText(product: PosProduct) {
+  if (product.priceAtSale) return "цена при продаже";
   const prices = product.variants.map((variant) => variant.price);
   const low = Math.min(...prices);
   return low === Math.max(...prices) ? fmt(low) : `от ${fmt(low)}`;
@@ -153,12 +157,14 @@ export function CatalogPanel({
 
   // A category deleted in the system while it was open: back to all goods.
   useEffect(() => {
-    if (selected && selected !== NONE && !tree.byId.has(selected)) setSelected(null);
+    if (selected && selected !== NONE && selected !== SERVICES && !tree.byId.has(selected)) setSelected(null);
   }, [selected, tree]);
   useEffect(() => setLimit(PAGE), [selected, inStock, view]);
 
   const chains = useMemo(() => new Map(products.map((product) => [product.id, chainOf(product, tree)])), [products, tree]);
-  const visible = useMemo(() => (inStock ? products.filter((product) => stockOf(product, point).here > 0) : products), [inStock, point, products]);
+  // A service is always there to sell: «Только в наличии» keeps it.
+  const visible = useMemo(() => (inStock ? products.filter((product) => product.service || stockOf(product, point).here > 0) : products), [inStock, point, products]);
+  const serviceCount = useMemo(() => visible.filter((product) => product.service).length, [visible]);
   const counts = useMemo(() => {
     const map = new Map<string, number>();
     for (const product of visible) for (const id of chains.get(product.id) ?? []) map.set(id, (map.get(id) ?? 0) + 1);
@@ -178,7 +184,7 @@ export function CatalogPanel({
   const tileProps = { point, cart, productCount, onAdd };
   const stockBox = <StockCheck checked={inStock} onChange={toggleStock} />;
 
-  if (view === "cats" && tree.byId.size > 0) {
+  if (view === "cats" && tree.byId.size > 0 && selected !== SERVICES) {
     const path = selected && selected !== NONE ? pathOf(selected, tree) : [];
     const subs = selected === NONE ? [] : (tree.children.get(selected) ?? []).filter((category) => (counts.get(category.id) ?? 0) > 0);
     const own = selected === null ? [] : visible.filter((product) => (chains.get(product.id) ?? [])[(chains.get(product.id) ?? []).length - 1] === selected);
@@ -233,13 +239,18 @@ export function CatalogPanel({
     );
   }
 
-  const shown = selected === null ? visible : visible.filter((product) => (chains.get(product.id) ?? []).includes(selected));
+  const shown =
+    selected === null
+      ? visible
+      : selected === SERVICES
+        ? visible.filter((product) => product.service)
+        : visible.filter((product) => (chains.get(product.id) ?? []).includes(selected));
   const tops = (tree.children.get(null) ?? []).filter((category) => (counts.get(category.id) ?? 0) > 0);
-  const current = selected && selected !== NONE ? tree.byId.get(selected) : undefined;
+  const current = selected && selected !== NONE && selected !== SERVICES ? tree.byId.get(selected) : undefined;
   // The second row: what is inside the chosen category (or next to it, when it has nothing inside).
   const anchor = current && (tree.children.get(current.id)?.length ?? 0) > 0 ? current : current?.parentId ? tree.byId.get(current.parentId) : undefined;
   const subs = anchor ? (tree.children.get(anchor.id) ?? []).filter((category) => (counts.get(category.id) ?? 0) > 0) : [];
-  const top = pathOf(selected === NONE ? null : selected, tree)[0]?.id ?? selected;
+  const top = pathOf(selected === NONE || selected === SERVICES ? null : selected, tree)[0]?.id ?? selected;
 
   return (
     <div className="flex flex-col gap-2.5 till:min-h-0 till:flex-1">
@@ -256,6 +267,11 @@ export function CatalogPanel({
           {(counts.get(NONE) ?? 0) > 0 && tops.length > 0 ? (
             <Chip active={selected === NONE} count={counts.get(NONE) ?? 0} onClick={() => setSelected(NONE)}>
               Без категории
+            </Chip>
+          ) : null}
+          {serviceCount > 0 ? (
+            <Chip service active={selected === SERVICES} count={serviceCount} onClick={() => setSelected(SERVICES)}>
+              Услуги
             </Chip>
           ) : null}
         </div>
@@ -319,7 +335,22 @@ function StockCheck({ checked, onChange }: { checked: boolean; onChange: (value:
   );
 }
 
-function Chip({ active, count, small, onClick, children }: { active: boolean; count: number; small?: boolean; onClick: () => void; children: React.ReactNode }) {
+function Chip({
+  active,
+  count,
+  small,
+  service,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  count: number;
+  small?: boolean;
+  /** «Услуги»: violet, apart from the categories. */
+  service?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
   return (
     <button
       type="button"
@@ -327,11 +358,17 @@ function Chip({ active, count, small, onClick, children }: { active: boolean; co
       className={cn(
         "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border font-medium transition-colors",
         small ? "h-8 px-3 text-[13px]" : "h-[34px] px-3.5 text-sm",
-        active ? "border-primary bg-primary text-white" : "bg-white hover:bg-slate-50",
+        active
+          ? service
+            ? "border-violet-600 bg-violet-600 text-white"
+            : "border-primary bg-primary text-white"
+          : service
+            ? "border-violet-200 bg-white text-violet-700 hover:bg-violet-50"
+            : "bg-white hover:bg-slate-50",
       )}
     >
       {children}
-      <small className={cn("text-xs", active ? "text-blue-100" : "text-slate-400")}>{count}</small>
+      <small className={cn("text-xs", active ? (service ? "text-violet-100" : "text-blue-100") : service ? "text-violet-400" : "text-slate-400")}>{count}</small>
     </button>
   );
 }
@@ -378,6 +415,7 @@ function Tiles({ products, ...props }: TileProps & { products: PosProduct[] }) {
 
 function StockText({ product, point }: { product: PosProduct; point: string }) {
   const { here, elsewhere } = stockOf(product, point);
+  if (product.service) return <span className="whitespace-nowrap text-xs font-medium text-violet-700">услуга</span>;
   if (here > 0) return <span className={cn("whitespace-nowrap text-xs font-medium", here <= 3 ? "text-amber-700" : "text-emerald-600")}>{qty(here)} шт</span>;
   if (elsewhere > 0)
     return (
@@ -392,6 +430,10 @@ function Picture({ product, className }: { product: PosProduct; className: strin
   return product.image ? (
     // eslint-disable-next-line @next/next/no-img-element
     <img src={product.image} alt="" loading="lazy" className={cn("object-cover", className)} />
+  ) : product.service ? (
+    <span className={cn("flex items-center justify-center bg-violet-50 text-violet-500", className)}>
+      <ConciergeBell className="size-[1.25em]" />
+    </span>
   ) : (
     <span className={cn("flex items-center justify-center font-bold text-slate-900/30", pastel(product.name), className)}>{initialsOf(product.name)}</span>
   );
@@ -410,7 +452,7 @@ function ProductTile({ product, point, cart, productCount, onAdd }: TileProps & 
         onClick={() => (multi ? setOpen(!open) : onAdd(product, product.variants[0]))}
         className={cn(
           "relative flex flex-col overflow-hidden rounded-[14px] border bg-white text-left shadow-sm transition hover:border-primary/50 hover:shadow-md active:scale-[0.98]",
-          here <= 0 && elsewhere <= 0 && "opacity-60",
+          !product.service && here <= 0 && elsewhere <= 0 && "opacity-60",
           inCart > 0 && "border-primary/60",
           open && "border-primary ring-2 ring-blue-100",
         )}
@@ -418,6 +460,7 @@ function ProductTile({ product, point, cart, productCount, onAdd }: TileProps & 
         <span className="relative block h-[104px]">
           <Picture product={product} className="size-full text-2xl" />
           {sizes ? <span className="absolute left-2 top-2 max-w-[70%] truncate rounded-md bg-white/90 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">{sizes}</span> : null}
+          {product.priceAtSale ? <span className="absolute left-2 top-2 rounded-md bg-white/90 px-1.5 py-0.5 text-[11px] font-semibold text-violet-700">услуга</span> : null}
           {inCart > 0 ? (
             <span className="absolute right-2 top-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-bold text-white shadow-[0_2px_6px_rgba(37,99,235,.35)]">
               {qty(inCart)}
@@ -427,8 +470,9 @@ function ProductTile({ product, point, cart, productCount, onAdd }: TileProps & 
         <span className="flex flex-1 flex-col gap-1 px-2.5 pb-2.5 pt-2">
           <span className="line-clamp-2 h-[35px] text-[13.5px] font-medium leading-[1.3]">{product.name}</span>
           <span className="mt-auto flex items-baseline justify-between gap-1.5">
-            <b className="whitespace-nowrap text-[15px] tabular-nums">{priceText(product)}</b>
-            <StockText product={product} point={point} />
+            <b className={cn("whitespace-nowrap tabular-nums", product.priceAtSale ? "text-xs font-semibold text-muted-foreground" : "text-[15px]")}>{priceText(product)}</b>
+            {/* «цена при продаже» takes the row: the tag is on the picture then. */}
+            {product.priceAtSale ? null : <StockText product={product} point={point} />}
           </span>
         </span>
       </button>
@@ -449,7 +493,7 @@ function ListRow({ product, point, cart, productCount, onAdd }: TileProps & { pr
         className={cn(
           "grid min-h-[58px] items-center gap-3 border-b px-3 py-2 last:border-b-0",
           LIST_COLUMNS,
-          here <= 0 && elsewhere <= 0 && "opacity-60",
+          !product.service && here <= 0 && elsewhere <= 0 && "opacity-60",
           open && "bg-blue-50/60",
         )}
       >
@@ -500,7 +544,7 @@ function ListRow({ product, point, cart, productCount, onAdd }: TileProps & { pr
         <span className="hidden text-right [@container(min-width:700px)]:block">
           <StockText product={product} point={point} />
         </span>
-        <b className="whitespace-nowrap text-right tabular-nums">{priceText(product)}</b>
+        <b className={cn("text-right tabular-nums", product.priceAtSale ? "text-[11px] font-semibold leading-tight text-muted-foreground" : "whitespace-nowrap")}>{priceText(product)}</b>
         <button type="button" onClick={pick} aria-label="В чек" className="flex size-9 items-center justify-center rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100">
           <Plus className="size-4" />
         </button>

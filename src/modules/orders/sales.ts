@@ -238,10 +238,12 @@ export async function postShopSale(
   const orderId = order.rows[0].id;
 
   await client.query(
-    `insert into order_items (company_id, order_id, variant_id, name, variant_label, sku, quantity, price, discount, amount, sort_order)
-     select $1, $2, i.variant_id, i.name, i.label, i.sku, i.quantity, i.price, i.discount, i.amount, i.position
-     from unnest($3::uuid[], $4::text[], $5::text[], $6::text[], $7::numeric[], $8::numeric[], $9::numeric[], $10::numeric[])
-       with ordinality as i(variant_id, name, label, sku, quantity, price, discount, amount, position)`,
+    `insert into order_items (company_id, order_id, variant_id, name, variant_label, sku, quantity, price, discount, amount,
+                              is_service, in_percent, sort_order)
+     select $1, $2, i.variant_id, i.name, i.label, i.sku, i.quantity, i.price, i.discount, i.amount, i.is_service, i.in_percent, i.position
+     from unnest($3::uuid[], $4::text[], $5::text[], $6::text[], $7::numeric[], $8::numeric[], $9::numeric[], $10::numeric[],
+                 $11::boolean[], $12::boolean[])
+       with ordinality as i(variant_id, name, label, sku, quantity, price, discount, amount, is_service, in_percent, position)`,
     [
       companyId,
       orderId,
@@ -253,6 +255,9 @@ export async function postShopSale(
       items.map((item) => item.price),
       items.map((item) => item.discount),
       items.map((item) => item.amount),
+      items.map((item) => variantById.get(item.variantId)!.isService),
+      // Goods always count; a service — as its card says.
+      items.map((item) => !variantById.get(item.variantId)!.isService || variantById.get(item.variantId)!.inPercent),
     ],
   );
 

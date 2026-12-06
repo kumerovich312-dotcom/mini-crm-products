@@ -13,7 +13,7 @@ export type DashboardStats = {
   lastUpdatedAt: string | null;
 };
 
-export type DashboardProduct = Pick<Product, "id" | "sku" | "name" | "price" | "stock" | "status" | "updated_at"> & {
+export type DashboardProduct = Pick<Product, "id" | "sku" | "name" | "price" | "stock" | "status" | "kind" | "updated_at"> & {
   category_name: string | null;
 };
 
@@ -44,14 +44,15 @@ export async function getDashboardSummary(): Promise<ActionResult<DashboardSumma
            count(*)::int as "totalProducts",
            count(*) filter (where stock > 0)::int as "inStock",
            count(*) filter (where stock_product_is_low(company_id, id, stock))::int as "lowStock",
-           count(*) filter (where stock = 0)::int as "outOfStock",
+           -- A service has no stock: it is neither in stock nor out of it.
+           count(*) filter (where stock = 0 and kind = 'goods')::int as "outOfStock",
            max(updated_at) as "lastUpdatedAt"
          from products
          where company_id = $1`,
         [companyId],
       ),
       pool.query<DashboardProduct>(
-        `select p.id, p.sku, p.name, p.price, p.stock, p.status, p.updated_at, c.name as category_name
+        `select p.id, p.sku, p.name, p.price, p.stock, p.status, p.kind, p.updated_at, c.name as category_name
          from products p
          left join categories c on c.id = p.category_id and c.company_id = p.company_id
          where p.company_id = $1

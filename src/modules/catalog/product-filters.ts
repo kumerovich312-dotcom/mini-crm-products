@@ -18,6 +18,8 @@ export type ProductsListFilters = {
   /** A category id (with its subcategories), or NO_CATEGORY for products without one. */
   categoryId?: string;
   status?: string;
+  /** "goods" or "service"; empty — both. */
+  kind?: string;
   /** in_stock: more than 3; low_stock: at the minimum (or 1–3 without one); out_of_stock: none. */
   stock?: string;
   priceMin?: number | null;
@@ -57,6 +59,7 @@ export function cleanProductFilters(input: ProductsListFilters | undefined): Pro
     categoryId: categoryId || null,
     withoutCategory,
     statuses: STATUSES.includes(status as ProductStatus) ? [status as ProductStatus] : null,
+    kind: filters.kind === "goods" || filters.kind === "service" ? filters.kind : null,
     stock: STOCK_FILTERS[stock] ?? null,
     texts: TEXTS_FILTERS.includes(texts as ProductTextsFilter) ? (texts as ProductTextsFilter) : null,
     priceMin: cleanPrice(filters.priceMin),

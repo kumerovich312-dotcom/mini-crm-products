@@ -152,8 +152,9 @@ export function exportRow(
     category: product.category_id ? (context.categoryPaths.get(product.category_id) ?? "") : "",
     price: Number(product.price),
     compareAtPrice: product.compare_at_price === null || product.compare_at_price === undefined ? "" : Number(product.compare_at_price),
-    stock: Number(product.stock),
-    barcode: barcode ?? "",
+    // A service has no stock and no barcode of its own: empty cells, so the file goes back in as it is.
+    stock: product.kind === "service" ? "" : Number(product.stock),
+    barcode: product.kind === "service" ? "" : (barcode ?? ""),
     status: PRODUCT_STATUS_LABELS[product.status],
     shortDescription: product.short_description ?? "",
     description: product.description ?? "",

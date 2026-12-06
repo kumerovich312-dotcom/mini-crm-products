@@ -85,7 +85,7 @@ const CARD_SELECT = `
          (select count(*)::int from order_items i where i.company_id = o.company_id and i.order_id = o.id) as items_count,
          o.total, pay.paid, pay.refunded, ret.returned, o.pay_term, o.delivery, o.delivery_when, o.courier,
          w.name as point_name, o.manager_name, o.created_at, o.reserve_until,
-         (select coalesce(sum(i.quantity - i.reserved), 0) from order_items i where i.company_id = o.company_id and i.order_id = o.id) as short,
+         (select coalesce(sum(i.quantity - i.reserved), 0) from order_items i where i.company_id = o.company_id and i.order_id = o.id and not i.is_service) as short,
          coalesce(o.handed_at, o.shipped_at, o.done_at) as left_at
   from orders o
   join customers c on c.id = o.customer_id and c.company_id = o.company_id
@@ -314,9 +314,11 @@ export async function readOrderView(runner: Runner, companyId: string, orderId: 
       reserved: string;
       returned: string;
       free: string | null;
+      is_service: boolean;
     }>(
       `select i.id, i.variant_id, v.product_id, i.name, i.variant_label, i.sku, ${PHOTO_SQL("p")} as image,
-              i.quantity, i.price, i.discount, i.amount, i.reserved, i.returned, b.quantity - b.reserved as free
+              i.quantity, i.price, i.discount, i.amount, i.reserved, i.returned, b.quantity - b.reserved as free,
+              i.is_service
        from order_items i
        join product_variants v on v.id = i.variant_id and v.company_id = i.company_id
        join products p on p.id = v.product_id and p.company_id = v.company_id
@@ -378,6 +380,7 @@ export async function readOrderView(runner: Runner, companyId: string, orderId: 
     reserved: Number(row.reserved),
     returned: Number(row.returned),
     free: left || order.status === "cancelled" ? null : Number(row.free ?? 0),
+    isService: row.is_service,
   }));
   const paymentViews: OrderPaymentView[] = payments.rows.map((row) => ({
     id: row.id,
@@ -524,8 +527,11 @@ export async function variantHits(runner: Runner, companyId: string, variantIds:
       barcode: string | null;
       price: string;
       image: string | null;
+      is_service: boolean;
+      price_at_sale: boolean;
     }>(
-      `select v.id, v.product_id, p.name, v.options, v.sku, v.barcode, coalesce(v.price, p.price) as price, ${PHOTO_SQL("p")} as image
+      `select v.id, v.product_id, p.name, v.options, v.sku, v.barcode, coalesce(v.price, p.price) as price, ${PHOTO_SQL("p")} as image,
+              p.kind = 'service' as is_service, p.price_at_sale
        from product_variants v
        join products p on p.id = v.product_id and p.company_id = v.company_id
        where v.company_id = $1 and v.id = any($2::uuid[])
@@ -554,6 +560,8 @@ export async function variantHits(runner: Runner, companyId: string, variantIds:
     stock: stock.rows
       .filter((entry) => entry.variant_id === row.id)
       .map((entry) => ({ warehouseId: entry.warehouse_id, name: entry.name, free: Number(entry.free) })),
+    isService: row.is_service,
+    priceAtSale: row.price_at_sale,
   }));
 }
 
