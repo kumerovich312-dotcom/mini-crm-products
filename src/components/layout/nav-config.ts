@@ -10,7 +10,6 @@ import {
   History,
   Layers,
   LayoutDashboard,
-  ScanLine,
   Settings,
   ShoppingBag,
   Store,
@@ -76,8 +75,6 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       { id: "clients", href: "/dashboard/clients", label: "Клиенты", icon: Contact, permission: "customers.view", counter: "customers" },
       { id: "shop-sales", href: "/dashboard/sales", label: "Продажи магазинов", icon: Store, permission: "sales.view" },
-      // Shop sales happen only in the till app; the CRM just opens it.
-      { id: "kassa", href: "/kassa", label: "Открыть кассу", icon: ScanLine, permission: "pos.sell", newTab: true },
     ],
   },
   {

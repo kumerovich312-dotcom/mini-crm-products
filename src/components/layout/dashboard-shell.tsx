@@ -8,8 +8,9 @@ import {
   type ShellInfo,
 } from "@/components/layout/nav-config";
 import { MobileSidebar, Sidebar } from "@/components/layout/sidebar";
-import { TopHeader } from "@/components/layout/top-header";
+import { TopHeader, hasDesktopTopBar } from "@/components/layout/top-header";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 
 /** Values are "0"/"1" or comma-separated group ids (latin letters), safe to store as is. */
 function saveCookie(name: string, value: string) {
@@ -51,7 +52,8 @@ export function DashboardShell({
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="min-h-screen bg-slate-50">
+      {/* --shell-top: the height of the bar above the page, for sticky bars inside pages. */}
+      <div className={cn("min-h-screen bg-slate-50 [--shell-top:3rem]", !hasDesktopTopBar(info) && "lg:[--shell-top:0px]")}>
         <div className="flex min-h-screen">
           <Sidebar {...navState} collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
           <div className="min-w-0 flex-1">

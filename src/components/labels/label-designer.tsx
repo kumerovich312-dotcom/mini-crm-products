@@ -729,7 +729,7 @@ export function LabelDesigner() {
               </CardContent>
             </Card>
 
-            <Card className="xl:sticky xl:top-4">
+            <Card className="xl:sticky xl:top-[calc(var(--shell-top,0px)+1rem)]">
               <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0">
                 <div className="space-y-1.5">
                   <CardTitle>Предпросмотр</CardTitle>

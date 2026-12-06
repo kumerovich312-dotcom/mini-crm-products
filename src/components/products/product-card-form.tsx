@@ -1155,7 +1155,7 @@ export function ProductCardForm({
   return (
     <div className="space-y-4">
       {/* Sticky bar: name, status, neighbours, Save. */}
-      <div className="sticky top-12 z-10 -mx-4 -mt-4 border-b bg-slate-50/95 px-4 py-2.5 backdrop-blur md:-mx-6 md:px-6 lg:top-0 lg:-mt-5">
+      <div className="sticky top-[var(--shell-top,0px)] z-10 -mx-4 -mt-4 border-b bg-slate-50/95 px-4 py-2.5 backdrop-blur md:-mx-6 md:px-6 lg:-mt-5">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <div className="min-w-0 flex-1 basis-56">
             <nav aria-label="Путь" className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
