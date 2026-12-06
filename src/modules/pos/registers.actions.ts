@@ -11,6 +11,7 @@ import { getPool } from "@/lib/db/pool";
 import { currencyLabel } from "@/lib/money";
 import { getCompany } from "@/modules/catalog/queries";
 import { createRegister, listRegisters, type RegisterRow } from "@/modules/pos/devices";
+import { listPointDisplays, type PointDisplayRow } from "@/modules/pos/display";
 import { runAction, withTransaction, type ActionResult } from "@/server/action";
 import { recordAudit } from "@/server/audit";
 import { ActionError, requirePermission } from "@/server/context";
@@ -21,6 +22,8 @@ const NAME_MAX = 60;
 export type RegistersPageData = {
   registers: RegisterRow[];
   points: Array<{ id: string; name: string }>;
+  /** The customer display of each working point. */
+  displays: PointDisplayRow[];
   today: string;
   /** Server time when the page was read: «на связи N мин назад» counts from it. */
   now: string;
@@ -62,17 +65,19 @@ export async function loadRegistersPage(): Promise<ActionResult<RegistersPageDat
   return runAction("Registers page load error", async () => {
     const context = await requirePermission("pos.registers");
     const pool = getPool();
-    const [registers, points, company] = await Promise.all([
+    const [registers, points, company, displays] = await Promise.all([
       listRegisters(pool, context.companyId, todayInAppZone(), APP_TIME_ZONE),
       pool.query<{ id: string; name: string }>(
         "select id, name from warehouses where company_id = $1 and archived_at is null order by sort_order, name",
         [context.companyId],
       ),
       getCompany(context.companyId),
+      listPointDisplays(pool, context.companyId),
     ]);
     return {
       registers,
       points: points.rows,
+      displays,
       today: todayInAppZone(),
       now: new Date().toISOString(),
       unit: currencyLabel(company.currency),

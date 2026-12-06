@@ -20,6 +20,7 @@ import {
 
 import { Field, Notice, TIME_ZONE, dayMonth, money, timeOf } from "@/components/money/money-parts";
 import { PageHeader } from "@/components/page-header";
+import { DisplaySettings } from "@/components/pos/display-settings";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -227,6 +228,14 @@ export function RegistersSettings({ data, kassaAddress }: { data: RegistersPageD
           «Продажи магазинов».
         </div>
       </Card>
+
+      <DisplaySettings
+        displays={data.displays}
+        onChanged={(text) => {
+          setNotice({ tone: "ok", text });
+          router.refresh();
+        }}
+      />
 
       {dialog?.type === "new" ? (
         <NewRegisterDialog points={data.points} registers={data.registers} onClose={() => setDialog(null)} onDone={done} />

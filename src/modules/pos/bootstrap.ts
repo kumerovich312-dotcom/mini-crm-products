@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 
 import { getPool } from "@/lib/db/pool";
+import { mediaPublicUrl } from "@/lib/media-client";
 import { retailCustomerId, tillCustomers } from "@/modules/customers/customers";
 import { variantLabel } from "@/modules/catalog/variant-helpers";
 import { releaseExpiredReserves } from "@/modules/orders/orders";
@@ -11,6 +12,7 @@ import { MAX_DISCOUNT_PERCENT, lineNets } from "@/modules/orders/sales";
 import { orderNumberText } from "@/modules/orders/sql";
 import { PHOTO_SQL } from "@/modules/orders/queries";
 import type { DeviceContext } from "@/modules/pos/devices";
+import { pointDisplay } from "@/modules/pos/display";
 import type { PosBootstrap, PosCategory, PosMethod, PosProduct, PosReceipt, PosShift } from "@/modules/pos/types";
 import { variantAxisOrder } from "@/modules/stock/documents";
 import { withTransaction } from "@/server/action";
@@ -53,7 +55,7 @@ export async function buildBootstrap(device: DeviceContext): Promise<PosBootstra
   const { companyId } = device;
   await withTransaction((client) => releaseExpiredReserves(client, companyId));
   const pool = getPool();
-  const [rows, stock, axes, points, customers, methods, retailId, register, shift, categories] = await Promise.all([
+  const [rows, stock, axes, points, customers, methods, retailId, register, shift, categories, display, logo] = await Promise.all([
     pool.query<{
       product_id: string;
       name: string;
@@ -102,6 +104,8 @@ export async function buildBootstrap(device: DeviceContext): Promise<PosBootstra
       "select id, name, parent_id from categories where company_id = $1 and is_active order by sort_order, name",
       [companyId],
     ),
+    pointDisplay(pool, companyId, device.register.warehouseId),
+    pool.query<{ logo_path: string | null }>("select logo_path from companies where id = $1", [companyId]),
   ]);
 
   const stockByVariant = new Map<string, Record<string, number>>();
@@ -134,7 +138,12 @@ export async function buildBootstrap(device: DeviceContext): Promise<PosBootstra
   };
   const categoryList: PosCategory[] = categories.rows.filter((row) => reachable(row.id)).map((row) => ({ id: row.id, name: row.name, parentId: row.parent_id }));
   const data = {
-    company: { name: device.companyName, currency: device.currency, unit: device.unit },
+    company: {
+      name: device.companyName,
+      currency: device.currency,
+      unit: device.unit,
+      logo: logo.rows[0]?.logo_path ? mediaPublicUrl(logo.rows[0].logo_path) : null,
+    },
     register: {
       id: device.register.id,
       code: device.register.code,
@@ -151,6 +160,7 @@ export async function buildBootstrap(device: DeviceContext): Promise<PosBootstra
     customers,
     retailCustomerId: retailId,
     methods: methodList,
+    display,
     maxDiscountPercent: MAX_DISCOUNT_PERCENT,
   };
   const version = createHash("sha1").update(JSON.stringify(data)).digest("base64url").slice(0, 16);

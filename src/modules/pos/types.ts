@@ -42,6 +42,9 @@ export type PosMethod = {
   forTill: boolean;
 };
 
+/** What the customer display of the point shows besides the receipt: the payment QR, the payee, the idle line. */
+export type PosDisplay = { qr: string | null; payee: string | null; note: string | null };
+
 /** A category of the till's catalog; the tree is up to three levels. */
 export type PosCategory = { id: string; name: string; parentId: string | null };
 
@@ -69,7 +72,7 @@ export type PosBootstrap = {
   /** Changes when goods, prices, stock, customers or methods change; the till asks again with it. */
   version: string;
   serverTime: string;
-  company: { name: string; currency: string; unit: string };
+  company: { name: string; currency: string; unit: string; logo?: string | null };
   register: PosRegisterInfo;
   points: Array<{ id: string; name: string }>;
   products: PosProduct[];
@@ -79,6 +82,8 @@ export type PosBootstrap = {
   retailCustomerId: string;
   methods: PosMethod[];
   shift: PosShift;
+  /** The customer display of the till's point. Absent in data saved by an older till. */
+  display?: PosDisplay;
   /** Discount above this percent needs the «Большие скидки» right. */
   maxDiscountPercent: number;
 };

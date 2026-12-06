@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { cn } from "@/lib/utils";
 import type { PosMethod } from "@/modules/pos/types";
 
+import type { DisplayPay } from "./display-link";
 import { fmt, money2, parseSum, plural, qty } from "./logic";
 import type { TillCustomerChoice } from "./store";
 
@@ -86,6 +87,7 @@ export function PayDialog({
   kind,
   unit,
   onKind,
+  onStage,
   onClose,
   onPay,
 }: {
@@ -99,6 +101,8 @@ export function PayDialog({
   kind: PayKind;
   unit: string;
   onKind: (kind: PayKind) => void;
+  /** What the customer display should show: how the buyer pays and the sums typed so far; null — the window is closed. */
+  onStage?: (stage: DisplayPay | null) => void;
   onClose: () => void;
   onPay: (result: PayResult) => Promise<void>;
 }) {
@@ -115,9 +119,12 @@ export function PayDialog({
   const named = customer.kind !== "retail";
   const phone = customer.kind === "retail" ? null : customer.phone;
 
+  const startMode = (): Mode => (kind === "cash" && !cash ? "card" : kind === "card" && !card ? "cash" : kind);
+  const wasOpen = useRef(false);
+
   useEffect(() => {
     if (!open) return;
-    setMode(kind === "cash" && !cash ? "card" : kind === "card" && !card ? "cash" : kind);
+    setMode(startMode());
     setGiven("");
     setSplitCash("");
     setSplitCard("");
@@ -141,6 +148,25 @@ export function PayDialog({
   const partCard = splitCard.trim() ? parseSum(splitCard) : 0;
   const splitValid = Number.isFinite(partCash) && Number.isFinite(partCard);
   const splitRest = splitValid ? money2(total - partCash - partCard) : 0;
+
+  // The customer display follows the window: the QR for a cashless payment, the change for cash.
+  const stageGiven = mode === "cash" && given.trim() && Number.isFinite(givenValue) ? money2(givenValue) : null;
+  const stageCash = mode === "split" && splitValid ? money2(partCash) : 0;
+  const stageCard = mode === "split" && splitValid ? money2(partCard) : 0;
+  useEffect(() => {
+    if (!onStage) return;
+    if (!open) {
+      wasOpen.current = false;
+      return onStage(null);
+    }
+    // Just opened: what was typed last time is still here for a moment and is not for the buyer's eyes.
+    if (!wasOpen.current) {
+      wasOpen.current = true;
+      return onStage({ how: startMode(), given: null, cashPart: 0, cardPart: 0 });
+    }
+    onStage({ how: mode, given: stageGiven, cashPart: stageCash, cardPart: stageCard });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- startMode matters only at the moment the window opens
+  }, [open, mode, stageGiven, stageCash, stageCard, onStage]);
 
   let problem: string | null = null;
   if (mode === "cash" && (!Number.isFinite(givenValue) || givenValue < total)) {

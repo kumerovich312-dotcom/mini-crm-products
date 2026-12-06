@@ -8,6 +8,7 @@ import {
   List,
   LogOut,
   Minus,
+  MonitorSmartphone,
   Pause,
   Plus,
   RefreshCw,
@@ -27,6 +28,7 @@ import type { PosProduct, PosVariant } from "@/modules/pos/types";
 
 import { CatalogPanel, useCatalogView, ViewSwitch } from "./catalog-panel";
 import { CustomerBox } from "./customer-box";
+import { useCustomerDisplay, type DisplayPay, type DisplayState } from "./display-link";
 import { DoneDialog } from "./done-dialog";
 import {
   cartTotals,
@@ -69,6 +71,8 @@ export function SaleScreen({ till }: { till: Till }) {
   const [parkedOpen, setParkedOpen] = useState(false);
   const [shiftAction, setShiftAction] = useState<"open" | "close" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [payStage, setPayStage] = useState<DisplayPay | null>(null);
+  const [lastLine, setLastLine] = useState<{ key: string | null; fresh: boolean }>({ key: null, fresh: false });
   const searchRef = useRef<HTMLInputElement>(null);
 
   const totals = useMemo(() => cartTotals(lines, receiptDiscount), [lines, receiptDiscount]);
@@ -87,9 +91,85 @@ export function SaleScreen({ till }: { till: Till }) {
     saveCart({ customer, lines, receiptDiscount });
   }, [customer, lines, receiptDiscount, saveCart]);
 
+  // The customer display keeps in sight the line the seller has just added or raised.
+  const seenLines = useRef(new Map(lines.map((line) => [line.key, line.quantity])));
+  useEffect(() => {
+    const before = seenLines.current;
+    const added = lines.filter((line) => !before.has(line.key));
+    const raised = lines.filter((line) => (before.get(line.key) ?? line.quantity) < line.quantity);
+    seenLines.current = new Map(lines.map((line) => [line.key, line.quantity]));
+    const touched = added.at(-1) ?? raised.at(-1);
+    // A parked receipt brought back adds all its lines at once: none of them is «new» for the buyer.
+    if (touched) setLastLine({ key: touched.key, fresh: added.length === 1 });
+    else setLastLine((current) => (current.key && !lines.some((line) => line.key === current.key) ? { key: null, fresh: false } : current));
+  }, [lines]);
+
+  const displayState = useMemo<DisplayState>(() => {
+    let doneState: DisplayState["done"] = null;
+    if (done) {
+      const places = new Set(done.sale.payments.map((payment) => data.methods.find((method) => method.id === payment.methodId)?.place ?? "cashless"));
+      const cashPaid = places.has("cash");
+      const cardPaid = places.has("cashless");
+      doneState = {
+        number: done.serverNumber ?? done.numberText,
+        total: done.total,
+        paid: money2(done.sale.payments.reduce((sum, payment) => sum + payment.amount, 0)),
+        how: cashPaid && cardPaid ? "Наличные и безналичная оплата" : cashPaid ? "Наличные" : cardPaid ? "Безналичная оплата" : "В долг",
+        change: done.change,
+      };
+    }
+    return {
+      shop: {
+        name: data.company.name,
+        logo: data.company.logo ?? null,
+        register: data.register.name,
+        address: data.register.pointAddress,
+        phone: data.register.pointPhone,
+        seller: cashier.name.trim().split(/\s+/)[0] ?? "",
+        unit: data.company.unit,
+        qr: data.display?.qr ?? null,
+        payee: data.display?.payee ?? null,
+        note: data.display?.note ?? null,
+      },
+      lines: lines.map((line) => ({
+        key: line.key,
+        name: line.name,
+        label: line.label,
+        price: line.price,
+        quantity: line.quantity,
+        amount: lineAmount(line),
+        discountPercent: line.discount > 0 ? Math.round((line.discount / lineGross(line)) * 100) : 0,
+      })),
+      lastKey: lastLine.key,
+      lastFresh: lastLine.fresh,
+      totals: { gross: totals.gross, discount: totals.discount, total: totals.total, pieces: totals.pieces },
+      pay: payOpen ? payStage : null,
+      done: doneState,
+    };
+  }, [cashier.name, data, done, lastLine, lines, payOpen, payStage, totals]);
+  const display = useCustomerDisplay(displayState);
+  const displayAsked = useRef(0);
+
+  const openDisplay = async () => {
+    // Opening again reloads the window and takes it out of full screen: once by mistake is enough to warn.
+    if (display.connected && Date.now() - displayAsked.current > 6000) {
+      displayAsked.current = Date.now();
+      return setNotice("Экран покупателя уже открыт. Нажмите ещё раз, если окно нужно открыть заново.");
+    }
+    displayAsked.current = 0;
+    const result = await display.open();
+    setNotice(
+      result === "blocked"
+        ? "Браузер не дал открыть окно. Нажмите «Экран покупателя» ещё раз или разрешите всплывающие окна для этого сайта."
+        : result === "placed"
+          ? "Экран покупателя открыт на втором экране. Нажмите на него — развернётся на весь экран."
+          : "Экран покупателя открыт в отдельном окне. Перенесите его на второй экран и нажмите на него — развернётся на весь экран.",
+    );
+  };
+
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 5000);
+    const timer = window.setTimeout(() => setNotice(null), 6000);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
@@ -196,6 +276,7 @@ export function SaleScreen({ till }: { till: Till }) {
         onShift={() => setView(view === "shift" ? "sale" : "shift")}
         onReturn={() => setReturnFor("")}
         onParked={() => setParkedOpen(true)}
+        display={display.supported ? { connected: display.connected, onOpen: () => void openDisplay() } : null}
       />
       {!net.online ? (
         <div className="flex items-center gap-3 border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-sm text-amber-900">
@@ -364,6 +445,7 @@ export function SaleScreen({ till }: { till: Till }) {
         card={methods.card}
         kind={payKind}
         onKind={setPayKind}
+        onStage={setPayStage}
         unit={data.company.unit}
         onClose={() => {
           setPayOpen(false);
@@ -415,6 +497,7 @@ function TopBar({
   onShift,
   onReturn,
   onParked,
+  display,
 }: {
   till: Till;
   pending: number;
@@ -423,6 +506,8 @@ function TopBar({
   onShift: () => void;
   onReturn: () => void;
   onParked: () => void;
+  /** The customer display: a second window of the till; null — this browser cannot link two windows. */
+  display: { connected: boolean; onOpen: () => void } | null;
 }) {
   const { data, net, cashier } = till;
   return (
@@ -459,6 +544,21 @@ function TopBar({
         {data.shift.open ? `Смена с ${timeText(data.shift.open.openedAt)}` : data.shift.required ? "Смена закрыта" : "Без смен"}
       </span>
       <span className="flex-1" />
+      {display ? (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={display.onOpen}
+          aria-label="Экран покупателя"
+          title={display.connected ? "Экран покупателя открыт: покупатель видит чек и сумму" : "Открыть экран покупателя во втором окне"}
+        >
+          <MonitorSmartphone />
+          {/* The bar is tight on a 1366 px laptop: the short name there. */}
+          <span className="max-2xl:hidden">Экран покупателя</span>
+          <span className="max-lg:hidden 2xl:hidden">Экран</span>
+          <span className={cn("size-2 rounded-full", display.connected ? "bg-emerald-500" : "bg-slate-300")} />
+        </Button>
+      ) : null}
       <Button variant="outline" size="sm" onClick={onParked}>
         <Pause />
         Отложенные
